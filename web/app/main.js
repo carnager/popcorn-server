@@ -53,8 +53,8 @@ setRoutes([
   { name: "search", match: (p) => (p[0] === "search" ? {} : null), view: (_, loc) => html`<${SearchView} query=${loc.query} />` },
   { name: "watchlist", match: (p) => (p[0] === "watchlist" ? {} : null), view: () => html`<${WatchlistView} />` },
   {
-    name: "add",
-    match: (p) => (p[0] === "add" ? {} : null),
+    name: "manage",
+    match: (p) => (p[0] === "manage" || p[0] === "add" ? {} : null),
     view: (_, loc, user) => html`<${AddView} query=${loc.query} user=${user} />`,
   },
   { name: "history", match: (p) => (p[0] === "history" ? {} : null), view: () => html`<${HistoryView} />` },

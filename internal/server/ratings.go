@@ -415,6 +415,8 @@ func (a *App) fillRatingsFromOMDb(ctx context.Context, imdbID string, ratings *e
 }
 
 func (a *App) tmdbGet(ctx context.Context, path string, values url.Values, dest any) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
 	if values == nil {
 		values = url.Values{}
 	}

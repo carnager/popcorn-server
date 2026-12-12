@@ -336,6 +336,52 @@ func TestIdentifyUpkeepTitleAssignsTMDbAndFills(t *testing.T) {
 	}
 }
 
+func TestUnavailableOnlineMovesOutOfActionableAndRechecks(t *testing.T) {
+	h := newHarness(t)
+	showDir := filepath.Join(h.shows, "Stilles Wasser (2022)")
+	seasonDir := filepath.Join(showDir, "Season 1")
+	_ = os.MkdirAll(seasonDir, 0o755)
+	ep1 := filepath.Join(seasonDir, "Stilles Wasser - S01E01.mkv")
+	_ = os.WriteFile(ep1, []byte("v1"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "tvshow.nfo"), []byte(`<tvshow><title>Stilles Wasser</title><uniqueid type="tmdb">20</uniqueid></tvshow>`), 0o644)
+	_ = os.WriteFile(filepath.Join(seasonDir, "Stilles Wasser - S01E01.nfo"), []byte(`<episodedetails><season>1</season><episode>1</episode></episodedetails>`), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "poster.jpg"), []byte("p"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "fanart.jpg"), []byte("f"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "clearlogo.png"), []byte("l"), 0o644)
+	_ = os.WriteFile(filepath.Join(seasonDir, "season01-poster.jpg"), []byte("s"), 0o644)
+	_ = os.WriteFile(filepath.Join(seasonDir, "Stilles Wasser - S01E01.jpg"), []byte("t"), 0o644)
+	h.items = []media.Item{
+		{ID: 70, Kind: "episode", LibraryID: "tv", ShowTitle: "Stilles Wasser", SeasonNumber: 1, EpisodeNumber: 1, Path: ep1},
+	}
+	// Theme is not available online (returns nil, nil).
+	h.s.fetchTheme = func(context.Context, int) ([]byte, error) { return nil, nil }
+
+	st := h.audit()
+	if st.Audit.Totals.Theme != 1 || st.Audit.Unavailable.Theme != 0 {
+		t.Fatalf("before fill: totals=%+v unavail=%+v", st.Audit.Totals, st.Audit.Unavailable)
+	}
+	if err := h.s.StartFill(nil, "theme"); err != nil {
+		t.Fatal(err)
+	}
+	h.taskDone()
+
+	st = h.s.UpkeepState()
+	if st.Audit.Totals.Theme != 0 || st.Audit.Unavailable.Theme != 1 {
+		t.Fatalf("after fill: totals=%+v unavail=%+v", st.Audit.Totals, st.Audit.Unavailable)
+	}
+	if len(st.History) != 1 || st.History[0].Kind != TaskExtras {
+		t.Fatalf("expected 1 history entry, got %+v", st.History)
+	}
+
+	if err := h.s.RecheckUnavailable(context.Background(), "", "theme"); err != nil {
+		t.Fatal(err)
+	}
+	st = h.s.UpkeepState()
+	if st.Audit.Totals.Theme != 1 || st.Audit.Unavailable.Theme != 0 {
+		t.Fatalf("after recheck: totals=%+v unavail=%+v", st.Audit.Totals, st.Audit.Unavailable)
+	}
+}
+
 func TestRatingsTaskDryRunThenUpdate(t *testing.T) {
 	h := newHarness(t)
 	dir, _ := h.libraryMovie(t)

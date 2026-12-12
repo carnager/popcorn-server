@@ -105,12 +105,14 @@ export function TopBar({ user, overlay = false }) {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
-  const section = loc.parts[0] === "library" ? `library:${loc.parts[1]}` : loc.parts[0] || "home";
+  const section = loc.parts[0] === "library"
+    ? `library:${loc.parts[1]}`
+    : (loc.parts[0] === "add" ? "manage" : loc.parts[0] || "home");
   const links = [
     { key: "home", label: "Home", href: "/" },
     ...(libraries || []).map((l) => ({ key: `library:${l.id}`, label: l.name, href: paths.library(l.id) })),
     { key: "watchlist", label: "Watchlist", href: paths.watchlist() },
-    ...(user?.isAdmin ? [{ key: "add", label: "Add", href: paths.add() }] : []),
+    ...(user?.isAdmin ? [{ key: "manage", label: "Manage", href: paths.manage() }] : []),
   ];
   return html`<header class=${cx("topbar", overlay && "is-overlay", scrolled && "is-scrolled")}>
     <${Brand} />

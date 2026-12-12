@@ -74,6 +74,7 @@ func (a *App) inboxState(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	a.organizer.RefreshIfStale(a.ctx, inboxMaxAge)
 	writeJSON(w, http.StatusOK, a.organizer.StateWithJobs(r.Context()))
 }
@@ -259,6 +260,7 @@ func (a *App) upkeepState(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, a.organizer.UpkeepState())
 }
 
@@ -266,6 +268,7 @@ func (a *App) upkeepAudit(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	if err := a.organizer.StartAudit(); err != nil {
 		inboxError(w, err)
 		return
@@ -312,7 +315,25 @@ func (a *App) upkeepIdentify(w http.ResponseWriter, r *http.Request) {
 		inboxError(w, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusAccepted, a.organizer.UpkeepState())
+}
+
+func (a *App) upkeepRecheck(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	var body struct {
+		ID   string `json:"id"`
+		Kind string `json:"kind"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
+	if err := a.organizer.RecheckUnavailable(r.Context(), body.ID, body.Kind); err != nil {
+		inboxError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, a.organizer.UpkeepState())
 }
 
 func (a *App) upkeepRatings(w http.ResponseWriter, r *http.Request) {

@@ -59,21 +59,23 @@ func (m *MissingCounts) add(o MissingCounts) {
 }
 
 type UpkeepTitle struct {
-	ID        string        `json:"id"`
-	Kind      string        `json:"kind"`
-	Title     string        `json:"title"`
-	Year      int           `json:"year,omitempty"`
-	Unmatched bool          `json:"unmatched,omitempty"`
-	Missing   MissingCounts `json:"missing"`
+	ID          string        `json:"id"`
+	Kind        string        `json:"kind"`
+	Title       string        `json:"title"`
+	Year        int           `json:"year,omitempty"`
+	Unmatched   bool          `json:"unmatched,omitempty"`
+	Missing     MissingCounts `json:"missing"`
+	Unavailable MissingCounts `json:"unavailable,omitempty"`
 }
 
 type UpkeepAudit struct {
-	Auditing bool          `json:"auditing"`
-	At       string        `json:"at,omitempty"`
-	Error    string        `json:"error,omitempty"`
-	Titles   int           `json:"titles"`
-	Totals   MissingCounts `json:"totals"`
-	List     []UpkeepTitle `json:"list"`
+	Auditing    bool          `json:"auditing"`
+	At          string        `json:"at,omitempty"`
+	Error       string        `json:"error,omitempty"`
+	Titles      int           `json:"titles"`
+	Totals      MissingCounts `json:"totals"`
+	Unavailable MissingCounts `json:"unavailable,omitempty"`
+	List        []UpkeepTitle `json:"list"`
 }
 
 // UpkeepIssue records one warning or failure during an upkeep run.
@@ -84,6 +86,7 @@ type UpkeepIssue struct {
 
 // UpkeepTask is the running or last finished action.
 type UpkeepTask struct {
+	ID          int64         `json:"id,omitempty"`
 	Kind        string        `json:"kind"`
 	Running     bool          `json:"running"`
 	Dry         bool          `json:"dry,omitempty"`
@@ -98,12 +101,14 @@ type UpkeepTask struct {
 	Failed      int           `json:"failed,omitempty"`
 	Cancelled   bool          `json:"cancelled,omitempty"`
 	Error       string        `json:"error,omitempty"`
+	FinishedAt  string        `json:"finishedAt,omitempty"`
 	Issues      []UpkeepIssue `json:"issues,omitempty"`
 }
 
 type UpkeepState struct {
-	Audit UpkeepAudit `json:"audit"`
-	Task  *UpkeepTask `json:"task,omitempty"`
+	Audit   UpkeepAudit  `json:"audit"`
+	Task    *UpkeepTask  `json:"task,omitempty"`
+	History []UpkeepTask `json:"history,omitempty"`
 }
 
 type actorRef struct{ name, thumb string }
@@ -133,14 +138,23 @@ type upkeepTitle struct {
 }
 
 type upkeepRuntime struct {
-	mu     sync.Mutex
-	audit  UpkeepAudit
-	titles map[string]*upkeepTitle
-	task   *UpkeepTask
-	cancel context.CancelFunc
+	mu      sync.Mutex
+	audit   UpkeepAudit
+	titles  map[string]*upkeepTitle
+	task    *UpkeepTask
+	history []UpkeepTask
+	nextID  int64
+	cancel  context.CancelFunc
 }
 
-// UpkeepState is what the dialog shows.
+func cloneTask(t UpkeepTask) UpkeepTask {
+	if len(t.Issues) > 0 {
+		t.Issues = append([]UpkeepIssue(nil), t.Issues...)
+	}
+	return t
+}
+
+// UpkeepState is what the workspace shows.
 func (s *Service) UpkeepState() UpkeepState {
 	s.upkeep.mu.Lock()
 	defer s.upkeep.mu.Unlock()
@@ -149,11 +163,14 @@ func (s *Service) UpkeepState() UpkeepState {
 		st.Audit.List = []UpkeepTitle{}
 	}
 	if s.upkeep.task != nil {
-		t := *s.upkeep.task
-		if len(t.Issues) > 0 {
-			t.Issues = append([]UpkeepIssue(nil), t.Issues...)
-		}
+		t := cloneTask(*s.upkeep.task)
 		st.Task = &t
+	}
+	if len(s.upkeep.history) > 0 {
+		st.History = make([]UpkeepTask, len(s.upkeep.history))
+		for i, h := range s.upkeep.history {
+			st.History[i] = cloneTask(h)
+		}
 	}
 	return st
 }
@@ -192,7 +209,8 @@ func (s *Service) runAudit(ctx context.Context) {
 	for _, t := range titles {
 		s.upkeep.titles[t.ID] = t
 		a.Totals.add(t.Missing)
-		if t.Missing.total() > 0 {
+		a.Unavailable.add(t.Unavailable)
+		if t.Missing.total() > 0 || t.Unavailable.total() > 0 {
 			a.List = append(a.List, t.UpkeepTitle)
 		}
 	}
@@ -200,6 +218,7 @@ func (s *Service) runAudit(ctx context.Context) {
 	a.At = time.Now().Format(time.RFC3339)
 	sort.Slice(a.List, func(i, j int) bool { return strings.ToLower(a.List[i].Title) < strings.ToLower(a.List[j].Title) })
 	s.upkeep.audit = a
+	s.revision.Add(1)
 }
 
 var imageExts = []string{".jpg", ".jpeg", ".png", ".webp"}
@@ -306,6 +325,7 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 	for _, l := range s.libs {
 		libs[l.ID] = l
 	}
+	unavail := s.loadUnavailable(ctx)
 	var out []*upkeepTitle
 	shows := map[string]*upkeepTitle{}
 	for _, it := range items {
@@ -344,7 +364,7 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 				t.imdb = imdb
 				t.tmdb, _ = strconv.Atoi(tmdb)
 			}
-			refreshUpkeepTitle(t)
+			refreshUpkeepTitle(t, unavail)
 			out = append(out, t)
 		case "episode":
 			rel, err := filepath.Rel(lib.Path, it.Path)
@@ -383,7 +403,7 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 		}
 	}
 	for _, t := range shows {
-		refreshUpkeepTitle(t)
+		refreshUpkeepTitle(t, unavail)
 	}
 	return out, nil
 }
@@ -399,7 +419,8 @@ func (s *Service) startTask(kind string, dry bool) (context.Context, error) {
 	}
 	ctx, cancel := context.WithCancel(s.baseCtx)
 	s.upkeep.cancel = cancel
-	s.upkeep.task = &UpkeepTask{Kind: kind, Running: true, Dry: dry, Stage: "Starting"}
+	s.upkeep.nextID++
+	s.upkeep.task = &UpkeepTask{ID: s.upkeep.nextID, Kind: kind, Running: true, Dry: dry, Stage: "Starting"}
 	return ctx, nil
 }
 
@@ -407,9 +428,16 @@ func (s *Service) endTask(ctx context.Context, err error) {
 	s.upkeep.mu.Lock()
 	if t := s.upkeep.task; t != nil {
 		t.Running, t.Stage, t.Current = false, "", ""
+		t.FinishedAt = time.Now().Format(time.RFC3339)
 		t.Cancelled = errors.Is(ctx.Err(), context.Canceled)
 		if err != nil && !t.Cancelled {
 			t.Error = err.Error()
+		}
+		if !t.Dry && !t.Cancelled {
+			s.upkeep.history = append([]UpkeepTask{cloneTask(*t)}, s.upkeep.history...)
+			if len(s.upkeep.history) > 10 {
+				s.upkeep.history = s.upkeep.history[:10]
+			}
 		}
 	}
 	cancel := s.upkeep.cancel
@@ -461,8 +489,123 @@ func filterMissing(m MissingCounts, kinds map[string]bool) MissingCounts {
 	return out
 }
 
-func refreshUpkeepTitle(t *upkeepTitle) {
+func unavailKey(titleID, kind string) string {
+	return "upkeep:unavail:" + titleID + ":" + kind
+}
+
+func (s *Service) loadUnavailable(ctx context.Context) map[string]bool {
+	out := map[string]bool{}
+	if s.db == nil {
+		return out
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT key FROM organizer_cache WHERE key LIKE 'upkeep:unavail:%' AND (
+		(key LIKE '%:theme' AND fetched_at > datetime('now', '-7 days')) OR
+		(key NOT LIKE '%:theme' AND fetched_at > datetime('now', '-30 days'))
+	)`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		if rows.Scan(&k) == nil {
+			out[k] = true
+		}
+	}
+	return out
+}
+
+func (s *Service) markUnavailable(ctx context.Context, titleID, kind string) {
+	if s.db == nil || titleID == "" || kind == "" || kind == "nfo" {
+		return
+	}
+	_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `INSERT INTO organizer_cache(key, payload, fetched_at) VALUES (?, '1', CURRENT_TIMESTAMP)
+ON CONFLICT(key) DO UPDATE SET payload = '1', fetched_at = CURRENT_TIMESTAMP`, unavailKey(titleID, kind))
+}
+
+func (s *Service) clearUnavailable(ctx context.Context, titleID, kind string) {
+	if s.db == nil {
+		return
+	}
+	switch {
+	case titleID != "" && kind != "":
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM organizer_cache WHERE key = ?`, unavailKey(titleID, kind))
+	case titleID != "":
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM organizer_cache WHERE key LIKE ?`, "upkeep:unavail:"+titleID+":%")
+	case kind != "":
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM organizer_cache WHERE key LIKE ?`, "upkeep:unavail:%:"+kind)
+	default:
+		_, _ = s.db.ExecContext(ctx, `DELETE FROM organizer_cache WHERE key LIKE 'upkeep:unavail:%'`)
+	}
+}
+
+// RecheckUnavailable clears checked-and-unavailable markers (all, or scoped by
+// title id and/or asset kind) and refreshes the audit counts immediately.
+func (s *Service) RecheckUnavailable(ctx context.Context, id, kind string) error {
+	s.clearUnavailable(ctx, strings.TrimSpace(id), strings.ToLower(strings.TrimSpace(kind)))
+	unavail := s.loadUnavailable(ctx)
+	s.upkeep.mu.Lock()
+	var list []*upkeepTitle
+	for _, t := range s.upkeep.titles {
+		if id == "" || t.ID == id {
+			list = append(list, t)
+		}
+	}
+	s.upkeep.mu.Unlock()
+	for _, t := range list {
+		refreshUpkeepTitle(t, unavail)
+	}
+	s.rebuildAuditLocked()
+	return nil
+}
+
+func (s *Service) rebuildAuditLocked() {
+	s.upkeep.mu.Lock()
+	defer s.upkeep.mu.Unlock()
+	a := UpkeepAudit{
+		Auditing: s.upkeep.audit.Auditing,
+		Titles:   len(s.upkeep.titles),
+		At:       s.upkeep.audit.At,
+		List:     []UpkeepTitle{},
+	}
+	if a.At == "" {
+		a.At = time.Now().Format(time.RFC3339)
+	}
+	for _, t := range s.upkeep.titles {
+		a.Totals.add(t.Missing)
+		a.Unavailable.add(t.Unavailable)
+		if t.Missing.total() > 0 || t.Unavailable.total() > 0 {
+			a.List = append(a.List, t.UpkeepTitle)
+		}
+	}
+	sort.Slice(a.List, func(i, j int) bool { return strings.ToLower(a.List[i].Title) < strings.ToLower(a.List[j].Title) })
+	s.upkeep.audit = a
+	s.revision.Add(1)
+}
+
+func applyUnavailable(t *upkeepTitle, unavail map[string]bool) {
+	t.Unavailable = MissingCounts{}
+	if len(unavail) == 0 {
+		return
+	}
+	move := func(kind string, miss, unav *int) {
+		if *miss > 0 && unavail[unavailKey(t.ID, kind)] {
+			*unav = *miss
+			*miss = 0
+		}
+	}
+	move("poster", &t.Missing.Poster, &t.Unavailable.Poster)
+	move("fanart", &t.Missing.Fanart, &t.Unavailable.Fanart)
+	move("logo", &t.Missing.Logo, &t.Unavailable.Logo)
+	move("theme", &t.Missing.Theme, &t.Unavailable.Theme)
+	move("actors", &t.Missing.Actors, &t.Unavailable.Actors)
+	move("seasons", &t.Missing.Seasons, &t.Unavailable.Seasons)
+	move("stills", &t.Missing.Stills, &t.Unavailable.Stills)
+}
+
+func refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 	t.Missing = MissingCounts{}
+	t.Unavailable = MissingCounts{}
 	if fileExists(t.nfo) && t.tmdb == 0 && t.imdb == "" && t.tvdb == 0 {
 		imdb, tmdb, tvdb := media.ReadNFOExternalIDs(t.nfo)
 		t.imdb = imdb
@@ -483,6 +626,7 @@ func refreshUpkeepTitle(t *upkeepTitle) {
 				t.Missing.Fanart = 1
 			}
 			t.actors = nil
+			applyUnavailable(t, unavail)
 			return
 		}
 		if !anyImage(t.dir, "poster", "folder", "cover", stemName+"-poster", stemName) {
@@ -496,6 +640,7 @@ func refreshUpkeepTitle(t *upkeepTitle) {
 		}
 		t.actors = missingActors(t.nfo, t.dir)
 		t.Missing.Actors = len(t.actors)
+		applyUnavailable(t, unavail)
 		return
 	}
 	t.missingShowNFO = !fileExists(t.nfo)
@@ -537,27 +682,15 @@ func refreshUpkeepTitle(t *upkeepTitle) {
 			t.Missing.NFO++
 		}
 	}
+	applyUnavailable(t, unavail)
 }
 
-func (s *Service) refreshAuditTitles(updated []*upkeepTitle) {
+func (s *Service) refreshAuditTitles(ctx context.Context, updated []*upkeepTitle) {
+	unavail := s.loadUnavailable(ctx)
 	for _, t := range updated {
-		refreshUpkeepTitle(t)
+		refreshUpkeepTitle(t, unavail)
 	}
-	s.upkeep.mu.Lock()
-	defer s.upkeep.mu.Unlock()
-	a := UpkeepAudit{
-		Titles: len(s.upkeep.titles),
-		At:     time.Now().Format(time.RFC3339),
-		List:   []UpkeepTitle{},
-	}
-	for _, t := range s.upkeep.titles {
-		a.Totals.add(t.Missing)
-		if t.Missing.total() > 0 {
-			a.List = append(a.List, t.UpkeepTitle)
-		}
-	}
-	sort.Slice(a.List, func(i, j int) bool { return strings.ToLower(a.List[i].Title) < strings.ToLower(a.List[j].Title) })
-	s.upkeep.audit = a
+	s.rebuildAuditLocked()
 }
 
 // StartFill downloads what the given titles lack; no ids means all of them.
@@ -664,7 +797,7 @@ send:
 	wg.Wait()
 	s.removeFillStaging()
 	s.rescan(changed)
-	s.refreshAuditTitles(todo)
+	s.refreshAuditTitles(context.WithoutCancel(ctx), todo)
 	s.endTask(ctx, nil)
 }
 
@@ -801,8 +934,10 @@ func (s *Service) IdentifyUpkeepTitle(id string, tmdbID int) error {
 	if err != nil {
 		return err
 	}
+	s.clearUnavailable(ctx, t.ID, "")
 	t.tmdb = tmdbID
 	t.Unmatched = false
+	refreshUpkeepTitle(t, nil)
 	s.bump(func(k *UpkeepTask) { k.Total, k.Stage = 1, "Downloading" })
 	go s.runFill(ctx, []*upkeepTitle{t}, nil)
 	return nil
@@ -854,6 +989,7 @@ func (s *Service) NotifyItemsAdded(paths []string) {
 		if len(matchedMovies) == 0 && len(showDirs) == 0 {
 			return
 		}
+		unavail := s.loadUnavailable(ctx)
 		var added []*upkeepTitle
 		for _, it := range matchedMovies {
 			lib := libs[it.LibraryID]
@@ -877,7 +1013,7 @@ func (s *Service) NotifyItemsAdded(paths []string) {
 					t.nfo = movieNFOPath
 				}
 			}
-			refreshUpkeepTitle(t)
+			refreshUpkeepTitle(t, unavail)
 			added = append(added, t)
 		}
 		shows := map[string]*upkeepTitle{}
@@ -921,36 +1057,19 @@ func (s *Service) NotifyItemsAdded(paths []string) {
 				}
 			}
 			for _, t := range shows {
-				refreshUpkeepTitle(t)
+				refreshUpkeepTitle(t, unavail)
 				added = append(added, t)
 			}
 		}
 		s.upkeep.mu.Lock()
-		defer s.upkeep.mu.Unlock()
 		if s.upkeep.titles == nil {
 			s.upkeep.titles = make(map[string]*upkeepTitle, len(added))
 		}
 		for _, t := range added {
 			s.upkeep.titles[t.ID] = t
 		}
-		a := UpkeepAudit{
-			Auditing: s.upkeep.audit.Auditing,
-			Titles:   len(s.upkeep.titles),
-			At:       s.upkeep.audit.At,
-			List:     []UpkeepTitle{},
-		}
-		if a.At == "" {
-			a.At = time.Now().Format(time.RFC3339)
-		}
-		for _, t := range s.upkeep.titles {
-			a.Totals.add(t.Missing)
-			if t.Missing.total() > 0 {
-				a.List = append(a.List, t.UpkeepTitle)
-			}
-		}
-		sort.Slice(a.List, func(i, j int) bool { return strings.ToLower(a.List[i].Title) < strings.ToLower(a.List[j].Title) })
-		s.upkeep.audit = a
-		s.revision.Add(1)
+		s.upkeep.mu.Unlock()
+		s.rebuildAuditLocked()
 	}()
 }
 
@@ -974,11 +1093,13 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	var warnings []string
 	m := filterMissing(t.Missing, kinds)
 	wantActors := len(kinds) == 0 || kinds["actors"]
+	resolvedID := 0
 	if m.Actors > 0 && !t.flat {
 		s.stageActors(ctx, dir, t.actors)
 	}
 	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Seasons+m.Stills > 0 {
 		id, reason := s.resolveTMDb(ctx, t)
+		resolvedID = id
 		if id > 0 {
 			var err error
 			if t.Kind == "movie" {
@@ -998,6 +1119,35 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 		}
 	}
 	added, err := linkInto(dir, t.dir)
+	// Record cleanly-checked assets that aren't available online so they don't
+	// stay stuck in the actionable queue after Fill in finishes.
+	if err == nil && len(warnings) == 0 && ctx.Err() == nil {
+		probe := *t
+		refreshUpkeepTitle(&probe, nil)
+		if m.Actors > 0 && probe.Missing.Actors > 0 {
+			s.markUnavailable(ctx, t.ID, "actors")
+		}
+		if resolvedID > 0 {
+			if m.Poster > 0 && probe.Missing.Poster > 0 {
+				s.markUnavailable(ctx, t.ID, "poster")
+			}
+			if m.Fanart > 0 && probe.Missing.Fanart > 0 {
+				s.markUnavailable(ctx, t.ID, "fanart")
+			}
+			if m.Logo > 0 && probe.Missing.Logo > 0 {
+				s.markUnavailable(ctx, t.ID, "logo")
+			}
+			if m.Theme > 0 && probe.Missing.Theme > 0 {
+				s.markUnavailable(ctx, t.ID, "theme")
+			}
+			if m.Seasons > 0 && probe.Missing.Seasons > 0 {
+				s.markUnavailable(ctx, t.ID, "seasons")
+			}
+			if m.Stills > 0 && probe.Missing.Stills > 0 {
+				s.markUnavailable(ctx, t.ID, "stills")
+			}
+		}
+	}
 	return added, warnings, err
 }
 

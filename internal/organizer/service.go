@@ -765,7 +765,11 @@ func (s *Service) StateWithJobs(ctx context.Context) State {
 	st := s.State()
 	st.Jobs = s.Jobs(ctx)
 	s.upkeep.mu.Lock()
-	st.UpkeepCount = len(s.upkeep.audit.List)
+	for _, t := range s.upkeep.audit.List {
+		if t.Missing.total() > 0 {
+			st.UpkeepCount++
+		}
+	}
 	s.upkeep.mu.Unlock()
 	return st
 }
