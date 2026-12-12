@@ -27,6 +27,7 @@ type Config struct {
 	Libraries          []Library     `json:"libraries" toml:"libraries"`
 	FFmpegPath         string        `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath        string        `json:"ffprobePath" toml:"ffprobePath"`
+	YtDlpPath          string        `json:"ytDlpPath" toml:"ytDlpPath"`
 	HWAccel            string        `json:"hwAccel" toml:"hwAccel"`
 	HWDevice           string        `json:"hwDevice" toml:"hwDevice"`
 	TraktClientID      string        `json:"traktClientId" toml:"traktClientId"`
@@ -71,6 +72,7 @@ type diskConfig struct {
 	Libraries          []Library `json:"libraries" toml:"libraries"`
 	FFmpegPath         string    `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath        string    `json:"ffprobePath" toml:"ffprobePath"`
+	YtDlpPath          string    `json:"ytDlpPath" toml:"ytDlpPath"`
 	HWAccel            string    `json:"hwAccel" toml:"hwAccel"`
 	HWDevice           string    `json:"hwDevice" toml:"hwDevice"`
 	TraktClientID      string    `json:"traktClientId" toml:"traktClientId"`
@@ -149,6 +151,7 @@ func defaults() Config {
 		DatabasePath:       filepath.Join(dataDir, "popcorn", "popcorn.db"),
 		FFmpegPath:         "ffmpeg",
 		FFprobePath:        "ffprobe",
+		YtDlpPath:          "yt-dlp",
 		HWAccel:            "auto",
 		HWDevice:           "/dev/dri/renderD128",
 		TraktClientID:      defaultTraktClientID,
@@ -182,6 +185,9 @@ func merge(cfg *Config, raw diskConfig) {
 	}
 	if raw.FFprobePath != "" {
 		cfg.FFprobePath = raw.FFprobePath
+	}
+	if raw.YtDlpPath != "" {
+		cfg.YtDlpPath = raw.YtDlpPath
 	}
 	if raw.HWAccel != "" {
 		cfg.HWAccel = raw.HWAccel
@@ -280,6 +286,9 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("POPCORN_FFPROBE"); v != "" {
 		cfg.FFprobePath = v
+	}
+	if v := os.Getenv("POPCORN_YTDLP"); v != "" {
+		cfg.YtDlpPath = v
 	}
 	if v := os.Getenv("POPCORN_HWACCEL"); v != "" {
 		cfg.HWAccel = v

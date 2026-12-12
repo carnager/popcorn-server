@@ -122,8 +122,8 @@ func newHarness(t *testing.T) *harness {
 			}
 			return []byte("\xFF\xD8\xFFimage" + path), nil
 		},
-		FetchTheme: func(_ context.Context, tvdb int) ([]byte, error) {
-			if tvdb != 777 {
+		FetchTheme: func(_ context.Context, tmdb int) ([]byte, error) {
+			if tmdb != 20 {
 				return nil, nil
 			}
 			return []byte("ID3theme"), nil

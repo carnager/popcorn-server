@@ -189,6 +189,29 @@ func TestFillOneTitleOnly(t *testing.T) {
 	}
 }
 
+func TestFillByKindOnlyFetchesRequestedAsset(t *testing.T) {
+	h := newHarness(t)
+	dir, _ := h.libraryMovie(t)
+	h.audit()
+	if err := h.s.StartFill(nil, "logo"); err != nil {
+		t.Fatal(err)
+	}
+	task := h.taskDone()
+	if task.Added != 1 || task.Failed != 0 {
+		t.Fatalf("task: %+v", task)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "clearlogo.png")); err != nil {
+		t.Error("logo not added")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "fanart.jpg")); err == nil {
+		t.Error("fanart should not have been added when filtering by logo")
+	}
+	totals := h.s.UpkeepState().Audit.Totals
+	if totals.Logo != 0 || totals.Fanart != 1 || totals.Poster != 1 {
+		t.Errorf("audit totals after logo-only fill: %+v", totals)
+	}
+}
+
 func TestRatingsTaskDryRunThenUpdate(t *testing.T) {
 	h := newHarness(t)
 	dir, _ := h.libraryMovie(t)

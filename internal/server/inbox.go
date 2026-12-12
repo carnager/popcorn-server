@@ -47,7 +47,9 @@ func (a *App) startOrganizer() {
 		},
 		Lister:    organizer.NewShellLister(),
 		FanartKey: a.cfg.FanartAPIKey,
+		FFmpeg:    a.cfg.FFmpegPath,
 		FFprobe:   a.cfg.FFprobePath,
+		YtDlp:     a.cfg.YtDlpPath,
 		ScanPaths: func(lib config.Library, paths []string) { a.enqueueScopedScan(lib, paths) },
 		Indexed: func(ctx context.Context, paths []string) bool {
 			items, err := a.store.ItemsByPaths(ctx, paths)
@@ -276,8 +278,9 @@ func (a *App) upkeepFill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		All bool     `json:"all"`
-		IDs []string `json:"ids"`
+		All   bool     `json:"all"`
+		IDs   []string `json:"ids"`
+		Kinds []string `json:"kinds"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil || (!body.All && len(body.IDs) == 0) {
 		http.Error(w, "choose titles or all", http.StatusBadRequest)
@@ -286,7 +289,7 @@ func (a *App) upkeepFill(w http.ResponseWriter, r *http.Request) {
 	if body.All {
 		body.IDs = nil
 	}
-	if err := a.organizer.StartFill(body.IDs); err != nil {
+	if err := a.organizer.StartFill(body.IDs, body.Kinds...); err != nil {
 		inboxError(w, err)
 		return
 	}

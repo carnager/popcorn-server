@@ -3,11 +3,14 @@ package organizer
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,7 +24,13 @@ import (
 const (
 	actorImageSize = "h632"
 	maxActorImages = 40
-	themeBase      = "http://tvthemes.plexapp.com/"
+	maxThemeBytes  = 30 << 20
+	organizerUA    = "Popcorn/0.1"
+)
+
+var (
+	themerrBase   = "https://themerr.lizardbyte.dev/ThemerrDB"
+	themeCooldown = 2 * time.Second
 )
 
 // saveLogo stores the best PNG logo. TMDb also offers SVGs, which nothing here
@@ -89,38 +98,172 @@ func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, war
 	}
 }
 
-// downloadTheme returns a show's theme, or nil if the source has none, which
-// is common and not a problem.
-func downloadTheme(ctx context.Context, tvdb int) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+type themerrEntry struct {
+	URL string `json:"url"`
+}
+
+func isYouTubeURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
+	switch strings.ToLower(u.Hostname()) {
+	case "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be":
+		return true
+	}
+	return false
+}
+
+// lookupThemerr returns a show's YouTube theme URL from ThemerrDB, or "" when
+// ThemerrDB has no entry for this TMDb id. Results (including misses) are
+// cached for 7 days so repeated upkeep runs don't re-query missing shows.
+func (s *Service) lookupThemerr(ctx context.Context, tmdb int) (string, error) {
+	var entry themerrEntry
+	key := fmt.Sprintf("themerr:tv:%d", tmdb)
+	err := s.cachedFor(ctx, key, 7, &entry, func() (any, error) {
+		reqCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		link := fmt.Sprintf("%s/tv_shows/themoviedb/%d.json", strings.TrimRight(themerrBase, "/"), tmdb)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, link, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", organizerUA)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusNotFound {
+			return themerrEntry{}, nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("ThemerrDB HTTP %d", resp.StatusCode)
+		}
+		var doc struct {
+			YouTubeURL string `json:"youtube_theme_url"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
+			return nil, fmt.Errorf("ThemerrDB JSON: %w", err)
+		}
+		u := strings.TrimSpace(doc.YouTubeURL)
+		if u == "" {
+			return themerrEntry{}, nil
+		}
+		if !isYouTubeURL(u) {
+			return nil, fmt.Errorf("unexpected theme URL %q", u)
+		}
+		return themerrEntry{URL: u}, nil
+	})
+	return entry.URL, err
+}
+
+func ytdlpError(out []byte, err error) error {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "ERROR:") {
+			return errors.New(strings.TrimSpace(strings.TrimPrefix(line, "ERROR:")))
+		}
+	}
+	return fmt.Errorf("yt-dlp failed: %w", err)
+}
+
+func resolveTool(name string) (string, error) {
+	if p, err := exec.LookPath(name); err == nil {
+		return p, nil
+	}
+	if !strings.ContainsRune(name, filepath.Separator) {
+		if exe, err := os.Executable(); err == nil {
+			cand := filepath.Join(filepath.Dir(exe), name)
+			if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+				return cand, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("yt-dlp not found (%s)", name)
+}
+
+// downloadTheme looks up a show's theme in ThemerrDB and extracts theme.mp3
+// via yt-dlp and ffmpeg. Returns nil, nil when ThemerrDB has no theme.
+func (s *Service) downloadTheme(ctx context.Context, tmdb int) ([]byte, error) {
+	link, err := s.lookupThemerr(ctx, tmdb)
+	if err != nil || link == "" {
+		return nil, err
+	}
+	ytdlpBin, err := resolveTool(s.ytdlp)
+	if err != nil {
+		return nil, err
+	}
+	s.themeMu.Lock()
+	defer s.themeMu.Unlock()
+	if themeCooldown > 0 && !s.lastThemeAt.IsZero() {
+		if wait := themeCooldown - time.Since(s.lastThemeAt); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			}
+		}
+	}
+	defer func() { s.lastThemeAt = time.Now() }()
+
+	tmp, err := os.MkdirTemp("", "popcorn-theme-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+
+	dlCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s%d.mp3", themeBase, tvdb), nil)
+	args := []string{
+		"--no-playlist",
+		"--no-progress",
+		"--no-cache-dir",
+		"--max-filesize", "30m",
+		"-f", "bestaudio[ext=m4a]/bestaudio",
+		"-x",
+		"--audio-format", "mp3",
+		"--audio-quality", "192K",
+		"-o", filepath.Join(tmp, "theme.%(ext)s"),
+	}
+	if ffmpegBin, err := exec.LookPath(s.ffmpeg); err == nil {
+		args = append(args, "--ffmpeg-location", ffmpegBin)
+	}
+	args = append(args, "--", link)
+
+	out, err := exec.CommandContext(dlCtx, ytdlpBin, args...).CombinedOutput()
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ytdlpError(out, err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	mp3Path := filepath.Join(tmp, "theme.mp3")
+	info, err := os.Stat(mp3Path)
 	if err != nil {
-		return nil, err
+		if strings.Contains(string(out), "max-filesize") {
+			return nil, fmt.Errorf("theme audio exceeds 30 MB limit")
+		}
+		return nil, fmt.Errorf("yt-dlp produced no theme.mp3")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, nil
+	if info.Size() > maxThemeBytes {
+		return nil, fmt.Errorf("theme audio exceeds 30 MB limit")
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 30<<20))
+	return os.ReadFile(mp3Path)
 }
 
 func isMP3(b []byte) bool {
 	return bytes.HasPrefix(b, []byte("ID3")) || (len(b) > 1 && b[0] == 0xFF && b[1]&0xE0 == 0xE0)
 }
 
-func (s *Service) saveTheme(ctx context.Context, dir string, tvdb int, warnings *[]string) {
-	if tvdb <= 0 {
+func (s *Service) saveTheme(ctx context.Context, dir string, tmdb int, warnings *[]string) {
+	if tmdb <= 0 {
 		return
 	}
-	data, err := s.fetchTheme(ctx, tvdb)
+	data, err := s.fetchTheme(ctx, tmdb)
 	if err == nil && data != nil && !isMP3(data) {
 		err = fmt.Errorf("not an MP3")
 	}

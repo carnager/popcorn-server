@@ -285,8 +285,13 @@ func (r tmdbResult) candidate(kind string) Candidate {
 
 // cached runs fetch once per key; results persist across restarts.
 func (s *Service) cached(ctx context.Context, key string, dest any, fetch func() (any, error)) error {
+	return s.cachedFor(ctx, key, 30, dest, fetch)
+}
+
+func (s *Service) cachedFor(ctx context.Context, key string, days int, dest any, fetch func() (any, error)) error {
 	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT payload FROM organizer_cache WHERE key = ? AND fetched_at > datetime('now', '-30 days')`, key).Scan(&raw)
+	window := fmt.Sprintf("-%d days", days)
+	err := s.db.QueryRowContext(ctx, `SELECT payload FROM organizer_cache WHERE key = ? AND fetched_at > datetime('now', ?)`, key, window).Scan(&raw)
 	if err == nil {
 		return json.Unmarshal([]byte(raw), dest)
 	}

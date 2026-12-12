@@ -120,10 +120,12 @@ type Options struct {
 	// Probe and FetchImage default to ffprobe and TMDb's image server.
 	Probe      func(ctx context.Context, path string) (time.Duration, error)
 	FetchImage func(ctx context.Context, path string) ([]byte, error)
-	// FetchTheme returns a show's theme by TVDB id, nil if there is none.
-	FetchTheme func(ctx context.Context, tvdb int) ([]byte, error)
-	// FFprobe is the ffprobe binary, for the release details.
+	// FetchTheme returns a show's theme by TMDb id, nil if there is none.
+	FetchTheme func(ctx context.Context, tmdb int) ([]byte, error)
+	// FFmpeg, FFprobe, and YtDlp are the external tool binaries.
+	FFmpeg  string
 	FFprobe string
+	YtDlp   string
 	// FetchIMDb returns IMDb's gzipped ratings export.
 	FetchIMDb func(ctx context.Context) (io.ReadCloser, error)
 	// FanartKey enables fanart.tv as the first source for logos.
@@ -145,11 +147,15 @@ type Service struct {
 	indexed     func(ctx context.Context, paths []string) bool
 	probe       func(ctx context.Context, path string) (time.Duration, error)
 	fetchImage  func(ctx context.Context, path string) ([]byte, error)
-	fetchTheme  func(ctx context.Context, tvdb int) ([]byte, error)
+	fetchTheme  func(ctx context.Context, tmdb int) ([]byte, error)
 	fetchFanart func(ctx context.Context, kind string, id int) (fanartArt, error)
 	wake        chan struct{}
 	running     *runningJob
+	ffmpeg      string
 	ffprobe     string
+	ytdlp       string
+	themeMu     sync.Mutex
+	lastThemeAt time.Time
 	info        infoCache
 	upkeep      upkeepRuntime
 	fetchIMDb   func(ctx context.Context) (io.ReadCloser, error)
@@ -193,9 +199,17 @@ func New(ctx context.Context, opts Options) *Service {
 	if s.fetchIMDb == nil {
 		s.fetchIMDb = downloadIMDbRatings
 	}
+	s.ffmpeg = opts.FFmpeg
+	if s.ffmpeg == "" {
+		s.ffmpeg = "ffmpeg"
+	}
 	s.ffprobe = opts.FFprobe
 	if s.ffprobe == "" {
 		s.ffprobe = "ffprobe"
+	}
+	s.ytdlp = opts.YtDlp
+	if s.ytdlp == "" {
+		s.ytdlp = "yt-dlp"
 	}
 	if s.probe == nil {
 		s.probe = probeVideo
@@ -204,7 +218,7 @@ func New(ctx context.Context, opts Options) *Service {
 		s.fetchImage = downloadImage
 	}
 	if s.fetchTheme == nil {
-		s.fetchTheme = downloadTheme
+		s.fetchTheme = s.downloadTheme
 	}
 	s.fetchFanart = opts.FetchFanart
 	if key := strings.TrimSpace(opts.FanartKey); s.fetchFanart == nil && key != "" {

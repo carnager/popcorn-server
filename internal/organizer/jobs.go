@@ -625,6 +625,6 @@ func (s *Service) writeShowExtras(ctx context.Context, m tmdbShow, seasons map[i
 		}
 	}
 	s.saveActors(ctx, dir, m.Credits, &warnings)
-	s.saveTheme(ctx, dir, m.External.TVDb, &warnings)
+	s.saveTheme(ctx, dir, m.ID, &warnings)
 	return warnings, ctx.Err()
 }

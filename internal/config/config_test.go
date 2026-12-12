@@ -27,6 +27,7 @@ func TestLoadMergesFileDefaultsAndEnvironment(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", dataDir)
 	t.Setenv("POPCORN_DATABASE", dbPath)
 	t.Setenv("POPCORN_TMDB_READ_ACCESS_TOKEN", "read-token")
+	t.Setenv("POPCORN_YTDLP", "/opt/bin/yt-dlp")
 	t.Setenv("POPCORN_AUTO_SCAN_INTERVAL", "30m")
 	t.Setenv("POPCORN_AUTO_SCAN_WATCH_DEPTH", "1")
 
@@ -58,6 +59,9 @@ type = ""
 	}
 	if cfg.TMDbReadToken != "read-token" {
 		t.Fatalf("tmdb read token = %q, want env override", cfg.TMDbReadToken)
+	}
+	if cfg.YtDlpPath != "/opt/bin/yt-dlp" {
+		t.Fatalf("yt-dlp path = %q, want env override", cfg.YtDlpPath)
 	}
 	if cfg.ScanOnStart {
 		t.Fatalf("scanOnStart = true, want false from config")
