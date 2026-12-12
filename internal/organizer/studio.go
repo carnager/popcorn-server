@@ -56,6 +56,7 @@ type StudioTitle struct {
 	HasFanart      bool          `json:"hasFanart"`
 	HasLogo        bool          `json:"hasLogo"`
 	HasTheme       bool          `json:"hasTheme"`
+	HasTrailer     bool          `json:"hasTrailer"`
 	MissingActors  int           `json:"missingActors,omitempty"`
 	MissingSeasons int           `json:"missingSeasons,omitempty"`
 	MissingStills  int           `json:"missingStills,omitempty"`
@@ -258,6 +259,7 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 			hasPoster := it.PosterPath != ""
 			hasFanart := it.BackdropPath != ""
 			hasLogo := !flat && anyImage(dir, "clearlogoart", "clearlogo", "logo", "clearart")
+			hasTrailer := !flat && findTrailerPath(dir, it.Path) != ""
 			row := StudioTitle{
 				ID:             id,
 				Kind:           "movie",
@@ -286,6 +288,7 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 				HasPoster:      hasPoster,
 				HasFanart:      hasFanart,
 				HasLogo:        hasLogo,
+				HasTrailer:     hasTrailer,
 				Unmatched:      tmdb == 0 && it.IMDbID == "" && tvdb == 0,
 				PosterV:        it.PosterMTimeUnix,
 				BackdropV:      it.BackdropMTimeUnix,
@@ -296,6 +299,7 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 				row.HasPoster = ut.Missing.Poster == 0 && ut.Unavailable.Poster == 0
 				row.HasFanart = ut.Missing.Fanart == 0 && ut.Unavailable.Fanart == 0
 				row.HasLogo = ut.Missing.Logo == 0 && ut.Unavailable.Logo == 0
+				row.HasTrailer = ut.Missing.Trailer == 0 && ut.Unavailable.Trailer == 0
 				row.MissingActors = ut.Missing.Actors
 				row.Missing = ut.Missing
 				row.Unavailable = ut.Unavailable
@@ -312,6 +316,9 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 				}
 				if !flat && !hasLogo {
 					row.Missing.Logo = 1
+				}
+				if !flat && !hasTrailer {
+					row.Missing.Trailer = 1
 				}
 			}
 			titles = append(titles, row)
@@ -607,6 +614,13 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 			assets["poster"] = statImageBase(t.dir, "poster", "folder", "cover", st+"-poster", st)
 			assets["fanart"] = statImageBase(t.dir, "fanart", "backdrop", st+"-fanart")
 			assets["logo"] = statImageBase(t.dir, "clearlogo", "clearlogoart", "logo", "clearart")
+			if tp := findTrailerPath(t.dir, t.item.Path); tp != "" {
+				if info, err := os.Stat(tp); err == nil {
+					assets["trailer"] = StudioAssetStatus{Present: true, File: filepath.Base(tp), Size: info.Size(), MTime: info.ModTime().Unix()}
+				}
+			} else {
+				assets["trailer"] = StudioAssetStatus{}
+			}
 		}
 	} else {
 		assets["poster"] = statImageBase(t.dir, "poster", "folder", "cover")

@@ -561,6 +561,7 @@ func (s *Service) writeMovieExtras(ctx context.Context, m tmdbMovie, f stagedFil
 		}
 	}
 	s.saveActors(ctx, dir, m.Credits, &warnings)
+	s.saveTrailer(ctx, dir, m.ID, &warnings)
 	return warnings, ctx.Err()
 }
 

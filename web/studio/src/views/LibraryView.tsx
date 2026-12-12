@@ -38,6 +38,7 @@ type Facet =
   | "missing_fanart"
   | "missing_logo"
   | "missing_theme"
+  | "missing_trailer"
   | "missing_actors"
   | "missing_seasons"
   | "missing_stills"
@@ -156,6 +157,7 @@ export function LibraryView({
     let missingFanart = 0;
     let missingLogo = 0;
     let missingTheme = 0;
+    let missingTrailer = 0;
     let missingActors = 0;
     let missingSeasons = 0;
     let missingStills = 0;
@@ -170,6 +172,7 @@ export function LibraryView({
       if ((t.missing?.fanart || 0) > 0) missingFanart++;
       if (!t.flat && (t.missing?.logo || 0) > 0) missingLogo++;
       if (t.kind === "tv" && (t.missing?.theme || 0) > 0) missingTheme++;
+      if (t.kind === "movie" && !t.flat && (t.missing?.trailer || 0) > 0) missingTrailer++;
       if ((t.missing?.actors || t.missingActors || 0) > 0) missingActors++;
       if ((t.missing?.seasons || t.missingSeasons || 0) > 0) missingSeasons++;
       if ((t.missing?.stills || t.missingStills || 0) > 0) missingStills++;
@@ -187,6 +190,7 @@ export function LibraryView({
       missingFanart,
       missingLogo,
       missingTheme,
+      missingTrailer,
       missingActors,
       missingSeasons,
       missingStills,
@@ -205,6 +209,7 @@ export function LibraryView({
       if (facet === "missing_fanart" && !(t.missing?.fanart || 0)) return false;
       if (facet === "missing_logo" && (t.flat || !(t.missing?.logo || 0))) return false;
       if (facet === "missing_theme" && (t.kind !== "tv" || !(t.missing?.theme || 0))) return false;
+      if (facet === "missing_trailer" && (t.kind !== "movie" || t.flat || !(t.missing?.trailer || 0))) return false;
       if (facet === "missing_actors" && !(t.missing?.actors || t.missingActors || 0)) return false;
       if (facet === "missing_seasons" && !(t.missing?.seasons || t.missingSeasons || 0)) return false;
       if (facet === "missing_stills" && !(t.missing?.stills || t.missingStills || 0)) return false;
@@ -334,18 +339,19 @@ export function LibraryView({
         id: "assets",
         accessorFn: (t) => countMissing(t.missing),
         header: () => (
-          <div className="grid grid-cols-8 gap-1 text-center text-[9px] tracking-normal font-semibold text-ink-3" title="NFO · Poster · Backdrop · Logo · Actors · Theme · Seasons · Stills">
+          <div className="grid grid-cols-9 gap-1 text-center text-[9px] tracking-normal font-semibold text-ink-3" title="NFO · Poster · Backdrop · Logo · Actors · Trailer · Theme · Seasons · Stills">
             <span title="NFO file(s)">NFO</span>
             <span title="Poster">P</span>
             <span title="Backdrop / Fanart">B</span>
             <span title="Clearlogo">L</span>
             <span title="Actor portraits">A</span>
+            <span title="Trailer (Movie)">▶</span>
             <span title="Theme music (TV)">♪</span>
             <span title="Season posters (TV)">S</span>
             <span title="Episode stills (TV)">E</span>
           </div>
         ),
-        size: 224,
+        size: 248,
         cell: ({ row }) => {
           const t = row.original;
           const isTV = t.kind === "tv";
@@ -357,6 +363,7 @@ export function LibraryView({
           const logoState = slotStateOf(!t.flat, t.hasLogo, m.logo || 0, u.logo || 0);
           const actorMiss = m.actors || t.missingActors || 0;
           const actorsState = slotStateOf(!t.flat, actorMiss === 0, actorMiss, u.actors || 0);
+          const trailerState = slotStateOf(!isTV && !t.flat, Boolean(t.hasTrailer), m.trailer || 0, u.trailer || 0);
           const themeState = slotStateOf(isTV, t.hasTheme, m.theme || 0, u.theme || 0);
           const seasonMiss = m.seasons || t.missingSeasons || 0;
           const seasonsState = slotStateOf(isTV, seasonMiss === 0, seasonMiss, u.seasons || 0);
@@ -373,12 +380,13 @@ export function LibraryView({
                   : `${name}: ${cnt && cnt > 1 ? `${cnt} missing` : "missing"}`;
 
           return (
-            <div className="grid grid-cols-8 gap-1">
+            <div className="grid grid-cols-9 gap-1">
               <MatrixDot state={nfoState} count={m.nfo} title={labelFor("NFO", nfoState, m.nfo)} />
               <MatrixDot state={posterState} title={labelFor("Poster", posterState)} />
               <MatrixDot state={fanartState} title={labelFor("Backdrop", fanartState)} />
               <MatrixDot state={logoState} title={labelFor("Clearlogo", logoState)} />
               <MatrixDot state={actorsState} count={actorMiss} title={labelFor("Actors", actorsState, actorMiss)} />
+              <MatrixDot state={trailerState} title={labelFor("Trailer", trailerState)} />
               <MatrixDot state={themeState} title={labelFor("Theme", themeState)} />
               <MatrixDot state={seasonsState} count={seasonMiss} title={labelFor("Season posters", seasonsState, seasonMiss)} />
               <MatrixDot state={stillsState} count={stillMiss} title={labelFor("Episode stills", stillsState, stillMiss)} />
@@ -593,6 +601,11 @@ export function LibraryView({
               No Theme
             </Pill>
           )}
+          {counts.missingTrailer > 0 && (
+            <Pill active={facet === "missing_trailer"} count={counts.missingTrailer} onClick={() => setFacet(facet === "missing_trailer" ? "all" : "missing_trailer")}>
+              No Trailer
+            </Pill>
+          )}
           {counts.missingActors > 0 && (
             <Pill active={facet === "missing_actors"} count={counts.missingActors} onClick={() => setFacet(facet === "missing_actors" ? "all" : "missing_actors")}>
               Missing Actors
@@ -676,7 +689,7 @@ export function LibraryView({
                 key={hg.id}
                 className="grid items-center gap-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-ink-3 select-none"
                 style={{
-                  gridTemplateColumns: "26px minmax(180px,1fr) 44px 48px 78px 66px 218px",
+                  gridTemplateColumns: "26px minmax(170px,1fr) 44px 48px 76px 64px 244px",
                 }}
               >
                 {hg.headers.map((h) => {
@@ -748,7 +761,7 @@ export function LibraryView({
                         width: "100%",
                         height: `${vRow.size}px`,
                         transform: `translateY(${vRow.start}px)`,
-                        gridTemplateColumns: "26px minmax(180px,1fr) 44px 48px 78px 66px 218px",
+                        gridTemplateColumns: "26px minmax(170px,1fr) 44px 48px 76px 64px 244px",
                       }}
                       className={cx(
                         "grid items-center gap-2 border-b border-line/60 px-3 cursor-pointer transition-colors",

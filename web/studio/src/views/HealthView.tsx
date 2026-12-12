@@ -10,7 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../lib/api";
-import { countMissing, cx, EXTRA_KINDS, formatMissingSummary, formatRelTime } from "../lib/format";
+import { countMissing, cx, EXTRA_KINDS, formatBytes, formatMissingSummary, formatRelTime } from "../lib/format";
 import type {
   MissingCounts,
   StudioHygieneReport,
@@ -43,6 +43,7 @@ export function HealthView({
     fixDeadThumbs: true,
     fillTmdbIds: true,
     removeSceneNfos: true,
+    removeArtworkClutter: false,
   });
   const [hygieneResult, setHygieneResult] = useState<StudioHygieneResult | null>(null);
 
@@ -91,7 +92,7 @@ export function HealthView({
       });
       setHygieneResult(res);
       toast(
-        `Cleaned ${res.filesModified} NFOs · ${res.thumbsReplaced} thumbs fixed, ${res.thumbsStripped} stripped, ${res.sceneNfosRemoved} scene NFOs removed`,
+        `Cleaned ${res.filesModified} NFOs · ${res.thumbsReplaced} thumbs fixed, ${res.sceneNfosRemoved} scene NFOs removed${res.clutterRemoved ? `, ${res.clutterRemoved} clutter files (${formatBytes(res.bytesReclaimed)}) removed` : ""}`,
         "ok",
       );
       await scanHygiene();
@@ -172,14 +173,14 @@ export function HealthView({
             <div className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">
               {!hygiene
                 ? "Not scanned"
-                : hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount === 0
+                : hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount + hygiene.clutterCount === 0
                   ? "Spotless"
-                  : `${(hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount).toLocaleString()} issues`}
+                  : `${(hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount + hygiene.clutterCount).toLocaleString()} items`}
             </div>
             <div className="mt-1 text-xs text-ink-3">
               {!hygiene
-                ? "Find dead Amazon/Jellyfin actor URLs, missing TMDb IDs, and leftover scene .nfo files."
-                : `${hygiene.deadThumbCount} dead thumbs · ${hygiene.missingTmdbNfos} missing TMDb IDs · ${hygiene.sceneNfoCount} scene NFOs`}
+                ? "Scan for dead actor URLs, missing TMDb IDs, scene .nfo files, and unused Kodi/tMM artwork clutter."
+                : `${hygiene.deadThumbCount} dead thumbs · ${hygiene.missingTmdbNfos} missing IDs · ${hygiene.sceneNfoCount} scene NFOs · ${hygiene.clutterCount.toLocaleString()} unused art (${formatBytes(hygiene.clutterBytes)})`}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -279,14 +280,26 @@ export function HealthView({
                   />
                   Delete scene NFOs ({hygiene.sceneNfoCount})
                 </label>
+                {hygiene.clutterCount > 0 && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-warn">
+                    <input
+                      type="checkbox"
+                      checked={hygieneOpts.removeArtworkClutter}
+                      onChange={(e) => setHygieneOpts((p) => ({ ...p, removeArtworkClutter: e.target.checked }))}
+                      className="accent-accent"
+                    />
+                    Remove unused Kodi/tMM artwork ({hygiene.clutterCount.toLocaleString()} · {formatBytes(hygiene.clutterBytes)})
+                  </label>
+                )}
               </div>
             )}
           </div>
           {hygieneResult && (
             <div className="rounded-md border border-ok/35 bg-ok/10 px-3 py-2 text-xs text-ok">
-              Done: {hygieneResult.filesModified} NFOs updated · {hygieneResult.thumbsReplaced} thumbs replaced with TMDb ·{" "}
-              {hygieneResult.thumbsStripped} dead thumbs removed · {hygieneResult.tmdbIdsAdded} TMDb IDs added ·{" "}
-              {hygieneResult.sceneNfosRemoved} scene NFOs removed.
+              Done: {hygieneResult.filesModified} NFOs updated · {hygieneResult.thumbsReplaced} thumbs fixed ·{" "}
+              {hygieneResult.thumbsStripped} dead stripped · {hygieneResult.tmdbIdsAdded} TMDb IDs added ·{" "}
+              {hygieneResult.sceneNfosRemoved} scene NFOs removed
+              {hygieneResult.clutterRemoved > 0 && ` · ${hygieneResult.clutterRemoved.toLocaleString()} unused artwork files removed (${formatBytes(hygieneResult.bytesReclaimed)} reclaimed)`}.
               {hygieneResult.backupPath && (
                 <div className="mt-0.5 font-mono text-[10px] text-ink-2">Backup: {hygieneResult.backupPath}</div>
               )}

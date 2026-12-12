@@ -38,13 +38,14 @@ type MissingCounts struct {
 	Fanart  int `json:"fanart"`
 	Logo    int `json:"logo"`
 	Theme   int `json:"theme"`
+	Trailer int `json:"trailer"`
 	Actors  int `json:"actors"`
 	Seasons int `json:"seasons"`
 	Stills  int `json:"stills"`
 }
 
 func (m MissingCounts) total() int {
-	return m.NFO + m.Poster + m.Fanart + m.Logo + m.Theme + m.Actors + m.Seasons + m.Stills
+	return m.NFO + m.Poster + m.Fanart + m.Logo + m.Theme + m.Trailer + m.Actors + m.Seasons + m.Stills
 }
 
 func (m *MissingCounts) add(o MissingCounts) {
@@ -53,6 +54,7 @@ func (m *MissingCounts) add(o MissingCounts) {
 	m.Fanart += o.Fanart
 	m.Logo += o.Logo
 	m.Theme += o.Theme
+	m.Trailer += o.Trailer
 	m.Actors += o.Actors
 	m.Seasons += o.Seasons
 	m.Stills += o.Stills
@@ -477,6 +479,9 @@ func filterMissing(m MissingCounts, kinds map[string]bool) MissingCounts {
 	if kinds["theme"] {
 		out.Theme = m.Theme
 	}
+	if kinds["trailer"] {
+		out.Trailer = m.Trailer
+	}
 	if kinds["actors"] {
 		out.Actors = m.Actors
 	}
@@ -598,6 +603,7 @@ func applyUnavailable(t *upkeepTitle, unavail map[string]bool) {
 	move("fanart", &t.Missing.Fanart, &t.Unavailable.Fanart)
 	move("logo", &t.Missing.Logo, &t.Unavailable.Logo)
 	move("theme", &t.Missing.Theme, &t.Unavailable.Theme)
+	move("trailer", &t.Missing.Trailer, &t.Unavailable.Trailer)
 	move("actors", &t.Missing.Actors, &t.Unavailable.Actors)
 	move("seasons", &t.Missing.Seasons, &t.Unavailable.Seasons)
 	move("stills", &t.Missing.Stills, &t.Unavailable.Stills)
@@ -647,6 +653,9 @@ func refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 		}
 		if media.ClearLogoArtworkPath("", t.item) == "" {
 			t.Missing.Logo = 1
+		}
+		if findTrailerPath(t.dir, t.item.Path) == "" {
+			t.Missing.Trailer = 1
 		}
 		t.actors = missingActors(t.nfo, t.dir)
 		t.Missing.Actors = len(t.actors)
@@ -1117,7 +1126,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	if m.Actors > 0 && !cur.flat {
 		s.stageActors(ctx, dir, cur.actors)
 	}
-	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Seasons+m.Stills > 0 {
+	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Trailer+m.Seasons+m.Stills > 0 {
 		id, reason := s.resolveTMDb(ctx, &cur)
 		resolvedID = id
 		if id > 0 {
@@ -1160,6 +1169,9 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 			if m.Theme > 0 && probe.Missing.Theme > 0 {
 				s.markUnavailable(ctx, cur.ID, "theme")
 			}
+			if m.Trailer > 0 && probe.Missing.Trailer > 0 {
+				s.markUnavailable(ctx, cur.ID, "trailer")
+			}
 			if m.Seasons > 0 && probe.Missing.Seasons > 0 {
 				s.markUnavailable(ctx, cur.ID, "seasons")
 			}
@@ -1200,44 +1212,49 @@ func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef
 }
 
 func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string) error {
-	if m.NFO+m.Poster+m.Fanart+m.Logo == 0 {
+	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Trailer == 0 {
 		return nil
 	}
-	full, err := s.movieFull(ctx, id)
-	if err != nil {
-		return err
-	}
-	if m.NFO > 0 {
-		nfo, err := movieNFO(full, filepath.Base(t.item.Path))
+	if m.NFO+m.Poster+m.Fanart+m.Logo > 0 {
+		full, err := s.movieFull(ctx, id)
 		if err != nil {
 			return err
 		}
-		if err := writeNew(filepath.Join(dir, filepath.Base(t.nfo)), nfo); err != nil {
-			return err
+		if m.NFO > 0 {
+			nfo, err := movieNFO(full, filepath.Base(t.item.Path))
+			if err != nil {
+				return err
+			}
+			if err := writeNew(filepath.Join(dir, filepath.Base(t.nfo)), nfo); err != nil {
+				return err
+			}
+			if wantActors && !t.flat {
+				s.saveActors(ctx, dir, full.Credits, warnings)
+			}
 		}
-		if wantActors && !t.flat {
-			s.saveActors(ctx, dir, full.Credits, warnings)
+		if m.Poster+m.Fanart+m.Logo > 0 {
+			images, err := s.images(ctx, "movie", id, full.OriginalLang)
+			if err != nil {
+				return err
+			}
+			posterName, fanartName := "poster.jpg", "fanart.jpg"
+			if t.flat {
+				s := stem(t.item.Path)
+				posterName, fanartName = s+"-poster.jpg", s+"-fanart.jpg"
+			}
+			if p := pickImage(images.Posters, "en", "de", "", full.OriginalLang); m.Poster > 0 && p != "" {
+				s.saveArtwork(ctx, dir, posterName, p, warnings)
+			}
+			if p := pickImage(images.Backdrops, "", "en", "de", full.OriginalLang); m.Fanart > 0 && p != "" {
+				s.saveArtwork(ctx, dir, fanartName, p, warnings)
+			}
+			if m.Logo > 0 && !t.flat && !s.saveFanartLogo(ctx, dir, "movies", id, full.OriginalLang, warnings) {
+				s.saveLogo(ctx, dir, images.Logos, full.OriginalLang, warnings)
+			}
 		}
 	}
-	if m.Poster+m.Fanart+m.Logo > 0 {
-		images, err := s.images(ctx, "movie", id, full.OriginalLang)
-		if err != nil {
-			return err
-		}
-		posterName, fanartName := "poster.jpg", "fanart.jpg"
-		if t.flat {
-			s := stem(t.item.Path)
-			posterName, fanartName = s+"-poster.jpg", s+"-fanart.jpg"
-		}
-		if p := pickImage(images.Posters, "en", "de", "", full.OriginalLang); m.Poster > 0 && p != "" {
-			s.saveArtwork(ctx, dir, posterName, p, warnings)
-		}
-		if p := pickImage(images.Backdrops, "", "en", "de", full.OriginalLang); m.Fanart > 0 && p != "" {
-			s.saveArtwork(ctx, dir, fanartName, p, warnings)
-		}
-		if m.Logo > 0 && !t.flat && !s.saveFanartLogo(ctx, dir, "movies", id, full.OriginalLang, warnings) {
-			s.saveLogo(ctx, dir, images.Logos, full.OriginalLang, warnings)
-		}
+	if m.Trailer > 0 && !t.flat {
+		s.saveTrailer(ctx, dir, id, warnings)
 	}
 	return nil
 }

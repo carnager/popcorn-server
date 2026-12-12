@@ -617,6 +617,39 @@ export function TitleInspector({
                   <span className={cx("h-2 w-2 shrink-0 rounded-full", (detail.missing.actors || 0) === 0 ? "bg-ok" : "bg-warn")} />
                 </div>
 
+                {t.kind === "movie" && !t.flat && (
+                  <div className="col-span-2 flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-ink flex items-center gap-1">
+                        <Film className="h-3 w-3 text-ink-3" /> Trailer
+                      </div>
+                      <div className="truncate text-[10px] text-ink-3">
+                        {detail.assets.trailer?.present
+                          ? `${detail.assets.trailer.file} · ${formatBytes(detail.assets.trailer.size)}`
+                          : detail.unavailable.trailer
+                            ? "Unavailable online"
+                            : "Missing local trailer"}
+                      </div>
+                    </div>
+                    {detail.assets.trailer?.present ? (
+                      <a
+                        href={`/watch/${encodeURIComponent(t.itemId)}/trailer`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-md border border-line-strong bg-panel px-2 py-1 text-[10px] font-medium text-ink hover:border-accent"
+                      >
+                        <Play className="h-2.5 w-2.5 text-accent" />
+                        Watch
+                      </a>
+                    ) : (
+                      <Button size="xs" variant="secondary" onClick={() => onFillOne(t.id, ["trailer"])}>
+                        <Download className="h-3 w-3" />
+                        Fetch
+                      </Button>
+                    )}
+                  </div>
+                )}
+
                 {t.kind === "tv" && (
                   <div className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-2">
                     <div className="min-w-0">

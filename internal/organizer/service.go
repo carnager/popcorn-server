@@ -123,6 +123,8 @@ type Options struct {
 	FetchImage func(ctx context.Context, path string) ([]byte, error)
 	// FetchTheme returns a show's theme by TMDb id, nil if there is none.
 	FetchTheme func(ctx context.Context, tmdb int) ([]byte, error)
+	// FetchTrailer saves a movie's trailer to dest, reporting whether one existed.
+	FetchTrailer func(ctx context.Context, tmdb int, dest string) (bool, error)
 	// FFmpeg, FFprobe, and YtDlp are the external tool binaries.
 	FFmpeg  string
 	FFprobe string
@@ -147,9 +149,10 @@ type Service struct {
 	scanPaths   func(lib config.Library, paths []string)
 	indexed     func(ctx context.Context, paths []string) bool
 	probe       func(ctx context.Context, path string) (time.Duration, error)
-	fetchImage  func(ctx context.Context, path string) ([]byte, error)
-	fetchTheme  func(ctx context.Context, tmdb int) ([]byte, error)
-	fetchFanart func(ctx context.Context, kind string, id int) (fanartArt, error)
+	fetchImage   func(ctx context.Context, path string) ([]byte, error)
+	fetchTheme   func(ctx context.Context, tmdb int) ([]byte, error)
+	fetchTrailer func(ctx context.Context, tmdb int, dest string) (bool, error)
+	fetchFanart  func(ctx context.Context, kind string, id int) (fanartArt, error)
 	wake        chan struct{}
 	running     *runningJob
 	ffmpeg      string
@@ -193,7 +196,7 @@ func New(ctx context.Context, opts Options) *Service {
 		db: opts.DB, log: opts.Log, tmdb: opts.TMDb, libs: opts.Libraries,
 		items: opts.Items, showNFO: opts.ShowNFO, lister: opts.Lister,
 		entries:   map[string]*entry{},
-		scanPaths: opts.ScanPaths, indexed: opts.Indexed, probe: opts.Probe, fetchImage: opts.FetchImage, fetchTheme: opts.FetchTheme,
+		scanPaths: opts.ScanPaths, indexed: opts.Indexed, probe: opts.Probe, fetchImage: opts.FetchImage, fetchTheme: opts.FetchTheme, fetchTrailer: opts.FetchTrailer,
 	}
 	s.baseCtx = ctx
 	s.fetchIMDb = opts.FetchIMDb
@@ -220,6 +223,9 @@ func New(ctx context.Context, opts Options) *Service {
 	}
 	if s.fetchTheme == nil {
 		s.fetchTheme = s.downloadTheme
+	}
+	if s.fetchTrailer == nil {
+		s.fetchTrailer = s.downloadTrailer
 	}
 	s.fetchFanart = opts.FetchFanart
 	if key := strings.TrimSpace(opts.FanartKey); s.fetchFanart == nil && key != "" {

@@ -69,11 +69,15 @@ func (a *App) showThemePath(r *http.Request, libraryID, showTitle string) string
 func itemTrailerPath(item media.Item) string {
 	dir := filepath.Dir(item.Path)
 	base := strings.TrimSuffix(filepath.Base(item.Path), filepath.Ext(item.Path))
-	return findNamedSidecar(dir, []string{
-		"trailer.mp4",
-		base + "-trailer.mp4",
-		base + ".trailer.mp4",
-	})
+	var candidates []string
+	for _, ext := range []string{".mp4", ".mkv", ".mov", ".webm"} {
+		candidates = append(candidates,
+			"trailer"+ext,
+			base+"-trailer"+ext,
+			base+".trailer"+ext,
+		)
+	}
+	return findNamedSidecar(dir, candidates)
 }
 
 func showRootDir(root, video string) string {

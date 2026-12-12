@@ -128,6 +128,9 @@ func newHarness(t *testing.T) *harness {
 			}
 			return []byte("ID3theme"), nil
 		},
+		FetchTrailer: func(context.Context, int, string) (bool, error) {
+			return false, nil
+		},
 	})
 	if err := h.s.SetFolders(ctx, []string{h.downloads}); err != nil {
 		t.Fatal(err)

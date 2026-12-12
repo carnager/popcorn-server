@@ -28,6 +28,7 @@ export function countMissing(m?: MissingCounts): number {
     (m.fanart || 0) +
     (m.logo || 0) +
     (m.theme || 0) +
+    (m.trailer || 0) +
     (m.actors || 0) +
     (m.seasons || 0) +
     (m.stills || 0)
@@ -37,6 +38,7 @@ export function countMissing(m?: MissingCounts): number {
 export const EXTRA_KINDS: Array<[keyof MissingCounts, string, string]> = [
   ["nfo", "NFO files", "NFO file"],
   ["theme", "Theme songs", "theme song"],
+  ["trailer", "Trailers", "trailer"],
   ["poster", "Posters", "poster"],
   ["fanart", "Backdrops", "backdrop"],
   ["logo", "Logos", "logo"],

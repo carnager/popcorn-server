@@ -44,6 +44,7 @@ export interface StudioTitle {
   hasFanart: boolean;
   hasLogo: boolean;
   hasTheme: boolean;
+  hasTrailer?: boolean;
   missingActors?: number;
   missingSeasons?: number;
   missingStills?: number;
@@ -147,6 +148,7 @@ export interface MissingCounts {
   fanart?: number;
   logo?: number;
   theme?: number;
+  trailer?: number;
   actors?: number;
   seasons?: number;
   stills?: number;
@@ -255,8 +257,36 @@ export interface InboxState {
   upkeepCount?: number;
 }
 
-export interface ReleaseDetail {
-  summary: InboxSummary;
+export interface PlannedFile {
+  source: string;
+  archive?: string;
+  size?: number;
+  season: number;
+  episode: number;
+  episodeEnd?: number;
+  numbered: boolean;
+  excluded?: boolean;
+  target?: string;
+  state: "new" | "exists" | "excluded" | "unresolved";
+  note?: string;
+}
+
+export interface ReleasePlan {
+  kind: string;
+  root?: string;
+  folder?: string;
+  existsAs?: string;
+  maybeAs?: string;
+  files: PlannedFile[];
+  new: number;
+  existing: number;
+  unresolved: number;
+  ready: boolean;
+  blockers?: string[];
+}
+
+export interface ReleaseDetail extends InboxSummary {
+  folder: string;
   candidates?: Candidate[];
   choice?: {
     kind?: string;
@@ -264,19 +294,23 @@ export interface ReleaseDetail {
     skip?: boolean;
     files?: Record<string, { season?: number; episode?: number; episodeEnd?: number; excluded?: boolean; auto?: string }>;
   };
-  files?: Array<{
-    name: string;
-    relPath: string;
-    size: number;
-    season?: number;
-    episode?: number;
-    episodeEnd?: number;
-    excluded?: boolean;
-    auto?: string;
-    existing?: boolean;
-  }>;
-  plan?: Array<{ from: string; to: string; existing?: boolean }>;
+  plan: ReleasePlan;
   matchError?: string;
+}
+
+export interface BrowseEntry {
+  name: string;
+  path: string;
+  dir: boolean;
+  size?: number;
+  video?: boolean;
+}
+
+export interface BrowseResponse {
+  path: string;
+  parent?: string;
+  entries: BrowseEntry[];
+  roots: string[];
 }
 
 export interface ReleaseInfo {
@@ -356,12 +390,13 @@ export interface UpkeepState {
 }
 
 export interface StudioHygieneItem {
-  kind: "dead_thumbs" | "missing_tmdb" | "scene_nfo";
+  kind: "dead_thumbs" | "missing_tmdb" | "scene_nfo" | "artwork_clutter";
   title: string;
   path: string;
   relPath: string;
   detail: string;
   count?: number;
+  bytes?: number;
 }
 
 export interface StudioHygieneReport {
@@ -370,6 +405,8 @@ export interface StudioHygieneReport {
   deadThumbCount: number;
   missingTmdbNfos: number;
   sceneNfoCount: number;
+  clutterCount: number;
+  clutterBytes: number;
   items: StudioHygieneItem[];
   scannedAt: string;
 }
@@ -381,6 +418,8 @@ export interface StudioHygieneResult {
   thumbsStripped: number;
   tmdbIdsAdded: number;
   sceneNfosRemoved: number;
+  clutterRemoved: number;
+  bytesReclaimed: number;
   errors?: string[];
 }
 

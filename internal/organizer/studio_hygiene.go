@@ -20,12 +20,13 @@ import (
 
 // StudioHygieneItem describes one detected NFO/folder hygiene issue.
 type StudioHygieneItem struct {
-	Kind    string `json:"kind"` // "dead_thumbs", "missing_tmdb", "scene_nfo"
+	Kind    string `json:"kind"` // "dead_thumbs", "missing_tmdb", "scene_nfo", "artwork_clutter"
 	Title   string `json:"title"`
 	Path    string `json:"path"`
 	RelPath string `json:"relPath"`
 	Detail  string `json:"detail"`
 	Count   int    `json:"count,omitempty"`
+	Bytes   int64  `json:"bytes,omitempty"`
 }
 
 // StudioHygieneReport summarizes all detected hygiene issues across libraries.
@@ -35,15 +36,18 @@ type StudioHygieneReport struct {
 	DeadThumbCount  int                 `json:"deadThumbCount"`
 	MissingTMDbNFOs int                 `json:"missingTmdbNfos"`
 	SceneNFOCount   int                 `json:"sceneNfoCount"`
+	ClutterCount    int                 `json:"clutterCount"`
+	ClutterBytes    int64               `json:"clutterBytes"`
 	Items           []StudioHygieneItem `json:"items"`
 	ScannedAt       string              `json:"scannedAt"`
 }
 
 // StudioHygieneApplyRequest chooses which cleanup passes to execute.
 type StudioHygieneApplyRequest struct {
-	FixDeadThumbs   bool `json:"fixDeadThumbs"`
-	FillTMDbIDs     bool `json:"fillTmdbIds"`
-	RemoveSceneNFOs bool `json:"removeSceneNfos"`
+	FixDeadThumbs        bool `json:"fixDeadThumbs"`
+	FillTMDbIDs          bool `json:"fillTmdbIds"`
+	RemoveSceneNFOs      bool `json:"removeSceneNfos"`
+	RemoveArtworkClutter bool `json:"removeArtworkClutter"`
 }
 
 // StudioHygieneResult summarizes what was repaired.
@@ -54,13 +58,20 @@ type StudioHygieneResult struct {
 	ThumbsStripped   int      `json:"thumbsStripped"`
 	TMDbIDsAdded     int      `json:"tmdbIdsAdded"`
 	SceneNFOsRemoved int      `json:"sceneNfosRemoved"`
+	ClutterRemoved   int      `json:"clutterRemoved"`
+	BytesReclaimed   int64    `json:"bytesReclaimed"`
 	Errors           []string `json:"errors,omitempty"`
 }
 
 var (
-	reActorBlock = regexp.MustCompile(`(?s)<actor\b[^>]*>.*?</actor>`)
-	reActorName  = regexp.MustCompile(`(?s)<name>(.*?)</name>`)
-	reActorThumb = regexp.MustCompile(`(?s)([ \t]*<thumb>)(.*?)(</thumb>[ \t]*\r?\n?)`)
+	reActorBlock      = regexp.MustCompile(`(?s)<actor\b[^>]*>.*?</actor>`)
+	reActorName       = regexp.MustCompile(`(?s)<name>(.*?)</name>`)
+	reActorThumb      = regexp.MustCompile(`(?s)([ \t]*<thumb>)(.*?)(</thumb>[ \t]*\r?\n?)`)
+	reNumberedFanart  = regexp.MustCompile(`(?i)(?:^|[-_.])(?:fanart|backdrop)\d+\.(?:jpg|jpeg|png|webp)$`)
+	reAlwaysClutter   = regexp.MustCompile(`(?i)^(?:banner|disc|discart|keyart|thumb)\.(?:jpg|jpeg|png|webp)$`)
+	reRedundantClear  = regexp.MustCompile(`(?i)^clearart\.(?:jpg|jpeg|png|webp)$`)
+	reRedundantLogo   = regexp.MustCompile(`(?i)^logo\.(?:jpg|jpeg|png|webp)$`)
+	reRedundantBack   = regexp.MustCompile(`(?i)^backdrop\.(?:jpg|jpeg|png|webp)$`)
 )
 
 func foldName(s string) string {
@@ -247,6 +258,49 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 					})
 				}
 			}
+
+			// Detect unused Kodi/tMM artwork clutter in top-level title folders
+			hasClearlogo := anyImage(dir, "clearlogo", "clearlogoart")
+			hasAnyLogo := hasClearlogo || anyImage(dir, "logo")
+			hasFanart := anyImage(dir, "fanart")
+			for _, f := range sub {
+				if f.IsDir() {
+					continue
+				}
+				name := f.Name()
+				reason := ""
+				switch {
+				case reNumberedFanart.MatchString(name):
+					reason = "Extra numbered backdrop unused by Popcorn"
+				case reAlwaysClutter.MatchString(name):
+					reason = "Kodi/tMM artwork unused by Popcorn"
+				case reRedundantClear.MatchString(name) && hasAnyLogo:
+					reason = "Redundant clearart (clearlogo/logo already present)"
+				case reRedundantLogo.MatchString(name) && hasClearlogo:
+					reason = "Duplicate logo (clearlogo already present)"
+				case reRedundantBack.MatchString(name) && hasFanart:
+					reason = "Duplicate backdrop (fanart already present)"
+				}
+				if reason == "" {
+					continue
+				}
+				p := filepath.Join(dir, name)
+				info, err := f.Info()
+				if err != nil {
+					continue
+				}
+				rel, _ := filepath.Rel(lib.Path, p)
+				rep.ClutterCount++
+				rep.ClutterBytes += info.Size()
+				rep.Items = append(rep.Items, StudioHygieneItem{
+					Kind:    "artwork_clutter",
+					Title:   entry.Name(),
+					Path:    p,
+					RelPath: filepath.ToSlash(rel),
+					Detail:  reason,
+					Bytes:   info.Size(),
+				})
+			}
 		}
 	}
 	sort.Slice(rep.Items, func(i, j int) bool {
@@ -322,26 +376,32 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 	}
 	var res StudioHygieneResult
 	var toBackup []string
+	hasClutter := false
 	for _, it := range rep.Items {
 		if (it.Kind == "dead_thumbs" && req.FixDeadThumbs) ||
 			(it.Kind == "missing_tmdb" && req.FillTMDbIDs) ||
 			(it.Kind == "scene_nfo" && req.RemoveSceneNFOs) {
 			toBackup = append(toBackup, it.Path)
 		}
+		if it.Kind == "artwork_clutter" && req.RemoveArtworkClutter {
+			hasClutter = true
+		}
 	}
-	if len(toBackup) == 0 {
+	if len(toBackup) == 0 && !hasClutter {
 		return res, nil
 	}
 
-	backupDir := filepath.Join(os.TempDir(), "popcorn-studio-backups")
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		backupDir = filepath.Join(home, ".local", "share", "popcorn", "backups")
+	if len(toBackup) > 0 {
+		backupDir := filepath.Join(os.TempDir(), "popcorn-studio-backups")
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			backupDir = filepath.Join(home, ".local", "share", "popcorn", "backups")
+		}
+		backupPath := filepath.Join(backupDir, fmt.Sprintf("nfo-hygiene-%s.tar.gz", time.Now().Format("20060102-150405")))
+		if err := backupFilesTarGz(backupPath, toBackup); err != nil {
+			return res, fmt.Errorf("backup failed: %w", err)
+		}
+		res.BackupPath = backupPath
 	}
-	backupPath := filepath.Join(backupDir, fmt.Sprintf("nfo-hygiene-%s.tar.gz", time.Now().Format("20060102-150405")))
-	if err := backupFilesTarGz(backupPath, toBackup); err != nil {
-		return res, fmt.Errorf("backup failed: %w", err)
-	}
-	res.BackupPath = backupPath
 
 	changedDirs := map[string]map[string]bool{}
 	markChanged := func(path string) {
@@ -366,6 +426,22 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 			} else {
 				res.SceneNFOsRemoved++
+				markChanged(it.Path)
+			}
+		}
+	}
+
+	// 1b. Remove unused Kodi/tMM artwork clutter
+	if req.RemoveArtworkClutter {
+		for _, it := range rep.Items {
+			if it.Kind != "artwork_clutter" {
+				continue
+			}
+			if err := os.Remove(it.Path); err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
+			} else {
+				res.ClutterRemoved++
+				res.BytesReclaimed += it.Bytes
 				markChanged(it.Path)
 			}
 		}

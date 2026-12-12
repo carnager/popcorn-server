@@ -275,6 +275,171 @@ func (s *Service) saveTheme(ctx context.Context, dir string, tmdb int, warnings 
 	}
 }
 
+var trailerExts = []string{".mp4", ".mkv", ".mov", ".webm"}
+
+// findTrailerPath returns an existing local trailer file for a movie folder.
+func findTrailerPath(dir, videoPath string) string {
+	base := ""
+	if videoPath != "" {
+		base = stem(videoPath)
+	}
+	for _, ext := range trailerExts {
+		candidates := []string{"trailer" + ext}
+		if base != "" {
+			candidates = append(candidates, base+"-trailer"+ext, base+".trailer"+ext)
+		}
+		for _, name := range candidates {
+			p := filepath.Join(dir, name)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+type tmdbVideo struct {
+	Site     string `json:"site"`
+	Key      string `json:"key"`
+	Type     string `json:"type"`
+	Official bool   `json:"official"`
+	Lang     string `json:"iso_639_1"`
+}
+
+func pickTrailerKey(videos []tmdbVideo, prefLang string) string {
+	bestScore := -1
+	bestKey := ""
+	for _, v := range videos {
+		if !strings.EqualFold(v.Site, "YouTube") || strings.TrimSpace(v.Key) == "" {
+			continue
+		}
+		typ := strings.ToLower(v.Type)
+		if typ != "trailer" && typ != "teaser" {
+			continue
+		}
+		score := 0
+		if typ == "trailer" {
+			score += 20
+		}
+		if v.Official {
+			score += 10
+		}
+		if prefLang != "" && strings.EqualFold(v.Lang, prefLang) {
+			score += 5
+		}
+		if score > bestScore {
+			bestScore = score
+			bestKey = strings.TrimSpace(v.Key)
+		}
+	}
+	return bestKey
+}
+
+// lookupMovieTrailer resolves a movie's official YouTube trailer URL via TMDb
+// /3/movie/{id}/videos (preferring German, falling back to English).
+func (s *Service) lookupMovieTrailer(ctx context.Context, tmdb int) (string, error) {
+	if s.tmdb == nil || tmdb <= 0 {
+		return "", nil
+	}
+	var entry themerrEntry
+	key := fmt.Sprintf("trailer:movie:%d", tmdb)
+	err := s.cachedFor(ctx, key, 14, &entry, func() (any, error) {
+		for _, lang := range []string{"de-DE", "en-US"} {
+			var res struct {
+				Results []tmdbVideo `json:"results"`
+			}
+			if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/movie/%d/videos", tmdb), url.Values{"language": {lang}}, &res); err != nil {
+				return nil, err
+			}
+			if k := pickTrailerKey(res.Results, lang[:2]); k != "" {
+				return themerrEntry{URL: "https://www.youtube.com/watch?v=" + k}, nil
+			}
+		}
+		return themerrEntry{}, nil
+	})
+	return entry.URL, err
+}
+
+// downloadTrailer fetches a movie's trailer as an H.264/AAC MP4 (up to 1080p)
+// into dest using yt-dlp and ffmpeg. Returns (false, nil) when TMDb has no trailer.
+func (s *Service) downloadTrailer(ctx context.Context, tmdb int, dest string) (bool, error) {
+	link, err := s.lookupMovieTrailer(ctx, tmdb)
+	if err != nil || link == "" {
+		return false, err
+	}
+	ytdlpBin, err := resolveTool(s.ytdlp)
+	if err != nil {
+		return false, err
+	}
+	s.themeMu.Lock()
+	defer s.themeMu.Unlock()
+	if themeCooldown > 0 && !s.lastThemeAt.IsZero() {
+		if wait := themeCooldown - time.Since(s.lastThemeAt); wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				timer.Stop()
+				return false, ctx.Err()
+			}
+		}
+	}
+	defer func() { s.lastThemeAt = time.Now() }()
+
+	tmp, err := os.MkdirTemp("", "popcorn-trailer-*")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(tmp)
+
+	dlCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	args := []string{
+		"--no-playlist",
+		"--no-progress",
+		"--no-cache-dir",
+		"--max-filesize", "120m",
+		"-f", "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]",
+		"--merge-output-format", "mp4",
+		"-o", filepath.Join(tmp, "trailer.%(ext)s"),
+	}
+	if ffmpegBin, err := exec.LookPath(s.ffmpeg); err == nil {
+		args = append(args, "--ffmpeg-location", ffmpegBin)
+	}
+	args = append(args, "--", link)
+
+	out, err := exec.CommandContext(dlCtx, ytdlpBin, args...).CombinedOutput()
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, ytdlpError(out, err)
+	}
+	mp4Path := filepath.Join(tmp, "trailer.mp4")
+	info, err := os.Stat(mp4Path)
+	if err != nil || info.Size() == 0 {
+		return false, fmt.Errorf("yt-dlp produced no trailer.mp4")
+	}
+	data, err := os.ReadFile(mp4Path)
+	if err != nil {
+		return false, err
+	}
+	if err := writeNew(dest, data); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *Service) saveTrailer(ctx context.Context, dir string, tmdb int, warnings *[]string) {
+	if tmdb <= 0 || s.fetchTrailer == nil {
+		return
+	}
+	_, err := s.fetchTrailer(ctx, tmdb, filepath.Join(dir, "trailer.mp4"))
+	if err != nil && ctx.Err() == nil {
+		*warnings = append(*warnings, "Could not save trailer: "+err.Error())
+	}
+}
+
 func (s *Service) seasonPoster(ctx context.Context, show, season int, original string) string {
 	var out tmdbImages
 	err := s.cached(ctx, fmt.Sprintf("images:season:%d:%d:%s", show, season, original), &out, func() (any, error) {
