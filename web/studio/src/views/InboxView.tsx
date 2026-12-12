@@ -429,7 +429,7 @@ export function InboxView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {currentSummary.match && currentSummary.status !== "in_library" && (
+                  {currentSummary.match && currentSummary.status !== "in_library" && currentSummary.status !== "busy" && (
                     <Button size="md" variant="primary" onClick={() => importOne(currentSummary.id)}>
                       <Download className="h-3.5 w-3.5" />
                       Import to library

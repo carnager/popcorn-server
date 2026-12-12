@@ -159,6 +159,36 @@ function StudioShell() {
     return () => clearInterval(t);
   }, [inboxBusy, loadInbox]);
 
+  // Poll settling ("Still downloading") releases every 5s until popcornd's 60s settle window clears
+  const inboxSettling = (inbox?.counts?.busy || 0) > 0;
+  useEffect(() => {
+    if (!inboxSettling || inboxBusy) return;
+    const t = setInterval(() => {
+      void loadInbox();
+    }, 5000);
+    return () => clearInterval(t);
+  }, [inboxSettling, inboxBusy, loadInbox]);
+
+  // Watch /api/inbox/pulse so newly dropped files in _incoming and background updates appear live
+  const pulseRev = useRef<number | null>(null);
+  useEffect(() => {
+    if (!user?.isAdmin) return;
+    const t = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const { revision } = await api<{ revision: number }>("/api/inbox/pulse");
+        if (pulseRev.current !== null && revision !== pulseRev.current) {
+          void loadInbox();
+          void loadUpkeep();
+        }
+        pulseRev.current = revision;
+      } catch {
+        /* ignore transient */
+      }
+    }, 4000);
+    return () => clearInterval(t);
+  }, [user?.isAdmin, loadInbox, loadUpkeep]);
+
   // Refresh catalog whenever an upkeep audit or fill task finishes
   const prevBusy = useRef(false);
   useEffect(() => {
