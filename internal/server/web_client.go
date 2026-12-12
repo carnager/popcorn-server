@@ -89,6 +89,14 @@ func webClient() http.Handler {
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		switch {
+		case path == "manage" || path == "add":
+			target := "/studio"
+			if view := r.URL.Query().Get("view"); view != "" {
+				target = "/studio?view=" + url.QueryEscape(view)
+			}
+			http.Redirect(w, r, target, http.StatusFound)
+		case path == "studio" || strings.HasPrefix(path, "studio/"):
+			serveStudio(w, r, strings.TrimPrefix(path, "studio"))
 		case strings.HasPrefix(path, "@"):
 			serveClientAsset(w, r, strings.TrimPrefix(path, "@"))
 		case path == "remote":
@@ -141,6 +149,33 @@ func serveClientPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(strings.ReplaceAll(string(data), "__ASSETS__/", base)))
+}
+
+func serveStudio(w http.ResponseWriter, r *http.Request, rest string) {
+	asset := strings.TrimPrefix(rest, "/")
+	if asset != "" && !strings.Contains(asset, "..") {
+		if f, err := web.Files.Open("studio-dist/" + asset); err == nil {
+			info, statErr := f.Stat()
+			_ = f.Close()
+			if statErr == nil && !info.IsDir() {
+				if strings.HasPrefix(asset, "assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
+				http.ServeFileFS(w, r, web.Files, "studio-dist/"+asset)
+				return
+			}
+		}
+	}
+	data, err := web.Files.ReadFile("studio-dist/index.html")
+	if err != nil {
+		http.Error(w, "Popcorn Studio bundle missing", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(data)
 }
 
 func serveRemotePage(w http.ResponseWriter) {

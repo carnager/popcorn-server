@@ -12,6 +12,10 @@ if [[ -z "${JAVA_HOME:-}" && -d /usr/lib/jvm/java-21-openjdk ]]; then
 fi
 
 if [[ "$run_go" != "0" ]]; then
+  if [[ -d "$repo_root/web/studio/node_modules" ]] && command -v pnpm >/dev/null 2>&1; then
+    echo "==> pnpm --dir web/studio typecheck"
+    (cd "$repo_root/web/studio" && pnpm typecheck)
+  fi
   echo "==> go test ./..."
   (cd "$repo_root" && go test ./...)
 fi

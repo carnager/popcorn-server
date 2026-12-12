@@ -1,0 +1,420 @@
+export interface User {
+  id: number;
+  username: string;
+  displayName?: string;
+  isAdmin: boolean;
+  avatar?: string;
+}
+
+export interface StudioLib {
+  id: string;
+  name: string;
+  type: string;
+  path: string;
+}
+
+export interface StudioTitle {
+  id: string;
+  kind: "movie" | "tv";
+  libraryId: string;
+  itemId: number;
+  title: string;
+  sortTitle?: string;
+  originalTitle?: string;
+  year?: number;
+  rating?: number;
+  officialRating?: string;
+  genres?: string[];
+  tmdbId?: number;
+  imdbId?: string;
+  tvdbId?: number;
+  width?: number;
+  height?: number;
+  videoCodec?: string;
+  audioCodec?: string;
+  container?: string;
+  sizeBytes: number;
+  episodeCount?: number;
+  seasonCount?: number;
+  dir: string;
+  relDir: string;
+  flat?: boolean;
+  hasNfo: boolean;
+  hasPoster: boolean;
+  hasFanart: boolean;
+  hasLogo: boolean;
+  hasTheme: boolean;
+  missingActors?: number;
+  missingSeasons?: number;
+  missingStills?: number;
+  unmatched?: boolean;
+  posterV?: number;
+  backdropV?: number;
+  mtime?: number;
+}
+
+export interface StudioCatalog {
+  titles: StudioTitle[];
+  libraries: StudioLib[];
+  tmdb: boolean;
+  fanart: boolean;
+  audited: boolean;
+}
+
+export interface StudioRating {
+  name: string;
+  value: number;
+  votes: number;
+  max?: number;
+  default?: boolean;
+}
+
+export interface StudioActor {
+  name: string;
+  role?: string;
+  thumb?: string;
+  order?: number;
+  hasLocal: boolean;
+}
+
+export interface StudioNFO {
+  title: string;
+  originalTitle: string;
+  sortTitle: string;
+  year: number;
+  premiered: string;
+  runtime: number;
+  tagline: string;
+  plot: string;
+  officialRating: string;
+  set: string;
+  status?: string;
+  tmdbId: string;
+  imdbId: string;
+  tvdbId?: string;
+  genres: string[];
+  studios: string[];
+  countries: string[];
+  directors: string[];
+  writers: string[];
+  ratings?: StudioRating[];
+  actors?: StudioActor[];
+}
+
+export interface StudioAssetStatus {
+  present: boolean;
+  file?: string;
+  size?: number;
+  mtime?: number;
+}
+
+export interface StudioFile {
+  name: string;
+  relPath: string;
+  size: number;
+  kind: "video" | "nfo" | "image" | "subtitle" | "audio" | "other";
+  mtime: number;
+}
+
+export interface StudioEpisode {
+  id: number;
+  season: number;
+  episode: number;
+  title: string;
+  file: string;
+  relPath: string;
+  hasNfo: boolean;
+  hasThumb: boolean;
+  width?: number;
+  height?: number;
+  videoCodec?: string;
+  sizeBytes: number;
+}
+
+export interface StudioSeason {
+  number: number;
+  folder: string;
+  hasPoster: boolean;
+  posterV?: number;
+  episodes: StudioEpisode[];
+}
+
+export interface MissingCounts {
+  nfo?: number;
+  poster?: number;
+  fanart?: number;
+  logo?: number;
+  theme?: number;
+  actors?: number;
+  seasons?: number;
+  stills?: number;
+}
+
+export interface StudioTitleDetail {
+  title: StudioTitle;
+  nfoPath: string;
+  hasNfo: boolean;
+  nfo: StudioNFO;
+  assets: Record<string, StudioAssetStatus>;
+  files: StudioFile[];
+  seasons?: StudioSeason[];
+  missing: MissingCounts;
+  unavailable: MissingCounts;
+}
+
+export interface StudioArtworkCandidate {
+  id: string;
+  source: "tmdb" | "fanart";
+  previewUrl: string;
+  fullUrl: string;
+  width?: number;
+  height?: number;
+  language: string;
+  vote?: number;
+  votes?: number;
+}
+
+export interface StudioArtworkResponse {
+  kind: string;
+  season?: number;
+  current: StudioAssetStatus;
+  candidates: StudioArtworkCandidate[];
+  tmdbId?: number;
+  warning?: string;
+}
+
+export interface Candidate {
+  kind: "movie" | "tv";
+  id: number;
+  title: string;
+  originalTitle?: string;
+  year?: number;
+  poster?: string;
+  overview?: string;
+  score?: number;
+}
+
+export interface Match extends Candidate {
+  confident: boolean;
+  chosen?: boolean;
+}
+
+export interface InboxSummary {
+  id: string;
+  entry: string;
+  kind: string;
+  reason?: string;
+  title: string;
+  year?: number;
+  seasons?: number[];
+  fileCount: number;
+  archived?: boolean;
+  manual?: boolean;
+  incoming?: boolean;
+  problems?: string[];
+  size: number;
+  modTime: number;
+  match?: Match;
+  status: string;
+  statusText?: string;
+}
+
+export interface JobView {
+  id: number;
+  releaseId: string;
+  title: string;
+  kind: string;
+  status: string;
+  stage?: string;
+  progress: number;
+  bytesDone: number;
+  bytesTotal: number;
+  filesDone: number;
+  filesTotal: number;
+  warnings?: string[];
+  error?: string;
+  createdAt?: string;
+  finishedAt?: string;
+}
+
+export interface InboxState {
+  incoming?: string;
+  folders: string[];
+  tmdb: boolean;
+  scanning: boolean;
+  matching: boolean;
+  matchDone: number;
+  matchTotal: number;
+  scannedAt?: string;
+  error?: string;
+  counts: Record<string, number>;
+  releases: InboxSummary[];
+  jobs: JobView[];
+  upkeepCount?: number;
+}
+
+export interface ReleaseDetail {
+  summary: InboxSummary;
+  candidates?: Candidate[];
+  choice?: {
+    kind?: string;
+    tmdbId?: number;
+    skip?: boolean;
+    files?: Record<string, { season?: number; episode?: number; episodeEnd?: number; excluded?: boolean; auto?: string }>;
+  };
+  files?: Array<{
+    name: string;
+    relPath: string;
+    size: number;
+    season?: number;
+    episode?: number;
+    episodeEnd?: number;
+    excluded?: boolean;
+    auto?: string;
+    existing?: boolean;
+  }>;
+  plan?: Array<{ from: string; to: string; existing?: boolean }>;
+  matchError?: string;
+}
+
+export interface ReleaseInfo {
+  size: number;
+  files: number;
+  archived?: boolean;
+  sample?: string;
+  note?: string;
+  details?: {
+    resolution?: string;
+    codec?: string;
+    hdr?: string;
+    seconds?: number;
+    bitrate?: number;
+    audio?: Array<{ language?: string; codec?: string; channels?: string }>;
+    subtitles?: Array<{ language?: string; forced?: boolean }>;
+  };
+}
+
+export interface TitlePreviewData {
+  id: number;
+  kind: string;
+  title: string;
+  originalTitle?: string;
+  year?: number;
+  runtime?: number;
+  rating?: number;
+  genres?: string[];
+  tagline?: string;
+  overview?: string;
+  directors?: string[];
+  cast?: Array<{ name: string; character?: string; profile?: string }>;
+}
+
+export interface UpkeepTitle {
+  id: string;
+  kind: "movie" | "tv";
+  title: string;
+  year?: number;
+  unmatched?: boolean;
+  missing: MissingCounts;
+  unavailable: MissingCounts;
+}
+
+export interface UpkeepTask {
+  id: number;
+  kind: "extras" | "ratings";
+  dry?: boolean;
+  running: boolean;
+  stage?: string;
+  current?: string;
+  done: number;
+  total: number;
+  added: number;
+  changed: number;
+  unchanged: number;
+  unavailable: number;
+  failed: number;
+  cancelled?: boolean;
+  error?: string;
+  finishedAt?: string;
+  issues?: Array<{ title: string; message: string }>;
+}
+
+export interface UpkeepState {
+  audit: {
+    auditing: boolean;
+    at?: string;
+    error?: string;
+    titles: number;
+    totals: MissingCounts;
+    unavailable: MissingCounts;
+    list: UpkeepTitle[];
+  };
+  task?: UpkeepTask;
+  history?: UpkeepTask[];
+}
+
+export interface StudioHygieneItem {
+  kind: "dead_thumbs" | "missing_tmdb" | "scene_nfo";
+  title: string;
+  path: string;
+  relPath: string;
+  detail: string;
+  count?: number;
+}
+
+export interface StudioHygieneReport {
+  scannedNfos: number;
+  deadThumbNfos: number;
+  deadThumbCount: number;
+  missingTmdbNfos: number;
+  sceneNfoCount: number;
+  items: StudioHygieneItem[];
+  scannedAt: string;
+}
+
+export interface StudioHygieneResult {
+  backupPath?: string;
+  filesModified: number;
+  thumbsReplaced: number;
+  thumbsStripped: number;
+  tmdbIdsAdded: number;
+  sceneNfosRemoved: number;
+  errors?: string[];
+}
+
+export interface StudioRenameTemplates {
+  movieFolder: string;
+  movieFile: string;
+  showFolder: string;
+  seasonFolder: string;
+  episodeFile: string;
+  ascii: boolean;
+}
+
+export interface StudioRenameOp {
+  titleId: string;
+  title: string;
+  kind: "movie" | "tv";
+  opType: "dir" | "file";
+  libraryId: string;
+  oldPath: string;
+  newPath: string;
+  oldRel: string;
+  newRel: string;
+  companions?: number;
+  conflict?: string;
+}
+
+export interface StudioRenamePreviewResult {
+  templates: StudioRenameTemplates;
+  ops: StudioRenameOp[];
+  total: number;
+  conflicts: number;
+  unchanged: number;
+}
+
+export interface StudioRenameApplyResult {
+  renamed: number;
+  skipped: number;
+  errors?: string[];
+}

@@ -25,10 +25,14 @@ type fanartImage struct {
 }
 
 type fanartArt struct {
-	HDMovieLogo []fanartImage `json:"hdmovielogo"`
-	MovieLogo   []fanartImage `json:"movielogo"`
-	HDTVLogo    []fanartImage `json:"hdtvlogo"`
-	TVLogo      []fanartImage `json:"clearlogo"`
+	HDMovieLogo     []fanartImage `json:"hdmovielogo"`
+	MovieLogo       []fanartImage `json:"movielogo"`
+	HDTVLogo        []fanartImage `json:"hdtvlogo"`
+	TVLogo          []fanartImage `json:"clearlogo"`
+	MoviePoster     []fanartImage `json:"movieposter"`
+	TVPoster        []fanartImage `json:"tvposter"`
+	MovieBackground []fanartImage `json:"moviebackground"`
+	ShowBackground  []fanartImage `json:"showbackground"`
 }
 
 // fetchFanart reads a title's art list. kind is "movies" (TMDb id) or "tv"

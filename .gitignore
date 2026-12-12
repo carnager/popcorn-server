@@ -20,3 +20,4 @@ __pycache__/
 needs-fix.txt
 bitmap-subs.txt
 no-subtitle-blocks.txt
+web/studio/node_modules/

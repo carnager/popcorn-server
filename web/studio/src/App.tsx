@@ -1,0 +1,369 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Activity,
+  ArrowLeft,
+  FolderEdit,
+  Inbox,
+  Library,
+  Loader2,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
+import { api, ApiError } from "./lib/api";
+import { countMissing, cx } from "./lib/format";
+import type { InboxState, StudioCatalog, UpkeepState, User } from "./lib/types";
+import { ToastProvider, useToast } from "./components/Toast";
+import { Button } from "./components/ui";
+import { LibraryView } from "./views/LibraryView";
+import { InboxView } from "./views/InboxView";
+import { HealthView } from "./views/HealthView";
+import { RenamerView } from "./views/RenamerView";
+import { ActivityView } from "./views/ActivityView";
+
+type StudioTab = "library" | "inbox" | "health" | "renamer" | "activity";
+
+function initialTab(): StudioTab {
+  const path = window.location.pathname.replace(/^\/studio\/?/, "").split("/")[0];
+  const sp = new URLSearchParams(window.location.search).get("view") || path;
+  if (sp === "inbox" || sp === "health" || sp === "upkeep" || sp === "renamer" || sp === "activity") {
+    return sp === "upkeep" ? "health" : sp;
+  }
+  return "library";
+}
+
+function StudioShell() {
+  const { toast } = useToast();
+  const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [tab, setTab] = useState<StudioTab>(initialTab);
+  const [catalog, setCatalog] = useState<StudioCatalog | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [inbox, setInbox] = useState<InboxState | null>(null);
+  const [upkeep, setUpkeep] = useState<UpkeepState | null>(null);
+  const [focusTitleId, setFocusTitleId] = useState<string>("");
+  const [renameScope, setRenameScope] = useState<string[]>([]);
+
+  const switchTab = (next: StudioTab) => {
+    setTab(next);
+    const target = next === "library" ? "/studio" : `/studio/${next}`;
+    if (window.location.pathname !== target) {
+      window.history.replaceState(null, "", target);
+    }
+  };
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    try {
+      const c = await api<StudioCatalog>("/api/studio/titles");
+      setCatalog(c);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        toast(`Could not load library: ${(e as Error).message}`, "error");
+      }
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, [toast]);
+
+  const loadInbox = useCallback(async () => {
+    try {
+      const s = await api<InboxState>("/api/inbox");
+      setInbox(s);
+    } catch {
+      /* ignore transient */
+    }
+  }, []);
+
+  const loadUpkeep = useCallback(async () => {
+    try {
+      const u = await api<UpkeepState>("/api/inbox/upkeep");
+      setUpkeep(u);
+    } catch {
+      /* ignore transient */
+    }
+  }, []);
+
+  // Auth boot
+  useEffect(() => {
+    api<{ user?: User } | User>("/api/auth/me")
+      .then((res) => {
+        const u = "user" in res && res.user ? res.user : (res as User);
+        setUser(u);
+      })
+      .catch(() => setUser(null));
+  }, []);
+
+  // Initial data load once admin verified
+  useEffect(() => {
+    if (!user?.isAdmin) return;
+    void loadCatalog();
+    void loadInbox();
+    void loadUpkeep();
+  }, [user?.isAdmin, loadCatalog, loadInbox, loadUpkeep]);
+
+  // Kick off background upkeep audit once if not yet audited
+  const auditStarted = useRef(false);
+  useEffect(() => {
+    if (!user?.isAdmin || !upkeep || auditStarted.current) return;
+    if (!upkeep.audit?.at && !upkeep.audit?.auditing && !upkeep.task?.running) {
+      auditStarted.current = true;
+      void api("/api/inbox/upkeep/audit", { method: "POST", body: {} })
+        .then(() => setTimeout(loadUpkeep, 300))
+        .catch(() => {});
+    }
+  }, [user?.isAdmin, upkeep, loadUpkeep]);
+
+  const postUpkeep = useCallback(
+    async (action: string, body: unknown = {}) => {
+      try {
+        await api(`/api/inbox/upkeep/${action}`, { method: "POST", body });
+        await loadUpkeep();
+        setTimeout(() => {
+          void loadUpkeep();
+        }, 300);
+      } catch (e) {
+        toast((e as Error).message, "error");
+      }
+    },
+    [loadUpkeep, toast],
+  );
+
+  const fillTitles = useCallback(
+    (ids: string[], kinds?: string[]) => {
+      void postUpkeep("extras", { ids, ...(kinds?.length ? { kinds } : {}) });
+      toast(`Started filling ${ids.length} title${ids.length === 1 ? "" : "s"}…`);
+    },
+    [postUpkeep, toast],
+  );
+
+  // Poll while inbox or upkeep is busy
+  const upkeepBusy = Boolean(upkeep?.task?.running || upkeep?.audit?.auditing);
+  const inboxBusy = Boolean(
+    inbox?.scanning ||
+      inbox?.matching ||
+      (inbox?.jobs || []).some((j) => j.status === "queued" || j.status === "running"),
+  );
+
+  useEffect(() => {
+    if (!upkeepBusy) return;
+    const t = setInterval(() => {
+      void loadUpkeep();
+    }, 600);
+    return () => clearInterval(t);
+  }, [upkeepBusy, loadUpkeep]);
+
+  useEffect(() => {
+    if (!inboxBusy) return;
+    const t = setInterval(() => {
+      void loadInbox();
+    }, 1000);
+    return () => clearInterval(t);
+  }, [inboxBusy, loadInbox]);
+
+  // Refresh catalog whenever an upkeep audit or fill task finishes
+  const prevBusy = useRef(false);
+  useEffect(() => {
+    if (prevBusy.current && !upkeepBusy) {
+      void loadCatalog();
+      const t = upkeep?.task;
+      if (t && !t.running && !t.cancelled && !t.dry) {
+        if (t.error) toast(t.error, "error");
+        else if (t.kind === "extras") {
+          toast(
+            `${t.added.toLocaleString()} file${t.added === 1 ? "" : "s"} added${t.unavailable ? ` · ${t.unavailable.toLocaleString()} unavailable` : ""}${t.failed ? ` · ${t.failed} failed` : ""}`,
+            t.failed ? "error" : "ok",
+          );
+        } else if (t.kind === "ratings") {
+          toast(`${t.changed.toLocaleString()} ratings updated`, "ok");
+        }
+      }
+    }
+    prevBusy.current = upkeepBusy;
+  }, [upkeepBusy, upkeep?.task, loadCatalog, toast]);
+
+  if (user === undefined) {
+    return (
+      <div className="flex h-full items-center justify-center gap-2 text-xs text-ink-3">
+        <Loader2 className="h-4 w-4 animate-spin text-accent" />
+        Loading Popcorn Studio…
+      </div>
+    );
+  }
+
+  if (!user || !user.isAdmin) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <ShieldAlert className="h-9 w-9 text-accent" />
+        <h1 className="font-display text-xl font-bold text-ink">Admin access required</h1>
+        <p className="max-w-sm text-xs text-ink-3">
+          Sign in with an administrator account in Popcorn to use Popcorn Studio.
+        </p>
+        <a href="/">
+          <Button variant="primary" size="md">
+            Go to Popcorn
+          </Button>
+        </a>
+      </div>
+    );
+  }
+
+  const inboxBadge = (inbox?.counts?.new || 0) + (inbox?.counts?.partial || 0) + (inbox?.counts?.review || 0);
+  const healthBadge = (upkeep?.audit?.list || []).filter((t) => countMissing(t.missing) > 0).length;
+  const activeJobsCount =
+    (inbox?.jobs || []).filter((j) => j.status === "queued" || j.status === "running").length +
+    (upkeep?.task?.running ? 1 : 0);
+
+  const navItems: Array<{
+    id: StudioTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    pulse?: boolean;
+  }> = [
+    { id: "library", label: "Library", icon: <Library className="h-4 w-4" />, badge: catalog?.titles.length },
+    { id: "inbox", label: "Inbox", icon: <Inbox className="h-4 w-4" />, badge: inboxBadge || undefined },
+    { id: "health", label: "Health", icon: <Sparkles className="h-4 w-4" />, badge: healthBadge || undefined },
+    { id: "renamer", label: "Renamer", icon: <FolderEdit className="h-4 w-4" /> },
+    {
+      id: "activity",
+      label: "Activity",
+      icon: <Activity className="h-4 w-4" />,
+      badge: activeJobsCount || undefined,
+      pulse: activeJobsCount > 0,
+    },
+  ];
+
+  return (
+    <div className="flex h-full w-full overflow-hidden bg-canvas">
+      {/* Left workstation rail */}
+      <aside className="flex w-[196px] shrink-0 flex-col border-r border-line bg-rail select-none">
+        <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-3">
+          <svg className="h-5 w-5 shrink-0 fill-none stroke-accent" strokeWidth={3.6} strokeLinecap="round" viewBox="0 0 48 48">
+            <path d="M39.3 35.1a18.5 18.5 0 1 1 0-22.2" />
+            <path d="M34.5 30.8a12.5 12.5 0 1 1 0-13.6" />
+            <path d="M29.8 26.6a6.4 6.4 0 1 1 0-5.2" />
+          </svg>
+          <div className="min-w-0">
+            <div className="font-display text-sm font-bold leading-none text-ink">Popcorn</div>
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-accent mt-0.5">Studio</div>
+          </div>
+        </div>
+
+        <nav className="flex flex-1 flex-col gap-0.5 p-2">
+          {navItems.map((item) => {
+            const on = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => switchTab(item.id)}
+                className={cx(
+                  "flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer",
+                  on
+                    ? "bg-accent-soft text-accent"
+                    : "text-ink-2 hover:bg-surface hover:text-ink",
+                )}
+              >
+                <span className="flex items-center gap-2.5">
+                  {item.icon}
+                  <span>{item.label}</span>
+                </span>
+                {item.badge !== undefined && (
+                  <span
+                    className={cx(
+                      "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none",
+                      item.pulse
+                        ? "bg-accent text-accent-ink animate-pulse"
+                        : on
+                          ? "bg-accent/20 text-accent"
+                          : "bg-surface-2 text-ink-3",
+                    )}
+                  >
+                    {item.badge.toLocaleString()}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom status & Back to Popcorn */}
+        <div className="border-t border-line p-2 flex flex-col gap-1.5">
+          {(upkeepBusy || inboxBusy) && (
+            <button
+              type="button"
+              onClick={() => switchTab("activity")}
+              className="flex items-center gap-2 rounded-md border border-accent/30 bg-accent-soft px-2.5 py-1.5 text-[11px] text-accent cursor-pointer"
+            >
+              <Loader2 className="h-3 w-3 animate-spin shrink-0" />
+              <span className="truncate">
+                {upkeep?.task?.running
+                  ? `${upkeep.task.stage || "Working"}…`
+                  : upkeep?.audit?.auditing
+                    ? "Auditing library…"
+                    : "Inbox active…"}
+              </span>
+            </button>
+          )}
+          <a
+            href="/"
+            className="flex items-center gap-2 rounded-md px-2.5 py-2 text-xs text-ink-3 hover:bg-surface hover:text-ink transition-colors"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Popcorn</span>
+          </a>
+        </div>
+      </aside>
+
+      {/* Active workspace view */}
+      <main className="min-w-0 flex-1 overflow-hidden">
+        {tab === "library" && (
+          <LibraryView
+            catalog={catalog}
+            loading={catalogLoading}
+            externalSelectedId={focusTitleId}
+            onReload={loadCatalog}
+            onFillTitles={fillTitles}
+            onSendToRenamer={(ids) => {
+              setRenameScope(ids);
+              switchTab("renamer");
+            }}
+          />
+        )}
+        {tab === "inbox" && <InboxView inbox={inbox} onReload={loadInbox} />}
+        {tab === "health" && (
+          <HealthView
+            upkeep={upkeep}
+            onPostUpkeep={postUpkeep}
+            onOpenTitle={(id) => {
+              setFocusTitleId(id);
+              switchTab("library");
+            }}
+          />
+        )}
+        {tab === "renamer" && (
+          <RenamerView
+            scopedIds={renameScope}
+            onClearScope={() => setRenameScope([])}
+            onRenamed={loadCatalog}
+          />
+        )}
+        {tab === "activity" && (
+          <ActivityView
+            inbox={inbox}
+            upkeep={upkeep}
+            onReload={loadInbox}
+            onCancelUpkeep={() => void postUpkeep("cancel", {})}
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <StudioShell />
+    </ToastProvider>
+  );
+}

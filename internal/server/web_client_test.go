@@ -64,10 +64,31 @@ func TestRetiredMountsRedirect(t *testing.T) {
 		"/next/watch/12":                 "/watch/12",
 		"/web/settings":                  "/settings",
 		"/popcorn":                       "/",
+		"/manage":                        "/studio",
+		"/add":                           "/studio",
+		"/manage?view=upkeep":            "/studio?view=upkeep",
 	} {
 		rec := webGet(t, from)
 		if rec.Code != http.StatusFound || rec.Header().Get("Location") != to {
 			t.Errorf("%s: code=%d location=%q, want %q", from, rec.Code, rec.Header().Get("Location"), to)
 		}
+	}
+}
+
+func TestStudioRoutesAndAssets(t *testing.T) {
+	for _, p := range []string{"/studio", "/studio/", "/studio/health", "/studio/renamer"} {
+		rec := webGet(t, p)
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `id="root"`) {
+			t.Errorf("%s: code=%d cache=%q", p, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+	page := webGet(t, "/studio").Body.String()
+	match := regexp.MustCompile(`/studio/assets/[^"]+\.js`).FindString(page)
+	if match == "" {
+		t.Fatalf("no studio js asset in index.html")
+	}
+	rec := webGet(t, match)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("studio asset %s: code=%d cache=%q", match, rec.Code, rec.Header().Get("Cache-Control"))
 	}
 }

@@ -294,6 +294,10 @@ fi
 release_files=()
 
 if [[ "$build_server" == 1 ]]; then
+  if [[ -d "$repo_root/web/studio" ]] && command -v pnpm >/dev/null 2>&1; then
+    echo "==> build Popcorn Studio"
+    (cd "$repo_root/web/studio" && pnpm build)
+  fi
   echo "==> build server"
   (cd "$repo_root" && go build -trimpath -ldflags "-s -w -X popcorn/internal/version.Version=$version -X popcorn/internal/version.Commit=$commit -X popcorn/internal/version.BuildTime=$build_time" -o "$out_dir/popcornd" ./cmd/popcornd)
   (cd "$repo_root" && go build -trimpath -ldflags "-s -w" -o "$out_dir/popcorn-mpv" ./cmd/popcorn-mpv)

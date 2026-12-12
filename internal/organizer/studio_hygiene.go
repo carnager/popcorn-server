@@ -1,0 +1,533 @@
+package organizer
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"encoding/xml"
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// StudioHygieneItem describes one detected NFO/folder hygiene issue.
+type StudioHygieneItem struct {
+	Kind    string `json:"kind"` // "dead_thumbs", "missing_tmdb", "scene_nfo"
+	Title   string `json:"title"`
+	Path    string `json:"path"`
+	RelPath string `json:"relPath"`
+	Detail  string `json:"detail"`
+	Count   int    `json:"count,omitempty"`
+}
+
+// StudioHygieneReport summarizes all detected hygiene issues across libraries.
+type StudioHygieneReport struct {
+	ScannedNFOs     int                 `json:"scannedNfos"`
+	DeadThumbNFOs   int                 `json:"deadThumbNfos"`
+	DeadThumbCount  int                 `json:"deadThumbCount"`
+	MissingTMDbNFOs int                 `json:"missingTmdbNfos"`
+	SceneNFOCount   int                 `json:"sceneNfoCount"`
+	Items           []StudioHygieneItem `json:"items"`
+	ScannedAt       string              `json:"scannedAt"`
+}
+
+// StudioHygieneApplyRequest chooses which cleanup passes to execute.
+type StudioHygieneApplyRequest struct {
+	FixDeadThumbs   bool `json:"fixDeadThumbs"`
+	FillTMDbIDs     bool `json:"fillTmdbIds"`
+	RemoveSceneNFOs bool `json:"removeSceneNfos"`
+}
+
+// StudioHygieneResult summarizes what was repaired.
+type StudioHygieneResult struct {
+	BackupPath       string   `json:"backupPath,omitempty"`
+	FilesModified    int      `json:"filesModified"`
+	ThumbsReplaced   int      `json:"thumbsReplaced"`
+	ThumbsStripped   int      `json:"thumbsStripped"`
+	TMDbIDsAdded     int      `json:"tmdbIdsAdded"`
+	SceneNFOsRemoved int      `json:"sceneNfosRemoved"`
+	Errors           []string `json:"errors,omitempty"`
+}
+
+var (
+	reActorBlock = regexp.MustCompile(`(?s)<actor\b[^>]*>.*?</actor>`)
+	reActorName  = regexp.MustCompile(`(?s)<name>(.*?)</name>`)
+	reActorThumb = regexp.MustCompile(`(?s)([ \t]*<thumb>)(.*?)(</thumb>[ \t]*\r?\n?)`)
+)
+
+func foldName(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(ASCIIName(s))), " ")
+}
+
+func isLegacyOrBrokenThumb(thumb string) bool {
+	if strings.HasPrefix(thumb, "/config/") {
+		return true
+	}
+	u, err := url.Parse(thumb)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "m.media-amazon.com"
+}
+
+func checkURLAlive(ctx context.Context, raw string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, raw, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", "popcornd")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	return resp.StatusCode == http.StatusOK && (strings.Contains(ct, "image") || ct == "")
+}
+
+type nfoRootProbe struct {
+	XMLName   xml.Name `xml:""`
+	Title     string   `xml:"title"`
+	TMDbID    string   `xml:"tmdbid"`
+	IMDbID    string   `xml:"imdbid"`
+	ID        string   `xml:"id"`
+	UniqueIDs []struct {
+		Type  string `xml:"type,attr"`
+		Value string `xml:",chardata"`
+	} `xml:"uniqueid"`
+	Actors []struct {
+		Name  string `xml:"name"`
+		Thumb string `xml:"thumb"`
+	} `xml:"actor"`
+}
+
+func parseNFOProbe(data []byte) (nfoRootProbe, bool) {
+	var p nfoRootProbe
+	if err := xml.Unmarshal(data, &p); err != nil {
+		return p, false
+	}
+	if p.XMLName.Local != "movie" && p.XMLName.Local != "tvshow" {
+		return p, false
+	}
+	return p, true
+}
+
+func probeIDs(p nfoRootProbe) (tmdbID int, imdbID string, tvdbID int) {
+	tmdbID, _ = strconv.Atoi(strings.TrimSpace(p.TMDbID))
+	imdbID = strings.TrimSpace(p.IMDbID)
+	for _, u := range p.UniqueIDs {
+		val := strings.TrimSpace(u.Value)
+		if val == "" {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(u.Type)) {
+		case "tmdb":
+			if tmdbID == 0 {
+				tmdbID, _ = strconv.Atoi(val)
+			}
+		case "imdb":
+			if imdbID == "" {
+				imdbID = val
+			}
+		case "tvdb":
+			if tvdbID == 0 {
+				tvdbID, _ = strconv.Atoi(val)
+			}
+		}
+	}
+	if imdbID == "" && strings.HasPrefix(strings.TrimSpace(p.ID), "tt") {
+		imdbID = strings.TrimSpace(p.ID)
+	}
+	return tmdbID, imdbID, tvdbID
+}
+
+// StudioHygieneScan inspects top-level NFOs across configured libraries for
+// legacy/dead actor thumb URLs, missing TMDb IDs, and leftover scene NFOs.
+func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, error) {
+	rep := StudioHygieneReport{
+		Items:     []StudioHygieneItem{},
+		ScannedAt: time.Now().Format(time.RFC3339),
+	}
+	for _, lib := range s.libs {
+		entries, err := os.ReadDir(lib.Path)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return rep, err
+			}
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
+			}
+			dir := filepath.Join(lib.Path, entry.Name())
+			sub, err := os.ReadDir(dir)
+			if err != nil {
+				continue
+			}
+			var nfoFiles []string
+			for _, f := range sub {
+				if !f.IsDir() && strings.HasSuffix(strings.ToLower(f.Name()), ".nfo") {
+					nfoFiles = append(nfoFiles, filepath.Join(dir, f.Name()))
+				}
+			}
+			if len(nfoFiles) == 0 {
+				continue
+			}
+			var validCount int
+			var invalidFiles []string
+			for _, p := range nfoFiles {
+				data, err := os.ReadFile(p)
+				if err != nil {
+					continue
+				}
+				probe, ok := parseNFOProbe(data)
+				if !ok {
+					invalidFiles = append(invalidFiles, p)
+					continue
+				}
+				validCount++
+				rep.ScannedNFOs++
+				rel, _ := filepath.Rel(lib.Path, p)
+				title := strings.TrimSpace(probe.Title)
+				if title == "" {
+					title = entry.Name()
+				}
+				tmdbID, imdbID, tvdbID := probeIDs(probe)
+				if tmdbID == 0 && (imdbID != "" || tvdbID > 0) {
+					rep.MissingTMDbNFOs++
+					rep.Items = append(rep.Items, StudioHygieneItem{
+						Kind:    "missing_tmdb",
+						Title:   title,
+						Path:    p,
+						RelPath: filepath.ToSlash(rel),
+						Detail:  fmt.Sprintf("Has external ID (%s) but no TMDb ID", firstNonEmpty(imdbID, strconv.Itoa(tvdbID))),
+					})
+				}
+				dead := 0
+				for _, a := range probe.Actors {
+					if isLegacyOrBrokenThumb(strings.TrimSpace(a.Thumb)) {
+						dead++
+					}
+				}
+				if dead > 0 {
+					rep.DeadThumbNFOs++
+					rep.DeadThumbCount += dead
+					rep.Items = append(rep.Items, StudioHygieneItem{
+						Kind:    "dead_thumbs",
+						Title:   title,
+						Path:    p,
+						RelPath: filepath.ToSlash(rel),
+						Detail:  fmt.Sprintf("%d legacy/dead actor thumb URLs", dead),
+						Count:   dead,
+					})
+				}
+			}
+			if validCount > 0 && len(invalidFiles) > 0 {
+				for _, p := range invalidFiles {
+					rel, _ := filepath.Rel(lib.Path, p)
+					rep.SceneNFOCount++
+					rep.Items = append(rep.Items, StudioHygieneItem{
+						Kind:    "scene_nfo",
+						Title:   entry.Name(),
+						Path:    p,
+						RelPath: filepath.ToSlash(rel),
+						Detail:  "Non-XML release .nfo beside a valid library NFO",
+					})
+				}
+			}
+		}
+	}
+	sort.Slice(rep.Items, func(i, j int) bool {
+		if rep.Items[i].Kind != rep.Items[j].Kind {
+			return rep.Items[i].Kind < rep.Items[j].Kind
+		}
+		return strings.ToLower(rep.Items[i].Title) < strings.ToLower(rep.Items[j].Title)
+	})
+	return rep, nil
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" && v != "0" {
+			return v
+		}
+	}
+	return ""
+}
+
+func backupFilesTarGz(dest string, files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(dest)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gw := gzip.NewWriter(f)
+	defer gw.Close()
+	tw := tar.NewWriter(gw)
+	defer tw.Close()
+	seen := map[string]bool{}
+	for _, p := range files {
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		hdr := &tar.Header{
+			Name:    strings.TrimPrefix(filepath.ToSlash(p), "/"),
+			Mode:    int64(st.Mode().Perm()),
+			Size:    int64(len(data)),
+			ModTime: st.ModTime(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// StudioHygieneApply backs up all affected NFO files and runs the selected
+// cleanup repairs safely.
+func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApplyRequest) (StudioHygieneResult, error) {
+	rep, err := s.StudioHygieneScan(ctx)
+	if err != nil {
+		return StudioHygieneResult{}, err
+	}
+	var res StudioHygieneResult
+	var toBackup []string
+	for _, it := range rep.Items {
+		if (it.Kind == "dead_thumbs" && req.FixDeadThumbs) ||
+			(it.Kind == "missing_tmdb" && req.FillTMDbIDs) ||
+			(it.Kind == "scene_nfo" && req.RemoveSceneNFOs) {
+			toBackup = append(toBackup, it.Path)
+		}
+	}
+	if len(toBackup) == 0 {
+		return res, nil
+	}
+
+	backupDir := filepath.Join(os.TempDir(), "popcorn-studio-backups")
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		backupDir = filepath.Join(home, ".local", "share", "popcorn", "backups")
+	}
+	backupPath := filepath.Join(backupDir, fmt.Sprintf("nfo-hygiene-%s.tar.gz", time.Now().Format("20060102-150405")))
+	if err := backupFilesTarGz(backupPath, toBackup); err != nil {
+		return res, fmt.Errorf("backup failed: %w", err)
+	}
+	res.BackupPath = backupPath
+
+	changedDirs := map[string]map[string]bool{}
+	markChanged := func(path string) {
+		for _, lib := range s.libs {
+			if rel, err := filepath.Rel(lib.Path, path); err == nil && !strings.HasPrefix(rel, "..") {
+				if changedDirs[lib.ID] == nil {
+					changedDirs[lib.ID] = map[string]bool{}
+				}
+				changedDirs[lib.ID][filepath.Dir(path)] = true
+				return
+			}
+		}
+	}
+
+	// 1. Remove leftover scene NFOs
+	if req.RemoveSceneNFOs {
+		for _, it := range rep.Items {
+			if it.Kind != "scene_nfo" {
+				continue
+			}
+			if err := os.Remove(it.Path); err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
+			} else {
+				res.SceneNFOsRemoved++
+				markChanged(it.Path)
+			}
+		}
+	}
+
+	// 2. Fill missing TMDb IDs via TMDb /3/find
+	if req.FillTMDbIDs && s.tmdb != nil {
+		for _, it := range rep.Items {
+			if it.Kind != "missing_tmdb" {
+				continue
+			}
+			data, err := os.ReadFile(it.Path)
+			if err != nil {
+				continue
+			}
+			probe, ok := parseNFOProbe(data)
+			if !ok {
+				continue
+			}
+			_, imdbID, tvdbID := probeIDs(probe)
+			kind := "movie"
+			if probe.XMLName.Local == "tvshow" {
+				kind = "tv"
+			}
+			source, extID := "imdb_id", imdbID
+			if extID == "" && tvdbID > 0 {
+				source, extID = "tvdb_id", strconv.Itoa(tvdbID)
+			}
+			if extID == "" {
+				continue
+			}
+			var found struct {
+				Movies []struct{ ID int `json:"id"` } `json:"movie_results"`
+				Shows  []struct{ ID int `json:"id"` } `json:"tv_results"`
+			}
+			if err := s.tmdb.Get(ctx, "/3/find/"+extID, url.Values{"external_source": {source}}, &found); err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
+				continue
+			}
+			tmdbID := 0
+			if kind == "movie" && len(found.Movies) > 0 {
+				tmdbID = found.Movies[0].ID
+			} else if kind == "tv" && len(found.Shows) > 0 {
+				tmdbID = found.Shows[0].ID
+			}
+			if tmdbID <= 0 {
+				continue
+			}
+			rootTag := probe.XMLName.Local
+			doc := string(data)
+			doc = patchXMLSingleTag(doc, rootTag, "tmdbid", strconv.Itoa(tmdbID))
+			doc = patchXMLUniqueID(doc, rootTag, "tmdb", strconv.Itoa(tmdbID))
+			if !wellFormedXML(doc) {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: patched XML invalid", it.Title))
+				continue
+			}
+			if err := writeAtomicFile(it.Path, []byte(doc)); err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
+				continue
+			}
+			res.TMDbIDsAdded++
+			res.FilesModified++
+			markChanged(it.Path)
+		}
+	}
+
+	// 3. Replace or strip dead actor thumbs using TMDb credits
+	if req.FixDeadThumbs {
+		for _, it := range rep.Items {
+			if it.Kind != "dead_thumbs" {
+				continue
+			}
+			data, err := os.ReadFile(it.Path)
+			if err != nil {
+				continue
+			}
+			probe, ok := parseNFOProbe(data)
+			if !ok {
+				continue
+			}
+			tmdbID, _, _ := probeIDs(probe)
+			exact := map[string]string{}
+			folded := map[string]string{}
+			if tmdbID > 0 && s.tmdb != nil {
+				paths := []string{fmt.Sprintf("/3/movie/%d/credits", tmdbID)}
+				if probe.XMLName.Local == "tvshow" {
+					paths = []string{fmt.Sprintf("/3/tv/%d/aggregate_credits", tmdbID), fmt.Sprintf("/3/tv/%d/credits", tmdbID)}
+				}
+				for _, p := range paths {
+					var c struct {
+						Cast []struct {
+							Name    string `json:"name"`
+							Profile string `json:"profile_path"`
+						} `json:"cast"`
+					}
+					if err := s.tmdb.Get(ctx, p, nil, &c); err == nil {
+						for _, a := range c.Cast {
+							if a.Name == "" || a.Profile == "" {
+								continue
+							}
+							if _, exists := exact[strings.ToLower(a.Name)]; !exists {
+								exact[strings.ToLower(a.Name)] = a.Profile
+							}
+							if fn := foldName(a.Name); fn != "" {
+								if _, exists := folded[fn]; !exists {
+									folded[fn] = a.Profile
+								}
+							}
+						}
+					}
+				}
+			}
+
+			txt := string(data)
+			changed := false
+			updated := reActorBlock.ReplaceAllStringFunc(txt, func(blk string) string {
+				nm := reActorName.FindStringSubmatch(blk)
+				tm := reActorThumb.FindStringSubmatch(blk)
+				if nm == nil || tm == nil {
+					return blk
+				}
+				name := strings.TrimSpace(html.UnescapeString(nm[1]))
+				thumb := strings.TrimSpace(html.UnescapeString(tm[2]))
+				if !isLegacyOrBrokenThumb(thumb) {
+					return blk
+				}
+				prof := exact[strings.ToLower(name)]
+				if prof == "" {
+					prof = folded[foldName(name)]
+				}
+				if prof != "" {
+					newURL := tmdbImageBase + "h632" + prof
+					changed = true
+					res.ThumbsReplaced++
+					return reActorThumb.ReplaceAllString(blk, "${1}"+xmlEscapeText(newURL)+"${3}")
+				}
+				if strings.HasPrefix(thumb, "/config/") || !checkURLAlive(ctx, thumb) {
+					changed = true
+					res.ThumbsStripped++
+					return reActorThumb.ReplaceAllString(blk, "")
+				}
+				return blk
+			})
+			if !changed {
+				continue
+			}
+			if !wellFormedXML(updated) {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: patched XML invalid", it.Title))
+				continue
+			}
+			if err := writeAtomicFile(it.Path, []byte(updated)); err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
+				continue
+			}
+			res.FilesModified++
+			markChanged(it.Path)
+		}
+	}
+
+	if len(changedDirs) > 0 {
+		s.clearUnavailable(ctx, "", "actors")
+		s.rescan(changedDirs)
+	}
+	return res, nil
+}

@@ -112,12 +112,14 @@ export function TopBar({ user, overlay = false }) {
     { key: "home", label: "Home", href: "/" },
     ...(libraries || []).map((l) => ({ key: `library:${l.id}`, label: l.name, href: paths.library(l.id) })),
     { key: "watchlist", label: "Watchlist", href: paths.watchlist() },
-    ...(user?.isAdmin ? [{ key: "manage", label: "Manage", href: paths.manage() }] : []),
+    ...(user?.isAdmin ? [{ key: "manage", label: "Studio", href: "/studio", external: true }] : []),
   ];
   return html`<header class=${cx("topbar", overlay && "is-overlay", scrolled && "is-scrolled")}>
     <${Brand} />
     <nav class="sections" aria-label="Sections">
-      ${links.map((l) => html`<${Link} key=${l.key} href=${l.href} class=${cx("section-link", section === l.key && "is-active")} aria-current=${section === l.key ? "page" : undefined}>${l.label}<//>`)}
+      ${links.map((l) => l.external
+        ? html`<a key=${l.key} href=${l.href} class="section-link">${l.label}</a>`
+        : html`<${Link} key=${l.key} href=${l.href} class=${cx("section-link", section === l.key && "is-active")} aria-current=${section === l.key ? "page" : undefined}>${l.label}<//>`)}
     </nav>
     <div class="topbar-end">
       <${SearchBox} />
