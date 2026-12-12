@@ -11,30 +11,98 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   Download,
   Film,
   FolderEdit,
+  Minus,
   RefreshCw,
   Search,
   Sparkles,
   Tv,
   X,
 } from "lucide-react";
-import { api, itemImageUrl } from "../lib/api";
-import { cx, formatBytes, resolutionTag } from "../lib/format";
+import { api } from "../lib/api";
+import { countMissing, cx, formatBytes, resolutionTag } from "../lib/format";
 import type { StudioCatalog, StudioTitle } from "../lib/types";
-import { AssetChip, Button, EmptyBox, Pill } from "../components/ui";
+import { Button, EmptyBox, Pill } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { TitleInspector } from "./TitleInspector";
 
 type Facet =
   | "all"
+  | "incomplete"
+  | "complete"
   | "missing_nfo"
-  | "missing_art"
+  | "missing_poster"
+  | "missing_fanart"
+  | "missing_logo"
   | "missing_theme"
   | "missing_actors"
+  | "missing_seasons"
+  | "missing_stills"
   | "unmatched"
   | "4k";
+
+type SlotState = "ok" | "missing" | "unavail" | "na";
+
+function MatrixDot({
+  state,
+  count,
+  title,
+}: {
+  state: SlotState;
+  count?: number;
+  title: string;
+}) {
+  if (state === "na") {
+    return (
+      <span title={title} className="inline-flex h-5 w-6 items-center justify-center text-ink-3/25 text-[10px]">
+        ·
+      </span>
+    );
+  }
+  if (state === "ok") {
+    return (
+      <span
+        title={title}
+        className="inline-flex h-5 w-6 items-center justify-center rounded bg-ok/12 text-ok"
+      >
+        <Check className="h-3 w-3 stroke-[2.5]" />
+      </span>
+    );
+  }
+  if (state === "unavail") {
+    return (
+      <span
+        title={title}
+        className="inline-flex h-5 w-6 items-center justify-center rounded bg-surface-2/70 text-ink-3/70"
+      >
+        <Minus className="h-3 w-3" />
+      </span>
+    );
+  }
+  return (
+    <span
+      title={title}
+      className="inline-flex h-5 w-6 items-center justify-center rounded bg-warn/18 text-warn font-semibold text-[10px] tabular-nums"
+    >
+      {count && count > 1 ? (count > 99 ? "99+" : count) : <X className="h-3 w-3 stroke-[2.5]" />}
+    </span>
+  );
+}
+
+function slotStateOf(
+  applicable: boolean,
+  present: boolean,
+  missingCount: number,
+  unavailCount: number,
+): SlotState {
+  if (!applicable) return "na";
+  if (missingCount > 0) return "missing";
+  if (unavailCount > 0) return "unavail";
+  return present ? "ok" : "missing";
+}
 
 export function LibraryView({
   catalog,
@@ -65,36 +133,81 @@ export function LibraryView({
 
   const allTitles = catalog?.titles || [];
 
-  const counts = useMemo(() => {
+  const kindCounts = useMemo(() => {
     let movies = 0;
     let tv = 0;
-    let missingNfo = 0;
-    let missingArt = 0;
-    let missingTheme = 0;
-    let missingActors = 0;
-    let unmatched = 0;
-    let uhd = 0;
     for (const t of allTitles) {
       if (t.kind === "movie") movies++;
       else tv++;
-      if (!t.hasNfo) missingNfo++;
-      if (!t.hasPoster || !t.hasFanart || (!t.flat && !t.hasLogo)) missingArt++;
-      if (t.kind === "tv" && !t.hasTheme) missingTheme++;
-      if ((t.missingActors || 0) > 0) missingActors++;
+    }
+    return { movies, tv };
+  }, [allTitles]);
+
+  const kindScoped = useMemo(
+    () => (kindFilter === "all" ? allTitles : allTitles.filter((t) => t.kind === kindFilter)),
+    [allTitles, kindFilter],
+  );
+
+  const counts = useMemo(() => {
+    let incomplete = 0;
+    let complete = 0;
+    let missingNfo = 0;
+    let missingPoster = 0;
+    let missingFanart = 0;
+    let missingLogo = 0;
+    let missingTheme = 0;
+    let missingActors = 0;
+    let missingSeasons = 0;
+    let missingStills = 0;
+    let unmatched = 0;
+    let uhd = 0;
+    for (const t of kindScoped) {
+      const missTotal = countMissing(t.missing);
+      if (missTotal > 0) incomplete++;
+      else complete++;
+      if ((t.missing?.nfo || 0) > 0 || !t.hasNfo) missingNfo++;
+      if ((t.missing?.poster || 0) > 0) missingPoster++;
+      if ((t.missing?.fanart || 0) > 0) missingFanart++;
+      if (!t.flat && (t.missing?.logo || 0) > 0) missingLogo++;
+      if (t.kind === "tv" && (t.missing?.theme || 0) > 0) missingTheme++;
+      if ((t.missing?.actors || t.missingActors || 0) > 0) missingActors++;
+      if ((t.missing?.seasons || t.missingSeasons || 0) > 0) missingSeasons++;
+      if ((t.missing?.stills || t.missingStills || 0) > 0) missingStills++;
       if (t.unmatched) unmatched++;
       if ((t.height || 0) >= 2000 || (t.width || 0) >= 3200) uhd++;
     }
-    return { movies, tv, missingNfo, missingArt, missingTheme, missingActors, unmatched, uhd };
-  }, [allTitles]);
+    return {
+      movies: kindCounts.movies,
+      tv: kindCounts.tv,
+      total: kindScoped.length,
+      incomplete,
+      complete,
+      missingNfo,
+      missingPoster,
+      missingFanart,
+      missingLogo,
+      missingTheme,
+      missingActors,
+      missingSeasons,
+      missingStills,
+      unmatched,
+      uhd,
+    };
+  }, [kindScoped, kindCounts]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return allTitles.filter((t) => {
-      if (kindFilter !== "all" && t.kind !== kindFilter) return false;
-      if (facet === "missing_nfo" && t.hasNfo) return false;
-      if (facet === "missing_art" && t.hasPoster && t.hasFanart && (t.flat || t.hasLogo)) return false;
-      if (facet === "missing_theme" && (t.kind !== "tv" || t.hasTheme)) return false;
-      if (facet === "missing_actors" && !(t.missingActors || 0)) return false;
+    return kindScoped.filter((t) => {
+      if (facet === "incomplete" && countMissing(t.missing) === 0) return false;
+      if (facet === "complete" && countMissing(t.missing) > 0) return false;
+      if (facet === "missing_nfo" && t.hasNfo && !(t.missing?.nfo || 0)) return false;
+      if (facet === "missing_poster" && !(t.missing?.poster || 0)) return false;
+      if (facet === "missing_fanart" && !(t.missing?.fanart || 0)) return false;
+      if (facet === "missing_logo" && (t.flat || !(t.missing?.logo || 0))) return false;
+      if (facet === "missing_theme" && (t.kind !== "tv" || !(t.missing?.theme || 0))) return false;
+      if (facet === "missing_actors" && !(t.missing?.actors || t.missingActors || 0)) return false;
+      if (facet === "missing_seasons" && !(t.missing?.seasons || t.missingSeasons || 0)) return false;
+      if (facet === "missing_stills" && !(t.missing?.stills || t.missingStills || 0)) return false;
       if (facet === "unmatched" && !t.unmatched) return false;
       if (facet === "4k" && !((t.height || 0) >= 2000 || (t.width || 0) >= 3200)) return false;
       if (q) {
@@ -103,7 +216,7 @@ export function LibraryView({
       }
       return true;
     });
-  }, [allTitles, kindFilter, facet, search]);
+  }, [kindScoped, facet, search]);
 
   const toggleCheck = (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -154,132 +267,121 @@ export function LibraryView({
         cell: ({ row }) => {
           const t = row.original;
           return (
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-9 w-6 shrink-0 overflow-hidden rounded-[3px] border border-line bg-surface flex items-center justify-center">
-                {t.hasPoster ? (
-                  <img
-                    src={itemImageUrl(t.itemId, "poster", t.posterV)}
-                    alt=""
-                    loading="lazy"
-                    decoding="async"
-                    className="h-full w-full object-cover"
-                  />
-                ) : t.kind === "tv" ? (
-                  <Tv className="h-3 w-3 text-ink-3" />
-                ) : (
-                  <Film className="h-3 w-3 text-ink-3" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="truncate font-medium text-ink leading-tight">{t.title}</div>
-                <div className="truncate text-[10px] text-ink-3 leading-tight mt-0.5 font-mono">
-                  {t.relDir}
-                </div>
-              </div>
+            <div className="flex items-center gap-2 min-w-0" title={`${t.title} — ${t.relDir}`}>
+              {t.kind === "tv" ? (
+                <Tv className="h-3.5 w-3.5 shrink-0 text-sky-400/80" />
+              ) : (
+                <Film className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+              )}
+              <span className="truncate font-medium text-ink text-[12px]">{t.title}</span>
+              {t.kind === "tv" && t.episodeCount ? (
+                <span className="shrink-0 text-[10px] text-ink-3 tabular-nums">
+                  {t.seasonCount}S·{t.episodeCount}E
+                </span>
+              ) : null}
             </div>
           );
         },
       },
       {
-        accessorKey: "kind",
-        header: "Type",
-        size: 56,
-        cell: ({ row }) => (
-          <span
-            className={cx(
-              "inline-flex rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase",
-              row.original.kind === "tv"
-                ? "bg-sky-500/12 text-sky-300"
-                : "bg-surface-2 text-ink-2",
-            )}
-          >
-            {row.original.kind === "tv" ? "TV" : "MOV"}
-          </span>
-        ),
-      },
-      {
         accessorKey: "year",
         header: "Year",
-        size: 58,
+        size: 50,
         cell: ({ row }) => (
-          <span className="tabular-nums text-ink-2">{row.original.year || "—"}</span>
+          <span className="tabular-nums text-[11px] text-ink-2">{row.original.year || "—"}</span>
         ),
       },
       {
         accessorKey: "rating",
         header: "Rate",
-        size: 58,
+        size: 50,
         cell: ({ row }) =>
           row.original.rating ? (
-            <span className="tabular-nums text-ink-2">★ {row.original.rating.toFixed(1)}</span>
+            <span className="tabular-nums text-[11px] text-ink-2">★{row.original.rating.toFixed(1)}</span>
           ) : (
-            <span className="text-ink-3">—</span>
+            <span className="text-ink-3 text-[11px]">—</span>
           ),
       },
       {
         id: "quality",
         accessorFn: (row) => row.height || 0,
         header: "Video",
-        size: 92,
+        size: 84,
         cell: ({ row }) => {
           const res = resolutionTag(row.original.width, row.original.height);
           const codec = row.original.videoCodec?.toUpperCase();
           return res ? (
-            <span className="tabular-nums text-[11px] text-ink-2">
+            <span className="tabular-nums text-[11px] text-ink-2 truncate">
               <strong className={cx(res === "4K" ? "text-accent" : "text-ink-2")}>{res}</strong>
               {codec ? <span className="text-ink-3 ml-1">{codec}</span> : null}
             </span>
           ) : (
-            <span className="text-ink-3">—</span>
+            <span className="text-ink-3 text-[11px]">—</span>
           );
         },
       },
       {
         accessorKey: "sizeBytes",
         header: "Size",
-        size: 82,
+        size: 68,
         cell: ({ row }) => (
-          <div className="text-right tabular-nums text-[11px] text-ink-2">
-            <div>{formatBytes(row.original.sizeBytes)}</div>
-            {row.original.kind === "tv" && (
-              <div className="text-[10px] text-ink-3">
-                {row.original.seasonCount}S · {row.original.episodeCount}E
-              </div>
-            )}
-          </div>
+          <span className="block text-right tabular-nums text-[11px] text-ink-3">
+            {formatBytes(row.original.sizeBytes)}
+          </span>
         ),
       },
       {
         id: "assets",
-        accessorFn: (t) =>
-          (t.hasNfo ? 1 : 0) +
-          (t.hasPoster ? 1 : 0) +
-          (t.hasFanart ? 1 : 0) +
-          (t.hasLogo ? 1 : 0) +
-          (t.kind === "tv" ? (t.hasTheme ? 1 : 0) : 1),
-        header: "Assets",
-        size: 162,
+        accessorFn: (t) => countMissing(t.missing),
+        header: () => (
+          <div className="grid grid-cols-8 gap-1 text-center text-[9px] tracking-normal font-semibold text-ink-3" title="NFO · Poster · Backdrop · Logo · Actors · Theme · Seasons · Stills">
+            <span title="NFO file(s)">NFO</span>
+            <span title="Poster">P</span>
+            <span title="Backdrop / Fanart">B</span>
+            <span title="Clearlogo">L</span>
+            <span title="Actor portraits">A</span>
+            <span title="Theme music (TV)">♪</span>
+            <span title="Season posters (TV)">S</span>
+            <span title="Episode stills (TV)">E</span>
+          </div>
+        ),
+        size: 224,
         cell: ({ row }) => {
           const t = row.original;
+          const isTV = t.kind === "tv";
+          const m = t.missing || {};
+          const u = t.unavailable || {};
+          const nfoState = slotStateOf(true, t.hasNfo, m.nfo || 0, 0);
+          const posterState = slotStateOf(true, t.hasPoster, m.poster || 0, u.poster || 0);
+          const fanartState = slotStateOf(true, t.hasFanart, m.fanart || 0, u.fanart || 0);
+          const logoState = slotStateOf(!t.flat, t.hasLogo, m.logo || 0, u.logo || 0);
+          const actorMiss = m.actors || t.missingActors || 0;
+          const actorsState = slotStateOf(!t.flat, actorMiss === 0, actorMiss, u.actors || 0);
+          const themeState = slotStateOf(isTV, t.hasTheme, m.theme || 0, u.theme || 0);
+          const seasonMiss = m.seasons || t.missingSeasons || 0;
+          const seasonsState = slotStateOf(isTV, seasonMiss === 0, seasonMiss, u.seasons || 0);
+          const stillMiss = m.stills || t.missingStills || 0;
+          const stillsState = slotStateOf(isTV, stillMiss === 0, stillMiss, u.stills || 0);
+
+          const labelFor = (name: string, st: SlotState, cnt?: number) =>
+            st === "ok"
+              ? `${name}: present`
+              : st === "unavail"
+                ? `${name}: unavailable online`
+                : st === "na"
+                  ? `${name}: N/A`
+                  : `${name}: ${cnt && cnt > 1 ? `${cnt} missing` : "missing"}`;
+
           return (
-            <div className="flex items-center gap-1">
-              <AssetChip label="NFO" present={t.hasNfo} title={t.hasNfo ? "NFO present" : "Missing NFO"} />
-              <AssetChip label="P" present={t.hasPoster} title={t.hasPoster ? "Poster present" : "Missing poster"} />
-              <AssetChip label="B" present={t.hasFanart} title={t.hasFanart ? "Backdrop present" : "Missing backdrop"} />
-              {!t.flat && (
-                <AssetChip label="L" present={t.hasLogo} title={t.hasLogo ? "Logo present" : "Missing clearlogo"} />
-              )}
-              {t.kind === "tv" && (
-                <AssetChip label="T" present={t.hasTheme} title={t.hasTheme ? "Theme music present" : "Missing theme.mp3"} />
-              )}
-              {(t.missingActors || 0) > 0 && (
-                <AssetChip
-                  label={`A${t.missingActors}`}
-                  present={false}
-                  warn
-                  title={`${t.missingActors} missing actor portraits`}
-                />
-              )}
+            <div className="grid grid-cols-8 gap-1">
+              <MatrixDot state={nfoState} count={m.nfo} title={labelFor("NFO", nfoState, m.nfo)} />
+              <MatrixDot state={posterState} title={labelFor("Poster", posterState)} />
+              <MatrixDot state={fanartState} title={labelFor("Backdrop", fanartState)} />
+              <MatrixDot state={logoState} title={labelFor("Clearlogo", logoState)} />
+              <MatrixDot state={actorsState} count={actorMiss} title={labelFor("Actors", actorsState, actorMiss)} />
+              <MatrixDot state={themeState} title={labelFor("Theme", themeState)} />
+              <MatrixDot state={seasonsState} count={seasonMiss} title={labelFor("Season posters", seasonsState, seasonMiss)} />
+              <MatrixDot state={stillsState} count={stillMiss} title={labelFor("Episode stills", stillsState, stillMiss)} />
             </div>
           );
         },
@@ -302,9 +404,14 @@ export function LibraryView({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 48,
-    overscan: 14,
+    estimateSize: () => 30,
+    overscan: 20,
   });
+
+  // Always jump back to top when changing filters/search so narrow result sets are immediately visible
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [kindFilter, facet, search]);
 
   // Sync external selection when jumping from Health -> Library
   useEffect(() => {
@@ -450,27 +557,55 @@ export function LibraryView({
 
         {/* Facet filter pills */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <Pill active={facet === "all"} count={allTitles.length} onClick={() => setFacet("all")}>
+          <Pill active={facet === "all"} count={counts.total} onClick={() => setFacet("all")}>
             All
           </Pill>
-          {counts.missingNfo > 0 && (
-            <Pill active={facet === "missing_nfo"} count={counts.missingNfo} tone="warn" onClick={() => setFacet(facet === "missing_nfo" ? "all" : "missing_nfo")}>
-              Missing NFO
+          <Pill active={facet === "complete"} count={counts.complete} tone="ok" onClick={() => setFacet(facet === "complete" ? "all" : "complete")}>
+            Complete
+          </Pill>
+          {counts.incomplete > 0 && (
+            <Pill active={facet === "incomplete"} count={counts.incomplete} tone="warn" onClick={() => setFacet(facet === "incomplete" ? "all" : "incomplete")}>
+              Incomplete
             </Pill>
           )}
-          {counts.missingArt > 0 && (
-            <Pill active={facet === "missing_art"} count={counts.missingArt} tone="warn" onClick={() => setFacet(facet === "missing_art" ? "all" : "missing_art")}>
-              Missing Art
+          {counts.missingNfo > 0 && (
+            <Pill active={facet === "missing_nfo"} count={counts.missingNfo} tone="warn" onClick={() => setFacet(facet === "missing_nfo" ? "all" : "missing_nfo")}>
+              No NFO
+            </Pill>
+          )}
+          {counts.missingPoster > 0 && (
+            <Pill active={facet === "missing_poster"} count={counts.missingPoster} tone="warn" onClick={() => setFacet(facet === "missing_poster" ? "all" : "missing_poster")}>
+              No Poster
+            </Pill>
+          )}
+          {counts.missingFanart > 0 && (
+            <Pill active={facet === "missing_fanart"} count={counts.missingFanart} tone="warn" onClick={() => setFacet(facet === "missing_fanart" ? "all" : "missing_fanart")}>
+              No Backdrop
+            </Pill>
+          )}
+          {counts.missingLogo > 0 && (
+            <Pill active={facet === "missing_logo"} count={counts.missingLogo} tone="warn" onClick={() => setFacet(facet === "missing_logo" ? "all" : "missing_logo")}>
+              No Logo
             </Pill>
           )}
           {counts.missingTheme > 0 && (
             <Pill active={facet === "missing_theme"} count={counts.missingTheme} onClick={() => setFacet(facet === "missing_theme" ? "all" : "missing_theme")}>
-              Missing Theme
+              No Theme
             </Pill>
           )}
           {counts.missingActors > 0 && (
             <Pill active={facet === "missing_actors"} count={counts.missingActors} onClick={() => setFacet(facet === "missing_actors" ? "all" : "missing_actors")}>
               Missing Actors
+            </Pill>
+          )}
+          {counts.missingSeasons > 0 && (
+            <Pill active={facet === "missing_seasons"} count={counts.missingSeasons} onClick={() => setFacet(facet === "missing_seasons" ? "all" : "missing_seasons")}>
+              Missing Seasons
+            </Pill>
+          )}
+          {counts.missingStills > 0 && (
+            <Pill active={facet === "missing_stills"} count={counts.missingStills} onClick={() => setFacet(facet === "missing_stills" ? "all" : "missing_stills")}>
+              Missing Stills
             </Pill>
           )}
           {counts.unmatched > 0 && (
@@ -541,7 +676,7 @@ export function LibraryView({
                 key={hg.id}
                 className="grid items-center gap-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-ink-3 select-none"
                 style={{
-                  gridTemplateColumns: "28px minmax(200px,1fr) 48px 50px 54px 86px 76px 158px",
+                  gridTemplateColumns: "26px minmax(180px,1fr) 44px 48px 78px 66px 218px",
                 }}
               >
                 {hg.headers.map((h) => {
@@ -572,7 +707,22 @@ export function LibraryView({
             {rows.length === 0 ? (
               <EmptyBox
                 title={loading ? "Loading library…" : "No matching titles"}
-                subtitle={search ? "Try a shorter query or clear filters." : undefined}
+                subtitle={search || facet !== "all" || kindFilter !== "all" ? "Active filters or search hid all titles." : undefined}
+                action={
+                  (search || facet !== "all" || kindFilter !== "all") ? (
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => {
+                        setKindFilter("all");
+                        setFacet("all");
+                        setSearch("");
+                      }}
+                    >
+                      Clear filters
+                    </Button>
+                  ) : undefined
+                }
               />
             ) : (
               <div
@@ -598,7 +748,7 @@ export function LibraryView({
                         width: "100%",
                         height: `${vRow.size}px`,
                         transform: `translateY(${vRow.start}px)`,
-                        gridTemplateColumns: "28px minmax(200px,1fr) 48px 50px 54px 86px 76px 158px",
+                        gridTemplateColumns: "26px minmax(180px,1fr) 44px 48px 78px 66px 218px",
                       }}
                       className={cx(
                         "grid items-center gap-2 border-b border-line/60 px-3 cursor-pointer transition-colors",

@@ -47,6 +47,8 @@ export interface StudioTitle {
   missingActors?: number;
   missingSeasons?: number;
   missingStills?: number;
+  missing?: MissingCounts;
+  unavailable?: MissingCounts;
   unmatched?: boolean;
   posterV?: number;
   backdropV?: number;

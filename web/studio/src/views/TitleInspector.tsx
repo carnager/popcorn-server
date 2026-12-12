@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -6,13 +6,13 @@ import {
   Download,
   ExternalLink,
   FileCode2,
-  FileText,
   Film,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
   Music,
-  RefreshCw,
+  Pause,
+  Play,
   Save,
   Search,
   Sparkles,
@@ -78,6 +78,47 @@ export function TitleInspector({
   const [searching, setSearching] = useState(false);
 
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({ 1: true });
+  const [themePlaying, setThemePlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    setThemePlaying(false);
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current = null;
+      }
+    };
+  }, [titleId]);
+
+  const toggleTheme = () => {
+    if (!detail) return;
+    if (themePlaying && audioRef.current) {
+      audioRef.current.pause();
+      setThemePlaying(false);
+      return;
+    }
+    if (!audioRef.current) {
+      const a = new Audio(
+        q("/api/tv/theme", {
+          libraryId: detail.title.libraryId,
+          showTitle: detail.title.title,
+          stream: 1,
+        }),
+      );
+      a.onended = () => setThemePlaying(false);
+      a.onerror = () => {
+        setThemePlaying(false);
+        toast("Could not play theme.mp3", "error");
+      };
+      audioRef.current = a;
+    }
+    void audioRef.current.play().then(() => setThemePlaying(true)).catch(() => setThemePlaying(false));
+  };
 
   const load = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -213,6 +254,9 @@ export function TitleInspector({
   const backdropSrc = detail.assets.fanart?.present
     ? itemImageUrl(t.itemId, "backdrop", detail.assets.fanart.mtime)
     : "";
+  const logoSrc = detail.assets.logo?.present
+    ? itemImageUrl(t.itemId, "clearlogo", detail.assets.logo.mtime)
+    : "";
   const tmdbLink = t.tmdbId ? `https://www.themoviedb.org/${t.kind === "tv" ? "tv" : "movie"}/${t.tmdbId}` : "";
   const imdbLink = t.imdbId ? `https://www.imdb.com/title/${t.imdbId}/` : "";
 
@@ -237,7 +281,7 @@ export function TitleInspector({
             type="button"
             onClick={() => openArt("poster")}
             title="Click to change poster"
-            className="group relative h-[84px] w-14 shrink-0 overflow-hidden rounded-md border border-line-strong bg-surface flex items-center justify-center cursor-pointer"
+            className="group relative h-[112px] w-[76px] shrink-0 overflow-hidden rounded-md border border-line-strong bg-surface flex items-center justify-center cursor-pointer shadow-lg"
           >
             {posterSrc ? (
               <img src={posterSrc} alt="" className="h-full w-full object-cover" />
@@ -455,65 +499,178 @@ export function TitleInspector({
               </div>
             )}
 
-            {/* Assets quick-strip */}
+            {/* Visual Local Assets Showcase */}
             <div>
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
-                  Local Assets
+                  Artwork & Files
                 </span>
                 <span className="font-mono text-[10px] text-ink-3 truncate max-w-[260px]" title={t.dir}>
                   {t.relDir}
                 </span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {(
-                  [
-                    ["nfo", "NFO", detail.hasNfo, detail.hasNfo ? "Present" : "Missing", () => setTab("nfo")],
-                    ["poster", "Poster", detail.assets.poster?.present, detail.assets.poster?.file || "Missing", () => openArt("poster")],
-                    ["fanart", "Backdrop", detail.assets.fanart?.present, detail.assets.fanart?.file || "Missing", () => openArt("fanart")],
-                    [
-                      "logo",
-                      "Logo",
-                      detail.assets.logo?.present,
-                      detail.assets.logo?.file || "Missing",
-                      () => openArt("logo"),
-                    ],
-                  ] as Array<[string, string, boolean | undefined, string, () => void]>
-                ).map(([key, label, present, sub, onClick]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={onClick}
-                    className="flex flex-col gap-0.5 rounded-lg border border-line bg-surface p-2 text-left hover:border-line-strong hover:bg-surface-2 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-ink">{label}</span>
-                      <span className={cx("h-2 w-2 rounded-full", present ? "bg-ok" : "bg-ink-3/40")} />
-                    </div>
-                    <span className="truncate text-[10px] text-ink-3">{sub}</span>
-                  </button>
-                ))}
-                {t.kind === "tv" && (
-                  <div className="flex flex-col gap-0.5 rounded-lg border border-line bg-surface p-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold text-ink flex items-center gap-1">
-                        <Music className="h-3 w-3 text-ink-3" /> Theme
-                      </span>
-                      <span
-                        className={cx(
-                          "h-2 w-2 rounded-full",
-                          detail.assets.theme?.present ? "bg-ok" : "bg-ink-3/40",
-                        )}
-                      />
-                    </div>
-                    <span className="truncate text-[10px] text-ink-3">
-                      {detail.assets.theme?.present
-                        ? formatBytes(detail.assets.theme.size)
-                        : detail.unavailable.theme
-                          ? "Unavailable online"
-                          : "Missing"}
-                    </span>
+
+              {/* 3 Visual Artwork Previews: Poster, Backdrop, Clearlogo */}
+              <div className="grid grid-cols-3 gap-2 mb-2.5">
+                <button
+                  type="button"
+                  onClick={() => openArt("poster")}
+                  className="group flex flex-col overflow-hidden rounded-lg border border-line bg-surface text-left hover:border-accent/60 transition-colors cursor-pointer"
+                >
+                  <div className="relative h-24 w-full bg-panel flex items-center justify-center overflow-hidden">
+                    {posterSrc ? (
+                      <img src={posterSrc} alt="" className="h-full w-full object-contain bg-panel" />
+                    ) : (
+                      <ImageIcon className="h-5 w-5 text-ink-3/40" />
+                    )}
+                    <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-panel bg-ok data-[miss=true]:bg-warn" data-miss={!detail.assets.poster?.present} />
                   </div>
+                  <div className="px-2 py-1.5">
+                    <div className="text-[11px] font-semibold text-ink">Poster</div>
+                    <div className="truncate text-[10px] text-ink-3">
+                      {detail.assets.poster?.present
+                        ? `${detail.assets.poster.file} · ${formatBytes(detail.assets.poster.size)}`
+                        : detail.unavailable.poster ? "Unavailable" : "Missing"}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openArt("fanart")}
+                  className="group flex flex-col overflow-hidden rounded-lg border border-line bg-surface text-left hover:border-accent/60 transition-colors cursor-pointer"
+                >
+                  <div className="relative h-24 w-full bg-panel flex items-center justify-center overflow-hidden">
+                    {backdropSrc ? (
+                      <img src={backdropSrc} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <ImageIcon className="h-5 w-5 text-ink-3/40" />
+                    )}
+                    <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-panel bg-ok data-[miss=true]:bg-warn" data-miss={!detail.assets.fanart?.present} />
+                  </div>
+                  <div className="px-2 py-1.5">
+                    <div className="text-[11px] font-semibold text-ink">Backdrop</div>
+                    <div className="truncate text-[10px] text-ink-3">
+                      {detail.assets.fanart?.present
+                        ? `${detail.assets.fanart.file} · ${formatBytes(detail.assets.fanart.size)}`
+                        : detail.unavailable.fanart ? "Unavailable" : "Missing"}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={t.flat}
+                  onClick={() => openArt("logo")}
+                  className="group flex flex-col overflow-hidden rounded-lg border border-line bg-surface text-left hover:border-accent/60 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <div className="relative h-24 w-full checkerboard p-2.5 flex items-center justify-center overflow-hidden">
+                    {logoSrc ? (
+                      <img src={logoSrc} alt="" className="max-h-full max-w-full object-contain" />
+                    ) : (
+                      <ImageIcon className="h-5 w-5 text-ink-3/40" />
+                    )}
+                    {!t.flat && (
+                      <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full ring-2 ring-panel bg-ok data-[miss=true]:bg-warn" data-miss={!detail.assets.logo?.present} />
+                    )}
+                  </div>
+                  <div className="px-2 py-1.5">
+                    <div className="text-[11px] font-semibold text-ink">Clearlogo</div>
+                    <div className="truncate text-[10px] text-ink-3">
+                      {t.flat
+                        ? "N/A (flat folder)"
+                        : detail.assets.logo?.present
+                          ? `${detail.assets.logo.file} · ${formatBytes(detail.assets.logo.size)}`
+                          : detail.unavailable.logo ? "Unavailable" : "Missing"}
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              {/* Compact non-image asset status strip: NFO, Actors, Theme, Seasons/Episodes */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTab("nfo")}
+                  className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-ink">NFO Metadata</div>
+                    <div className="truncate text-[10px] text-ink-3">
+                      {detail.hasNfo ? "Present · click to edit" : "Missing NFO"}
+                    </div>
+                  </div>
+                  <span className={cx("h-2 w-2 shrink-0 rounded-full", detail.hasNfo ? "bg-ok" : "bg-warn")} />
+                </button>
+
+                <div className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-ink">Actor Portraits</div>
+                    <div className="truncate text-[10px] text-ink-3 tabular-nums">
+                      {(() => {
+                        const list = detail.nfo.actors || [];
+                        const local = list.filter((a) => a.hasLocal).length;
+                        return list.length > 0 ? `${local}/${list.length} in .actors/` : "No cast in NFO";
+                      })()}
+                    </div>
+                  </div>
+                  <span className={cx("h-2 w-2 shrink-0 rounded-full", (detail.missing.actors || 0) === 0 ? "bg-ok" : "bg-warn")} />
+                </div>
+
+                {t.kind === "tv" && (
+                  <div className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-ink flex items-center gap-1">
+                        <Music className="h-3 w-3 text-ink-3" /> Theme Music
+                      </div>
+                      <div className="truncate text-[10px] text-ink-3">
+                        {detail.assets.theme?.present
+                          ? `theme.mp3 · ${formatBytes(detail.assets.theme.size)}`
+                          : detail.unavailable.theme
+                            ? "Unavailable online"
+                            : "Missing theme.mp3"}
+                      </div>
+                    </div>
+                    {detail.assets.theme?.present ? (
+                      <button
+                        type="button"
+                        onClick={toggleTheme}
+                        title={themePlaying ? "Pause theme" : "Preview theme.mp3"}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent text-accent-ink hover:bg-accent-hover cursor-pointer"
+                      >
+                        {themePlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3 ml-0.5" />}
+                      </button>
+                    ) : (
+                      <span className={cx("h-2 w-2 shrink-0 rounded-full", detail.unavailable.theme ? "bg-ink-3/40" : "bg-warn")} />
+                    )}
+                  </div>
+                )}
+
+                {t.kind === "tv" && (
+                  <button
+                    type="button"
+                    onClick={() => setTab("files")}
+                    className="flex items-center justify-between rounded-lg border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-ink">Seasons & Episodes</div>
+                      <div className="truncate text-[10px] text-ink-3 tabular-nums">
+                        {(() => {
+                          const ss = detail.seasons || [];
+                          const sp = ss.filter((s) => s.hasPoster).length;
+                          const eps = ss.flatMap((s) => s.episodes);
+                          const st = eps.filter((e) => e.hasThumb).length;
+                          return `${sp}/${ss.length} season art · ${st}/${eps.length} stills`;
+                        })()}
+                      </div>
+                    </div>
+                    <span
+                      className={cx(
+                        "h-2 w-2 shrink-0 rounded-full",
+                        (detail.missing.seasons || 0) === 0 && (detail.missing.stills || 0) === 0 ? "bg-ok" : "bg-warn",
+                      )}
+                    />
+                  </button>
                 )}
               </div>
             </div>

@@ -51,18 +51,20 @@ type StudioTitle struct {
 	Dir            string   `json:"dir"`
 	RelDir         string   `json:"relDir"`
 	Flat           bool     `json:"flat,omitempty"`
-	HasNFO         bool     `json:"hasNfo"`
-	HasPoster      bool     `json:"hasPoster"`
-	HasFanart      bool     `json:"hasFanart"`
-	HasLogo        bool     `json:"hasLogo"`
-	HasTheme       bool     `json:"hasTheme"`
-	MissingActors  int      `json:"missingActors,omitempty"`
-	MissingSeasons int      `json:"missingSeasons,omitempty"`
-	MissingStills  int      `json:"missingStills,omitempty"`
-	Unmatched      bool     `json:"unmatched,omitempty"`
-	PosterV        int64    `json:"posterV,omitempty"`
-	BackdropV      int64    `json:"backdropV,omitempty"`
-	MTime          int64    `json:"mtime,omitempty"`
+	HasNFO         bool          `json:"hasNfo"`
+	HasPoster      bool          `json:"hasPoster"`
+	HasFanart      bool          `json:"hasFanart"`
+	HasLogo        bool          `json:"hasLogo"`
+	HasTheme       bool          `json:"hasTheme"`
+	MissingActors  int           `json:"missingActors,omitempty"`
+	MissingSeasons int           `json:"missingSeasons,omitempty"`
+	MissingStills  int           `json:"missingStills,omitempty"`
+	Missing        MissingCounts `json:"missing"`
+	Unavailable    MissingCounts `json:"unavailable"`
+	Unmatched      bool          `json:"unmatched,omitempty"`
+	PosterV        int64         `json:"posterV,omitempty"`
+	BackdropV      int64         `json:"backdropV,omitempty"`
+	MTime          int64         `json:"mtime,omitempty"`
 }
 
 // StudioCatalog is returned by GET /api/studio/titles.
@@ -252,6 +254,10 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 					year = ParseName(filepath.Base(it.Path)).Year
 				}
 			}
+			hasNFO := it.NFOPath != "" || fileExists(strings.TrimSuffix(it.Path, filepath.Ext(it.Path))+".nfo") || (!flat && fileExists(filepath.Join(dir, "movie.nfo")))
+			hasPoster := it.PosterPath != ""
+			hasFanart := it.BackdropPath != ""
+			hasLogo := !flat && anyImage(dir, "clearlogoart", "clearlogo", "logo", "clearart")
 			row := StudioTitle{
 				ID:             id,
 				Kind:           "movie",
@@ -276,10 +282,10 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 				Dir:            dir,
 				RelDir:         filepath.ToSlash(relDir),
 				Flat:           flat,
-				HasNFO:         it.NFOPath != "" || fileExists(strings.TrimSuffix(it.Path, filepath.Ext(it.Path))+".nfo") || (!flat && fileExists(filepath.Join(dir, "movie.nfo"))),
-				HasPoster:      it.PosterPath != "",
-				HasFanart:      it.BackdropPath != "",
-				HasLogo:        true,
+				HasNFO:         hasNFO,
+				HasPoster:      hasPoster,
+				HasFanart:      hasFanart,
+				HasLogo:        hasLogo,
 				Unmatched:      tmdb == 0 && it.IMDbID == "" && tvdb == 0,
 				PosterV:        it.PosterMTimeUnix,
 				BackdropV:      it.BackdropMTimeUnix,
@@ -291,7 +297,22 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 				row.HasFanart = ut.Missing.Fanart == 0 && ut.Unavailable.Fanart == 0
 				row.HasLogo = ut.Missing.Logo == 0 && ut.Unavailable.Logo == 0
 				row.MissingActors = ut.Missing.Actors
+				row.Missing = ut.Missing
+				row.Unavailable = ut.Unavailable
 				row.Unmatched = ut.Unmatched
+			} else {
+				if !hasNFO {
+					row.Missing.NFO = 1
+				}
+				if !hasPoster {
+					row.Missing.Poster = 1
+				}
+				if !hasFanart {
+					row.Missing.Fanart = 1
+				}
+				if !flat && !hasLogo {
+					row.Missing.Logo = 1
+				}
 			}
 			titles = append(titles, row)
 
@@ -382,9 +403,28 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 			agg.row.MissingActors = ut.Missing.Actors
 			agg.row.MissingSeasons = ut.Missing.Seasons
 			agg.row.MissingStills = ut.Missing.Stills
+			agg.row.Missing = ut.Missing
+			agg.row.Unavailable = ut.Unavailable
 			agg.row.Unmatched = ut.Unmatched
 		} else {
 			agg.row.HasNFO = fileExists(agg.nfoPath)
+			agg.row.HasLogo = anyImage(agg.row.Dir, "clearlogoart", "clearlogo", "logo", "clearart")
+			agg.row.HasTheme = fileExists(filepath.Join(agg.row.Dir, "theme.mp3"))
+			if !agg.row.HasNFO {
+				agg.row.Missing.NFO = 1
+			}
+			if !agg.row.HasPoster {
+				agg.row.Missing.Poster = 1
+			}
+			if !agg.row.HasFanart {
+				agg.row.Missing.Fanart = 1
+			}
+			if !agg.row.HasLogo {
+				agg.row.Missing.Logo = 1
+			}
+			if !agg.row.HasTheme {
+				agg.row.Missing.Theme = 1
+			}
 		}
 		if agg.row.HasNFO {
 			imdb, tmdb, tvdb := media.ReadNFOExternalIDs(agg.nfoPath)
