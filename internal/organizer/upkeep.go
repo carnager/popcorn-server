@@ -606,11 +606,21 @@ func applyUnavailable(t *upkeepTitle, unavail map[string]bool) {
 func refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 	t.Missing = MissingCounts{}
 	t.Unavailable = MissingCounts{}
-	if fileExists(t.nfo) && t.tmdb == 0 && t.imdb == "" && t.tvdb == 0 {
+	if fileExists(t.nfo) && (t.tmdb == 0 || t.imdb == "" || (t.Kind == "tv" && t.tvdb == 0)) {
 		imdb, tmdb, tvdb := media.ReadNFOExternalIDs(t.nfo)
-		t.imdb = imdb
-		t.tmdb, _ = strconv.Atoi(tmdb)
-		t.tvdb, _ = strconv.Atoi(tvdb)
+		if t.imdb == "" && imdb != "" {
+			t.imdb = imdb
+		}
+		if t.tmdb == 0 {
+			if id, _ := strconv.Atoi(tmdb); id > 0 {
+				t.tmdb = id
+			}
+		}
+		if t.tvdb == 0 {
+			if id, _ := strconv.Atoi(tvdb); id > 0 {
+				t.tvdb = id
+			}
+		}
 	}
 	t.Unmatched = t.tmdb == 0 && t.imdb == "" && t.tvdb == 0
 	if t.Kind == "movie" {
@@ -745,13 +755,14 @@ func (s *Service) runFill(ctx context.Context, todo []*upkeepTitle, kinds map[st
 			defer wg.Done()
 			for t := range queue {
 				s.bump(func(k *UpkeepTask) { k.Current = t.Title })
-				added, issues, err := s.fillTitle(ctx, t, w, kinds)
-				expected := filterMissing(t.Missing, kinds).total()
+				added, expected, issues, err := s.fillTitle(ctx, t, w, kinds)
 				s.bump(func(k *UpkeepTask) {
 					k.Done++
 					k.Added += added
 					if err != nil && ctx.Err() == nil {
-						k.Failed += expected - added
+						if rem := expected - added; rem > 0 {
+							k.Failed += rem
+						}
 						if len(k.Issues) < maxUpkeepIssues {
 							k.Issues = append(k.Issues, UpkeepIssue{Title: t.Title, Message: err.Error()})
 						}
@@ -766,8 +777,8 @@ func (s *Service) runFill(ctx context.Context, todo []*upkeepTitle, kinds map[st
 									k.Issues = append(k.Issues, UpkeepIssue{Title: t.Title, Message: msg})
 								}
 							}
-						} else {
-							k.Unavailable += expected - added
+						} else if rem := expected - added; rem > 0 {
+							k.Unavailable += rem
 						}
 					}
 				})
@@ -1076,79 +1087,88 @@ func (s *Service) NotifyItemsAdded(paths []string) {
 // fillTitle prepares the missing files in staging, then links them into the
 // title's folder. A hard link can't replace anything, and a file only ever
 // appears complete.
-func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kinds map[string]bool) (int, []string, error) {
-	root := filepath.Join(filepath.Dir(filepath.Clean(t.lib.Path)), stagingName)
-	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 0, nil, err
+func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kinds map[string]bool) (int, int, []string, error) {
+	// Re-read the title's current NFO and files from disk so edits made since
+	// the last audit (e.g. updated actor URLs or added TMDb IDs) are honored
+	// instead of staging stale URLs and marking fresh assets unavailable.
+	cur := *t
+	refreshUpkeepTitle(&cur, nil)
+	m := filterMissing(cur.Missing, kinds)
+	expected := m.total()
+	if expected == 0 {
+		return 0, 0, nil, nil
 	}
-	if same, err := sameDevice(root, t.lib.Path); err != nil || !same {
-		return 0, nil, fmt.Errorf("staging folder is not on the library's filesystem")
+	root := filepath.Join(filepath.Dir(filepath.Clean(cur.lib.Path)), stagingName)
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return 0, expected, nil, err
+	}
+	if same, err := sameDevice(root, cur.lib.Path); err != nil || !same {
+		return 0, expected, nil, fmt.Errorf("staging folder is not on the library's filesystem")
 	}
 	dir := filepath.Join(root, fmt.Sprintf("job-fill-%d", worker))
 	_ = os.RemoveAll(dir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return 0, nil, err
+		return 0, expected, nil, err
 	}
 	defer os.RemoveAll(dir)
 	var warnings []string
-	m := filterMissing(t.Missing, kinds)
 	wantActors := len(kinds) == 0 || kinds["actors"]
 	resolvedID := 0
-	if m.Actors > 0 && !t.flat {
-		s.stageActors(ctx, dir, t.actors)
+	if m.Actors > 0 && !cur.flat {
+		s.stageActors(ctx, dir, cur.actors)
 	}
 	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Seasons+m.Stills > 0 {
-		id, reason := s.resolveTMDb(ctx, t)
+		id, reason := s.resolveTMDb(ctx, &cur)
 		resolvedID = id
 		if id > 0 {
 			var err error
-			if t.Kind == "movie" {
-				err = s.stageMovieArt(ctx, dir, id, t, m, wantActors, &warnings)
+			if cur.Kind == "movie" {
+				err = s.stageMovieArt(ctx, dir, id, &cur, m, wantActors, &warnings)
 			} else {
-				err = s.stageShowArt(ctx, dir, id, t, m, wantActors, &warnings)
+				err = s.stageShowArt(ctx, dir, id, &cur, m, wantActors, &warnings)
 			}
 			if err != nil && ctx.Err() == nil {
-				s.log.Warn("library upkeep: metadata failed", "title", t.Title, "error", err)
+				s.log.Warn("library upkeep: metadata failed", "title", cur.Title, "error", err)
 				warnings = append(warnings, err.Error())
 			}
 			for _, w := range warnings {
-				s.log.Warn("library upkeep: extra failed", "title", t.Title, "warning", w)
+				s.log.Warn("library upkeep: extra failed", "title", cur.Title, "warning", w)
 			}
 		} else if reason != "" && ctx.Err() == nil {
 			warnings = append(warnings, reason)
 		}
 	}
-	added, err := linkInto(dir, t.dir)
+	added, err := linkInto(dir, cur.dir)
 	// Record cleanly-checked assets that aren't available online so they don't
 	// stay stuck in the actionable queue after Fill in finishes.
 	if err == nil && len(warnings) == 0 && ctx.Err() == nil {
-		probe := *t
+		probe := cur
 		refreshUpkeepTitle(&probe, nil)
 		if m.Actors > 0 && probe.Missing.Actors > 0 {
-			s.markUnavailable(ctx, t.ID, "actors")
+			s.markUnavailable(ctx, cur.ID, "actors")
 		}
 		if resolvedID > 0 {
 			if m.Poster > 0 && probe.Missing.Poster > 0 {
-				s.markUnavailable(ctx, t.ID, "poster")
+				s.markUnavailable(ctx, cur.ID, "poster")
 			}
 			if m.Fanart > 0 && probe.Missing.Fanart > 0 {
-				s.markUnavailable(ctx, t.ID, "fanart")
+				s.markUnavailable(ctx, cur.ID, "fanart")
 			}
 			if m.Logo > 0 && probe.Missing.Logo > 0 {
-				s.markUnavailable(ctx, t.ID, "logo")
+				s.markUnavailable(ctx, cur.ID, "logo")
 			}
 			if m.Theme > 0 && probe.Missing.Theme > 0 {
-				s.markUnavailable(ctx, t.ID, "theme")
+				s.markUnavailable(ctx, cur.ID, "theme")
 			}
 			if m.Seasons > 0 && probe.Missing.Seasons > 0 {
-				s.markUnavailable(ctx, t.ID, "seasons")
+				s.markUnavailable(ctx, cur.ID, "seasons")
 			}
 			if m.Stills > 0 && probe.Missing.Stills > 0 {
-				s.markUnavailable(ctx, t.ID, "stills")
+				s.markUnavailable(ctx, cur.ID, "stills")
 			}
 		}
 	}
-	return added, warnings, err
+	return added, expected, warnings, err
 }
 
 func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef) {

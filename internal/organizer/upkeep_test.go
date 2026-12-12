@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -415,5 +416,46 @@ func TestRatingsTaskDryRunThenUpdate(t *testing.T) {
 	}
 	if entries, _ := filepath.Glob(filepath.Join(dir, ".*cinnamon-tmp")); len(entries) != 0 {
 		t.Errorf("temp files left: %v", entries)
+	}
+}
+
+func TestFillRefreshesModifiedNFO(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.movies, "Fresh Cast (2024)")
+	_ = os.MkdirAll(dir, 0o755)
+	video := filepath.Join(dir, "Fresh Cast (2024).mkv")
+	nfo := filepath.Join(dir, "Fresh Cast (2024).nfo")
+	_ = os.WriteFile(video, []byte("v"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "poster.jpg"), []byte("p"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "fanart.jpg"), []byte("f"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "clearlogo.png"), []byte("l"), 0o644)
+	_ = os.WriteFile(nfo, []byte(`<movie><title>Fresh Cast</title><uniqueid type="tmdb">10</uniqueid><actor><name>Jane Doe</name><thumb>https://m.media-amazon.com/images/M/dead.jpg</thumb></actor></movie>`), 0o644)
+	h.items = []media.Item{
+		{ID: 80, Kind: "movie", LibraryID: "movies", Title: "Fresh Cast", Year: 2024, Path: video, TMDbID: "10"},
+	}
+	h.s.fetchImage = func(_ context.Context, path string) ([]byte, error) {
+		if strings.Contains(path, "m.media-amazon.com") {
+			return nil, errors.New("image: HTTP 404")
+		}
+		return []byte("\xff\xd8\xff\xe0jpeg"), nil
+	}
+
+	st := h.audit()
+	if st.Audit.Totals.Actors != 1 {
+		t.Fatalf("before edit: %+v", st.Audit.Totals)
+	}
+
+	// Update NFO on disk after audit without re-auditing first.
+	_ = os.WriteFile(nfo, []byte(`<movie><title>Fresh Cast</title><uniqueid type="tmdb">10</uniqueid><actor><name>Jane Doe</name><thumb>https://image.tmdb.org/t/p/h632/live.jpg</thumb></actor></movie>`), 0o644)
+
+	if err := h.s.StartFill(nil, "actors"); err != nil {
+		t.Fatal(err)
+	}
+	task := h.taskDone()
+	if task.Added != 1 || task.Unavailable != 0 || task.Failed != 0 {
+		t.Fatalf("expected 1 added from refreshed NFO, got %+v", task)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".actors", "Jane_Doe.jpg")); err != nil {
+		t.Fatalf("missing downloaded actor portrait: %v", err)
 	}
 }
