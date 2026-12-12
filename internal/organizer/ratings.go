@@ -331,7 +331,7 @@ func (s *Service) freshSeason(ctx context.Context, show, season int) map[int]rat
 }
 
 func (s *Service) ratingsForTitle(ctx context.Context, t *upkeepTitle, imdb map[string]ratingValue, dry bool) (changed, same, failed int) {
-	id := s.resolveTMDb(ctx, t)
+	id, _ := s.resolveTMDb(ctx, t)
 	imdbOf := func(doc string) *ratingValue {
 		if v, ok := imdb[docIMDb(doc)]; ok {
 			return &v

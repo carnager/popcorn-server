@@ -35,6 +35,9 @@ func (a *App) ItemsAdded(paths []string) {
 	if len(paths) == 0 {
 		return
 	}
+	if a.organizer != nil {
+		a.organizer.NotifyItemsAdded(paths)
+	}
 	a.backfillMu.Lock()
 	if a.backfillPending == nil {
 		a.backfillPending = map[string]bool{}

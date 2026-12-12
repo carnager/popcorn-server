@@ -267,6 +267,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/inbox/upkeep", a.upkeepState)
 	mux.HandleFunc("POST /api/inbox/upkeep/audit", a.upkeepAudit)
 	mux.HandleFunc("POST /api/inbox/upkeep/extras", a.upkeepFill)
+	mux.HandleFunc("POST /api/inbox/upkeep/identify", a.upkeepIdentify)
 	mux.HandleFunc("POST /api/inbox/upkeep/ratings", a.upkeepRatings)
 	mux.HandleFunc("POST /api/inbox/upkeep/cancel", a.upkeepCancel)
 	mux.HandleFunc("GET /api/inbox/releases/{id}/info", a.inboxInfo)

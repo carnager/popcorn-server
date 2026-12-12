@@ -768,6 +768,10 @@ a.person:hover strong { color: var(--accent); }
 .upkeep-issues span { color: var(--text-3); overflow-wrap: anywhere; }
 .upkeep-sum { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; }
 .upkeep-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.upkeep-identify { padding: 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--surface); }
+.upkeep-identify .cand-list { max-height: 260px; overflow-y: auto; scrollbar-width: thin; }
+.upkeep-row-actions { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.tool-badge { padding: 0 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-variant-numeric: tabular-nums; }
 .upkeep-bar { display: flex; gap: 8px; }
 .upkeep-bar input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--surface); color: var(--text); }
 .upkeep-bar input:focus { border-color: var(--accent); outline: none; }

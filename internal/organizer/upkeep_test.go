@@ -212,6 +212,130 @@ func TestFillByKindOnlyFetchesRequestedAsset(t *testing.T) {
 	}
 }
 
+func TestFillGeneratesMissingMovieNFOAndExtras(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.movies, "Ausloeschung (2018)")
+	_ = os.MkdirAll(dir, 0o755)
+	video := filepath.Join(dir, "Ausloeschung (2018).mkv")
+	_ = os.WriteFile(video, []byte("video"), 0o644)
+	h.items = []media.Item{{ID: 42, Kind: "movie", LibraryID: "movies", Title: "Ausloeschung (2018)", Path: video}}
+
+	// NotifyItemsAdded should immediately queue the title in upkeep without a full audit.
+	h.s.NotifyItemsAdded([]string{video})
+	h.wait("notify audit", func() bool { return h.s.UpkeepState().Audit.Totals.NFO == 1 })
+	st := h.s.UpkeepState()
+	if len(st.Audit.List) != 1 || !st.Audit.List[0].Unmatched || st.Audit.List[0].Missing.NFO != 1 {
+		t.Fatalf("unexpected audit after notify: %+v", st.Audit)
+	}
+
+	if err := h.s.StartFill(nil); err != nil {
+		t.Fatal(err)
+	}
+	task := h.taskDone()
+	if task.Failed != 0 || task.Added < 4 {
+		t.Fatalf("task: %+v", task)
+	}
+	for _, f := range []string{"Ausloeschung (2018).nfo", "poster.jpg", "fanart.jpg", "clearlogo.png", ".actors/Natalie_Portman.jpg"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("missing %s: %v", f, err)
+		}
+	}
+	nfo, _ := os.ReadFile(filepath.Join(dir, "Ausloeschung (2018).nfo"))
+	if !strings.Contains(string(nfo), "<title>Auslöschung</title>") || !strings.Contains(string(nfo), `type="tmdb"`) {
+		t.Errorf("unexpected NFO:\n%s", nfo)
+	}
+	if got := h.s.UpkeepState().Audit.Totals.total(); got != 0 {
+		t.Errorf("expected 0 missing after fill, got %+v", h.s.UpkeepState().Audit.Totals)
+	}
+}
+
+func TestFillFlatMovieFolderUsesStemArtwork(t *testing.T) {
+	h := newHarness(t)
+	video := filepath.Join(h.movies, "Ausloeschung (2018).mkv")
+	_ = os.WriteFile(video, []byte("video"), 0o644)
+	h.items = []media.Item{{ID: 43, Kind: "movie", LibraryID: "movies", Title: "Ausloeschung (2018)", Path: video}}
+
+	h.audit()
+	if err := h.s.StartFill(nil); err != nil {
+		t.Fatal(err)
+	}
+	task := h.taskDone()
+	if task.Failed != 0 || task.Added != 3 {
+		t.Fatalf("task: %+v", task)
+	}
+	for _, f := range []string{"Ausloeschung (2018).nfo", "Ausloeschung (2018)-poster.jpg", "Ausloeschung (2018)-fanart.jpg"} {
+		if _, err := os.Stat(filepath.Join(h.movies, f)); err != nil {
+			t.Errorf("missing %s", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(h.movies, "poster.jpg")); err == nil {
+		t.Error("flat movie wrote shared poster.jpg in library root")
+	}
+}
+
+func TestFillGeneratesMissingShowAndEpisodeNFOs(t *testing.T) {
+	h := newHarness(t)
+	showDir := filepath.Join(h.shows, "Stilles Wasser (2022)")
+	seasonDir := filepath.Join(showDir, "Season 1")
+	_ = os.MkdirAll(seasonDir, 0o755)
+	ep1 := filepath.Join(seasonDir, "Stilles Wasser - S01E01.mkv")
+	ep2 := filepath.Join(seasonDir, "Stilles Wasser - S01E02.mkv")
+	_ = os.WriteFile(ep1, []byte("v1"), 0o644)
+	_ = os.WriteFile(ep2, []byte("v2"), 0o644)
+	h.items = []media.Item{
+		{ID: 50, Kind: "episode", LibraryID: "tv", ShowTitle: "Stilles Wasser", SeasonNumber: 1, EpisodeNumber: 1, Path: ep1},
+		{ID: 51, Kind: "episode", LibraryID: "tv", ShowTitle: "Stilles Wasser", SeasonNumber: 1, EpisodeNumber: 2, Path: ep2},
+	}
+
+	st := h.audit()
+	if st.Audit.Totals.NFO != 3 { // tvshow.nfo + 2 episode NFOs
+		t.Fatalf("expected 3 missing NFOs, got %+v", st.Audit.Totals)
+	}
+	if err := h.s.StartFill(nil); err != nil {
+		t.Fatal(err)
+	}
+	task := h.taskDone()
+	if task.Failed != 0 {
+		t.Fatalf("task: %+v", task)
+	}
+	for _, f := range []string{
+		"tvshow.nfo",
+		"poster.jpg",
+		"fanart.jpg",
+		"clearlogo.png",
+		"theme.mp3",
+		"Season 1/season01-poster.jpg",
+		"Season 1/Stilles Wasser - S01E01.nfo",
+		"Season 1/Stilles Wasser - S01E02.nfo",
+		"Season 1/Stilles Wasser - S01E02.jpg",
+	} {
+		if _, err := os.Stat(filepath.Join(showDir, f)); err != nil {
+			t.Errorf("missing %s", f)
+		}
+	}
+}
+
+func TestIdentifyUpkeepTitleAssignsTMDbAndFills(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.movies, "Mystery Film")
+	_ = os.MkdirAll(dir, 0o755)
+	video := filepath.Join(dir, "mystery.mkv")
+	_ = os.WriteFile(video, []byte("video"), 0o644)
+	h.items = []media.Item{{ID: 60, Kind: "movie", LibraryID: "movies", Title: "Mystery Film", Path: video}}
+
+	h.audit()
+	if err := h.s.IdentifyUpkeepTitle("m:60", 10); err != nil {
+		t.Fatal(err)
+	}
+	task := h.taskDone()
+	if task.Failed != 0 || task.Added < 4 {
+		t.Fatalf("task: %+v", task)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "mystery.nfo")); err != nil {
+		t.Errorf("missing mystery.nfo: %v", err)
+	}
+}
+
 func TestRatingsTaskDryRunThenUpdate(t *testing.T) {
 	h := newHarness(t)
 	dir, _ := h.libraryMovie(t)

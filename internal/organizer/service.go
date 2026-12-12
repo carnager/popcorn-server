@@ -99,9 +99,10 @@ type State struct {
 	MatchTotal int            `json:"matchTotal"`
 	ScannedAt  string         `json:"scannedAt,omitempty"`
 	Error      string         `json:"error,omitempty"`
-	Counts     map[string]int `json:"counts"`
-	Releases   []Summary      `json:"releases"`
-	Jobs       []JobView      `json:"jobs"`
+	Counts      map[string]int `json:"counts"`
+	Releases    []Summary      `json:"releases"`
+	Jobs        []JobView      `json:"jobs"`
+	UpkeepCount int            `json:"upkeepCount,omitempty"`
 }
 
 // Options wires the service to the server.
@@ -763,6 +764,9 @@ func (s *Service) State() State {
 func (s *Service) StateWithJobs(ctx context.Context) State {
 	st := s.State()
 	st.Jobs = s.Jobs(ctx)
+	s.upkeep.mu.Lock()
+	st.UpkeepCount = len(s.upkeep.audit.List)
+	s.upkeep.mu.Unlock()
 	return st
 }
 

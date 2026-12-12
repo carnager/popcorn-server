@@ -296,6 +296,25 @@ func (a *App) upkeepFill(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, a.organizer.UpkeepState())
 }
 
+func (a *App) upkeepIdentify(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	var body struct {
+		ID     string `json:"id"`
+		TMDbID int    `json:"tmdbId"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil || body.ID == "" || body.TMDbID <= 0 {
+		http.Error(w, "id and tmdbId are required", http.StatusBadRequest)
+		return
+	}
+	if err := a.organizer.IdentifyUpkeepTitle(body.ID, body.TMDbID); err != nil {
+		inboxError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, a.organizer.UpkeepState())
+}
+
 func (a *App) upkeepRatings(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return

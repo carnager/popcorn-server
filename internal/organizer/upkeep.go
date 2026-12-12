@@ -33,6 +33,7 @@ var ErrUpkeepBusy = errors.New("library upkeep is already running")
 
 // MissingCounts says what a title or the library lacks.
 type MissingCounts struct {
+	NFO     int `json:"nfo"`
 	Poster  int `json:"poster"`
 	Fanart  int `json:"fanart"`
 	Logo    int `json:"logo"`
@@ -43,10 +44,11 @@ type MissingCounts struct {
 }
 
 func (m MissingCounts) total() int {
-	return m.Poster + m.Fanart + m.Logo + m.Theme + m.Actors + m.Seasons + m.Stills
+	return m.NFO + m.Poster + m.Fanart + m.Logo + m.Theme + m.Actors + m.Seasons + m.Stills
 }
 
 func (m *MissingCounts) add(o MissingCounts) {
+	m.NFO += o.NFO
 	m.Poster += o.Poster
 	m.Fanart += o.Fanart
 	m.Logo += o.Logo
@@ -57,11 +59,12 @@ func (m *MissingCounts) add(o MissingCounts) {
 }
 
 type UpkeepTitle struct {
-	ID      string        `json:"id"`
-	Kind    string        `json:"kind"`
-	Title   string        `json:"title"`
-	Year    int           `json:"year,omitempty"`
-	Missing MissingCounts `json:"missing"`
+	ID        string        `json:"id"`
+	Kind      string        `json:"kind"`
+	Title     string        `json:"title"`
+	Year      int           `json:"year,omitempty"`
+	Unmatched bool          `json:"unmatched,omitempty"`
+	Missing   MissingCounts `json:"missing"`
 }
 
 type UpkeepAudit struct {
@@ -112,18 +115,21 @@ type episodeRef struct {
 
 type upkeepTitle struct {
 	UpkeepTitle
-	lib      config.Library
-	item     media.Item
-	dir      string
-	nfo      string
-	tmdb     int
-	tvdb     int
-	imdb     string
-	actors   []actorRef
-	seasons  []int
-	stills   []episodeRef
-	episodes []episodeRef
-	seasonOf map[int]string // season number -> folder
+	lib            config.Library
+	item           media.Item
+	dir            string
+	flat           bool // movie sits directly in the library root
+	nfo            string
+	tmdb           int
+	tvdb           int
+	imdb           string
+	actors         []actorRef
+	seasons        []int
+	stills         []episodeRef
+	episodes       []episodeRef
+	missingShowNFO bool
+	missingEpNFOs  []episodeRef
+	seasonOf       map[int]string // season number -> folder
 }
 
 type upkeepRuntime struct {
@@ -312,26 +318,33 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 		}
 		switch it.Kind {
 		case "movie":
-			t := &upkeepTitle{lib: lib, item: it, dir: filepath.Dir(it.Path)}
+			dir := filepath.Dir(it.Path)
+			flat := filepath.Clean(dir) == filepath.Clean(lib.Path)
+			t := &upkeepTitle{lib: lib, item: it, dir: dir, flat: flat}
 			t.ID, t.Kind, t.Title, t.Year = "m:"+strconv.FormatInt(it.ID, 10), "movie", it.Title, it.Year
+			if t.Year == 0 {
+				if !flat {
+					t.Year = ParseName(filepath.Base(dir)).Year
+				}
+				if t.Year == 0 {
+					t.Year = ParseName(filepath.Base(it.Path)).Year
+				}
+			}
 			t.tmdb, _ = strconv.Atoi(it.TMDbID)
 			t.imdb = it.IMDbID
-			t.nfo = strings.TrimSuffix(it.Path, filepath.Ext(it.Path)) + ".nfo"
+			stemNFO := strings.TrimSuffix(it.Path, filepath.Ext(it.Path)) + ".nfo"
+			t.nfo = stemNFO
 			if !fileExists(t.nfo) {
-				t.nfo = filepath.Join(t.dir, "movie.nfo")
+				if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); !flat && fileExists(movieNFOPath) {
+					t.nfo = movieNFOPath
+				}
 			}
-			stemName := stem(it.Path)
-			if !anyImage(t.dir, "poster", "folder", "cover", stemName+"-poster", stemName) {
-				t.Missing.Poster = 1
+			if fileExists(t.nfo) && t.tmdb == 0 && t.imdb == "" {
+				imdb, tmdb, _ := media.ReadNFOExternalIDs(t.nfo)
+				t.imdb = imdb
+				t.tmdb, _ = strconv.Atoi(tmdb)
 			}
-			if !anyImage(t.dir, "fanart", "backdrop", stemName+"-fanart") {
-				t.Missing.Fanart = 1
-			}
-			if media.ClearLogoArtworkPath("", it) == "" {
-				t.Missing.Logo = 1
-			}
-			t.actors = missingActors(t.nfo, t.dir)
-			t.Missing.Actors = len(t.actors)
+			refreshUpkeepTitle(t)
 			out = append(out, t)
 		case "episode":
 			rel, err := filepath.Rel(lib.Path, it.Path)
@@ -349,25 +362,13 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 				t.ID, t.Kind, t.Title = "s:"+dir, "tv", it.ShowTitle
 				if m := reFolderYear.FindStringSubmatch(parts[0]); m != nil {
 					t.Year, _ = strconv.Atoi(m[1])
+				} else {
+					t.Year = ParseName(parts[0]).Year
 				}
 				imdb, tmdb, tvdb := media.ReadNFOExternalIDs(t.nfo)
 				t.imdb = imdb
 				t.tmdb, _ = strconv.Atoi(tmdb)
 				t.tvdb, _ = strconv.Atoi(tvdb)
-				if !anyImage(dir, "poster", "folder", "cover") {
-					t.Missing.Poster = 1
-				}
-				if !anyImage(dir, "fanart", "backdrop") {
-					t.Missing.Fanart = 1
-				}
-				if !anyImage(dir, "clearlogoart", "clearlogo", "logo", "clearart") {
-					t.Missing.Logo = 1
-				}
-				if !fileExists(filepath.Join(dir, "theme.mp3")) {
-					t.Missing.Theme = 1
-				}
-				t.actors = missingActors(t.nfo, dir)
-				t.Missing.Actors = len(t.actors)
 				shows[dir] = t
 				out = append(out, t)
 			}
@@ -377,18 +378,12 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 			if seasonDir != dir {
 				if _, ok := t.seasonOf[it.SeasonNumber]; !ok {
 					t.seasonOf[it.SeasonNumber] = seasonDir
-					art := hasSeasonArt(dir, seasonDir, it.SeasonNumber)
-					if !art {
-						t.seasons = append(t.seasons, it.SeasonNumber)
-						t.Missing.Seasons++
-					}
 				}
 			}
-			if !anyImage(seasonDir, stem(it.Path)+"-thumb", stem(it.Path)) {
-				t.stills = append(t.stills, ep)
-				t.Missing.Stills++
-			}
 		}
+	}
+	for _, t := range shows {
+		refreshUpkeepTitle(t)
 	}
 	return out, nil
 }
@@ -439,6 +434,9 @@ func filterMissing(m MissingCounts, kinds map[string]bool) MissingCounts {
 		return m
 	}
 	var out MissingCounts
+	if kinds["nfo"] {
+		out.NFO = m.NFO
+	}
 	if kinds["poster"] {
 		out.Poster = m.Poster
 	}
@@ -465,8 +463,28 @@ func filterMissing(m MissingCounts, kinds map[string]bool) MissingCounts {
 
 func refreshUpkeepTitle(t *upkeepTitle) {
 	t.Missing = MissingCounts{}
+	if fileExists(t.nfo) && t.tmdb == 0 && t.imdb == "" && t.tvdb == 0 {
+		imdb, tmdb, tvdb := media.ReadNFOExternalIDs(t.nfo)
+		t.imdb = imdb
+		t.tmdb, _ = strconv.Atoi(tmdb)
+		t.tvdb, _ = strconv.Atoi(tvdb)
+	}
+	t.Unmatched = t.tmdb == 0 && t.imdb == "" && t.tvdb == 0
 	if t.Kind == "movie" {
+		if !fileExists(t.nfo) {
+			t.Missing.NFO = 1
+		}
 		stemName := stem(t.item.Path)
+		if t.flat {
+			if !anyImage(t.dir, stemName+"-poster", stemName) {
+				t.Missing.Poster = 1
+			}
+			if !anyImage(t.dir, stemName+"-fanart") {
+				t.Missing.Fanart = 1
+			}
+			t.actors = nil
+			return
+		}
 		if !anyImage(t.dir, "poster", "folder", "cover", stemName+"-poster", stemName) {
 			t.Missing.Poster = 1
 		}
@@ -479,6 +497,10 @@ func refreshUpkeepTitle(t *upkeepTitle) {
 		t.actors = missingActors(t.nfo, t.dir)
 		t.Missing.Actors = len(t.actors)
 		return
+	}
+	t.missingShowNFO = !fileExists(t.nfo)
+	if t.missingShowNFO {
+		t.Missing.NFO++
 	}
 	if !anyImage(t.dir, "poster", "folder", "cover") {
 		t.Missing.Poster = 1
@@ -503,11 +525,16 @@ func refreshUpkeepTitle(t *upkeepTitle) {
 	}
 	sort.Ints(t.seasons)
 	t.stills = nil
+	t.missingEpNFOs = nil
 	for _, ep := range t.episodes {
 		seasonDir := filepath.Dir(ep.video)
 		if !anyImage(seasonDir, stem(ep.video)+"-thumb", stem(ep.video)) {
 			t.stills = append(t.stills, ep)
 			t.Missing.Stills++
+		}
+		if (ep.season > 0 || ep.episode > 0) && !fileExists(nfoFor(ep.video)) {
+			t.missingEpNFOs = append(t.missingEpNFOs, ep)
+			t.Missing.NFO++
 		}
 	}
 }
@@ -671,29 +698,62 @@ func (s *Service) removeFillStaging() {
 	}
 }
 
-// resolveTMDb finds the id of a title whose NFO only has IMDb or TVDB ids.
-func (s *Service) resolveTMDb(ctx context.Context, t *upkeepTitle) int {
+// matchUpkeepTMDb tries to identify a title without NFO IDs by its folder/file
+// name and year using the same confidence bar as inbox matching.
+func (s *Service) matchUpkeepTMDb(ctx context.Context, t *upkeepTitle) (int, string) {
+	if s.tmdb == nil {
+		return 0, "TMDb is not configured"
+	}
+	var parsed Parsed
+	if t.Kind == "movie" && t.flat {
+		parsed = ParseName(filepath.Base(t.item.Path))
+	} else {
+		parsed = ParseName(filepath.Base(t.dir))
+		if parsed.Title == "" {
+			parsed = ParseName(filepath.Base(t.item.Path))
+		}
+	}
+	query := strings.TrimSpace(parsed.Title)
+	if query == "" {
+		query = strings.TrimSpace(t.Title)
+	}
+	if query == "" {
+		return 0, "Could not identify — use Identify to pick a match"
+	}
+	year := parsed.Year
+	if year == 0 {
+		year = t.Year
+	}
+	list, err := s.Search(ctx, t.Kind, query, year)
+	if err != nil {
+		return 0, "TMDb search failed: " + err.Error()
+	}
+	if len(list) == 0 {
+		return 0, "No TMDb match found — use Identify to pick one"
+	}
+	top := list[0]
+	clear := len(list) == 1 || top.Score-list[1].Score >= clearMargin
+	if !clear && year > 0 && top.Year == year && list[1].Year != year {
+		clear = true
+	}
+	if top.Score >= confidentScore && clear {
+		return top.ID, ""
+	}
+	return 0, "Ambiguous TMDb match — use Identify to pick the right title"
+}
+
+// resolveTMDb finds the TMDb id from existing NFO IDs, or by confident name
+// matching when the title has no NFO yet.
+func (s *Service) resolveTMDb(ctx context.Context, t *upkeepTitle) (int, string) {
 	if t.tmdb > 0 {
-		return t.tmdb
+		return t.tmdb, ""
 	}
 	source, external := "imdb_id", t.imdb
 	if t.Kind == "tv" && t.tvdb > 0 {
 		source, external = "tvdb_id", strconv.Itoa(t.tvdb)
 	}
-	if external == "" {
-		return 0
-	}
-	var res struct {
-		Movies []struct {
-			ID int `json:"id"`
-		} `json:"movie_results"`
-		Shows []struct {
-			ID int `json:"id"`
-		} `json:"tv_results"`
-	}
-	key := fmt.Sprintf("find:%s:%s", source, external)
-	if err := s.cached(ctx, key, &res, func() (any, error) {
-		var r struct {
+	if external != "" {
+		var res struct {
 			Movies []struct {
 				ID int `json:"id"`
 			} `json:"movie_results"`
@@ -701,18 +761,197 @@ func (s *Service) resolveTMDb(ctx context.Context, t *upkeepTitle) int {
 				ID int `json:"id"`
 			} `json:"tv_results"`
 		}
-		err := s.tmdb.Get(ctx, "/3/find/"+external, url.Values{"external_source": {source}}, &r)
-		return r, err
-	}); err != nil {
-		return 0
+		key := fmt.Sprintf("find:%s:%s", source, external)
+		if err := s.cached(ctx, key, &res, func() (any, error) {
+			var r struct {
+				Movies []struct {
+					ID int `json:"id"`
+				} `json:"movie_results"`
+				Shows []struct {
+					ID int `json:"id"`
+				} `json:"tv_results"`
+			}
+			err := s.tmdb.Get(ctx, "/3/find/"+external, url.Values{"external_source": {source}}, &r)
+			return r, err
+		}); err == nil {
+			if t.Kind == "movie" && len(res.Movies) > 0 {
+				return res.Movies[0].ID, ""
+			}
+			if t.Kind == "tv" && len(res.Shows) > 0 {
+				return res.Shows[0].ID, ""
+			}
+		}
 	}
-	if t.Kind == "movie" && len(res.Movies) > 0 {
-		return res.Movies[0].ID
+	return s.matchUpkeepTMDb(ctx, t)
+}
+
+// IdentifyUpkeepTitle assigns a chosen TMDb id to a library title and fills in
+// its missing NFO and extras in place.
+func (s *Service) IdentifyUpkeepTitle(id string, tmdbID int) error {
+	if tmdbID <= 0 {
+		return fmt.Errorf("invalid TMDb id")
 	}
-	if t.Kind == "tv" && len(res.Shows) > 0 {
-		return res.Shows[0].ID
+	s.upkeep.mu.Lock()
+	t := s.upkeep.titles[id]
+	s.upkeep.mu.Unlock()
+	if t == nil {
+		return ErrNotFound
 	}
-	return 0
+	ctx, err := s.startTask(TaskExtras, false)
+	if err != nil {
+		return err
+	}
+	t.tmdb = tmdbID
+	t.Unmatched = false
+	s.bump(func(k *UpkeepTask) { k.Total, k.Stage = 1, "Downloading" })
+	go s.runFill(ctx, []*upkeepTitle{t}, nil)
+	return nil
+}
+
+// NotifyItemsAdded inspects newly scanned library paths and adds any titles
+// missing NFOs or extras to the upkeep audit without modifying library files.
+func (s *Service) NotifyItemsAdded(paths []string) {
+	if len(paths) == 0 || s.items == nil {
+		return
+	}
+	pathSet := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		pathSet[filepath.Clean(p)] = true
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(s.baseCtx, 30*time.Second)
+		defer cancel()
+		items, err := s.items(ctx)
+		if err != nil {
+			return
+		}
+		libs := map[string]config.Library{}
+		for _, l := range s.libs {
+			libs[l.ID] = l
+		}
+		// Find which show folders or movie items were affected.
+		showDirs := map[string]bool{}
+		var matchedMovies []media.Item
+		for _, it := range items {
+			if !pathSet[filepath.Clean(it.Path)] {
+				continue
+			}
+			lib, ok := libs[it.LibraryID]
+			if !ok {
+				continue
+			}
+			if it.Kind == "movie" {
+				matchedMovies = append(matchedMovies, it)
+			} else if it.Kind == "episode" {
+				if rel, err := filepath.Rel(lib.Path, it.Path); err == nil && !strings.HasPrefix(rel, "..") {
+					parts := strings.Split(filepath.ToSlash(rel), "/")
+					if len(parts) >= 2 {
+						showDirs[filepath.Join(lib.Path, parts[0])] = true
+					}
+				}
+			}
+		}
+		if len(matchedMovies) == 0 && len(showDirs) == 0 {
+			return
+		}
+		var added []*upkeepTitle
+		for _, it := range matchedMovies {
+			lib := libs[it.LibraryID]
+			dir := filepath.Dir(it.Path)
+			flat := filepath.Clean(dir) == filepath.Clean(lib.Path)
+			t := &upkeepTitle{lib: lib, item: it, dir: dir, flat: flat}
+			t.ID, t.Kind, t.Title, t.Year = "m:"+strconv.FormatInt(it.ID, 10), "movie", it.Title, it.Year
+			if t.Year == 0 {
+				if !flat {
+					t.Year = ParseName(filepath.Base(dir)).Year
+				}
+				if t.Year == 0 {
+					t.Year = ParseName(filepath.Base(it.Path)).Year
+				}
+			}
+			t.tmdb, _ = strconv.Atoi(it.TMDbID)
+			t.imdb = it.IMDbID
+			t.nfo = strings.TrimSuffix(it.Path, filepath.Ext(it.Path)) + ".nfo"
+			if !fileExists(t.nfo) {
+				if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); !flat && fileExists(movieNFOPath) {
+					t.nfo = movieNFOPath
+				}
+			}
+			refreshUpkeepTitle(t)
+			added = append(added, t)
+		}
+		shows := map[string]*upkeepTitle{}
+		if len(showDirs) > 0 {
+			for _, it := range items {
+				if it.Kind != "episode" {
+					continue
+				}
+				lib, ok := libs[it.LibraryID]
+				if !ok {
+					continue
+				}
+				rel, err := filepath.Rel(lib.Path, it.Path)
+				if err != nil || strings.HasPrefix(rel, "..") {
+					continue
+				}
+				parts := strings.Split(filepath.ToSlash(rel), "/")
+				if len(parts) < 2 {
+					continue
+				}
+				dir := filepath.Join(lib.Path, parts[0])
+				if !showDirs[dir] {
+					continue
+				}
+				t := shows[dir]
+				if t == nil {
+					t = &upkeepTitle{lib: lib, item: it, dir: dir, nfo: filepath.Join(dir, "tvshow.nfo"), seasonOf: map[int]string{}}
+					t.ID, t.Kind, t.Title = "s:"+dir, "tv", it.ShowTitle
+					if m := reFolderYear.FindStringSubmatch(parts[0]); m != nil {
+						t.Year, _ = strconv.Atoi(m[1])
+					} else {
+						t.Year = ParseName(parts[0]).Year
+					}
+					shows[dir] = t
+				}
+				t.episodes = append(t.episodes, episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path})
+				if seasonDir := filepath.Dir(it.Path); seasonDir != dir {
+					if _, ok := t.seasonOf[it.SeasonNumber]; !ok {
+						t.seasonOf[it.SeasonNumber] = seasonDir
+					}
+				}
+			}
+			for _, t := range shows {
+				refreshUpkeepTitle(t)
+				added = append(added, t)
+			}
+		}
+		s.upkeep.mu.Lock()
+		defer s.upkeep.mu.Unlock()
+		if s.upkeep.titles == nil {
+			s.upkeep.titles = make(map[string]*upkeepTitle, len(added))
+		}
+		for _, t := range added {
+			s.upkeep.titles[t.ID] = t
+		}
+		a := UpkeepAudit{
+			Auditing: s.upkeep.audit.Auditing,
+			Titles:   len(s.upkeep.titles),
+			At:       s.upkeep.audit.At,
+			List:     []UpkeepTitle{},
+		}
+		if a.At == "" {
+			a.At = time.Now().Format(time.RFC3339)
+		}
+		for _, t := range s.upkeep.titles {
+			a.Totals.add(t.Missing)
+			if t.Missing.total() > 0 {
+				a.List = append(a.List, t.UpkeepTitle)
+			}
+		}
+		sort.Slice(a.List, func(i, j int) bool { return strings.ToLower(a.List[i].Title) < strings.ToLower(a.List[j].Title) })
+		s.upkeep.audit = a
+		s.revision.Add(1)
+	}()
 }
 
 // fillTitle prepares the missing files in staging, then links them into the
@@ -734,17 +973,18 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	defer os.RemoveAll(dir)
 	var warnings []string
 	m := filterMissing(t.Missing, kinds)
-	if m.Actors > 0 {
+	wantActors := len(kinds) == 0 || kinds["actors"]
+	if m.Actors > 0 && !t.flat {
 		s.stageActors(ctx, dir, t.actors)
 	}
-	if m.Poster+m.Fanart+m.Logo+m.Theme+m.Seasons+m.Stills > 0 {
-		id := s.resolveTMDb(ctx, t)
+	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Seasons+m.Stills > 0 {
+		id, reason := s.resolveTMDb(ctx, t)
 		if id > 0 {
 			var err error
 			if t.Kind == "movie" {
-				err = s.stageMovieArt(ctx, dir, id, m, &warnings)
+				err = s.stageMovieArt(ctx, dir, id, t, m, wantActors, &warnings)
 			} else {
-				err = s.stageShowArt(ctx, dir, id, t, m, &warnings)
+				err = s.stageShowArt(ctx, dir, id, t, m, wantActors, &warnings)
 			}
 			if err != nil && ctx.Err() == nil {
 				s.log.Warn("library upkeep: metadata failed", "title", t.Title, "error", err)
@@ -753,6 +993,8 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 			for _, w := range warnings {
 				s.log.Warn("library upkeep: extra failed", "title", t.Title, "warning", w)
 			}
+		} else if reason != "" && ctx.Err() == nil {
+			warnings = append(warnings, reason)
 		}
 	}
 	added, err := linkInto(dir, t.dir)
@@ -787,34 +1029,65 @@ func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef
 	wg.Wait()
 }
 
-func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, m MissingCounts, warnings *[]string) error {
-	if m.Poster+m.Fanart+m.Logo == 0 {
+func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string) error {
+	if m.NFO+m.Poster+m.Fanart+m.Logo == 0 {
 		return nil
 	}
 	full, err := s.movieFull(ctx, id)
 	if err != nil {
 		return err
 	}
-	images, err := s.images(ctx, "movie", id, full.OriginalLang)
-	if err != nil {
-		return err
+	if m.NFO > 0 {
+		nfo, err := movieNFO(full, filepath.Base(t.item.Path))
+		if err != nil {
+			return err
+		}
+		if err := writeNew(filepath.Join(dir, filepath.Base(t.nfo)), nfo); err != nil {
+			return err
+		}
+		if wantActors && !t.flat {
+			s.saveActors(ctx, dir, full.Credits, warnings)
+		}
 	}
-	if p := pickImage(images.Posters, "en", "de", "", full.OriginalLang); m.Poster > 0 && p != "" {
-		s.saveArtwork(ctx, dir, "poster.jpg", p, warnings)
-	}
-	if p := pickImage(images.Backdrops, "", "en", "de", full.OriginalLang); m.Fanart > 0 && p != "" {
-		s.saveArtwork(ctx, dir, "fanart.jpg", p, warnings)
-	}
-	if m.Logo > 0 && !s.saveFanartLogo(ctx, dir, "movies", id, full.OriginalLang, warnings) {
-		s.saveLogo(ctx, dir, images.Logos, full.OriginalLang, warnings)
+	if m.Poster+m.Fanart+m.Logo > 0 {
+		images, err := s.images(ctx, "movie", id, full.OriginalLang)
+		if err != nil {
+			return err
+		}
+		posterName, fanartName := "poster.jpg", "fanart.jpg"
+		if t.flat {
+			s := stem(t.item.Path)
+			posterName, fanartName = s+"-poster.jpg", s+"-fanart.jpg"
+		}
+		if p := pickImage(images.Posters, "en", "de", "", full.OriginalLang); m.Poster > 0 && p != "" {
+			s.saveArtwork(ctx, dir, posterName, p, warnings)
+		}
+		if p := pickImage(images.Backdrops, "", "en", "de", full.OriginalLang); m.Fanart > 0 && p != "" {
+			s.saveArtwork(ctx, dir, fanartName, p, warnings)
+		}
+		if m.Logo > 0 && !t.flat && !s.saveFanartLogo(ctx, dir, "movies", id, full.OriginalLang, warnings) {
+			s.saveLogo(ctx, dir, images.Logos, full.OriginalLang, warnings)
+		}
 	}
 	return nil
 }
 
-func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, warnings *[]string) error {
+func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string) error {
 	full, err := s.showFull(ctx, id)
 	if err != nil {
 		return err
+	}
+	if m.NFO > 0 && t.missingShowNFO {
+		nfo, err := showNFO(full)
+		if err != nil {
+			return err
+		}
+		if err := writeNew(filepath.Join(dir, "tvshow.nfo"), nfo); err != nil {
+			return err
+		}
+		if wantActors {
+			s.saveActors(ctx, dir, full.Credits, warnings)
+		}
 	}
 	tvdb := t.tvdb
 	if tvdb == 0 {
@@ -860,20 +1133,60 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 			}
 		}
 	}
+	seasons := map[int]map[int]tmdbEpisode{}
+	loadSeason := func(season int) map[int]tmdbEpisode {
+		if list, ok := seasons[season]; ok {
+			return list
+		}
+		list, err := s.seasonFull(ctx, id, season)
+		if err != nil {
+			list = map[int]tmdbEpisode{}
+		}
+		seasons[season] = list
+		return list
+	}
+	if m.NFO > 0 && len(t.missingEpNFOs) > 0 {
+		showName := full.Name
+		if showName == "" {
+			showName = t.Title
+		}
+		for _, ep := range t.missingEpNFOs {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			list := loadSeason(ep.season)
+			end := ep.episode
+			if _, _, parsedEnd, _, ok := ParseEpisode(filepath.Base(ep.video)); ok && parsedEnd > end {
+				end = parsedEnd
+			}
+			var docs []any
+			for n := ep.episode; n <= end; n++ {
+				meta, ok := list[n]
+				if !ok {
+					meta = tmdbEpisode{Name: fmt.Sprintf("Episode %d", n)}
+				}
+				docs = append(docs, episodeDoc(showName, meta, ep.season, n, s.episodeExternal(ctx, id, ep.season, n), filepath.Base(ep.video)))
+			}
+			nfo, err := renderNFO(docs...)
+			if err != nil {
+				continue
+			}
+			rel, err := filepath.Rel(t.dir, filepath.Dir(ep.video))
+			if err != nil {
+				continue
+			}
+			target := filepath.Join(dir, rel)
+			if os.MkdirAll(target, 0o755) == nil {
+				_ = writeNew(filepath.Join(target, stem(ep.video)+".nfo"), nfo)
+			}
+		}
+	}
 	if m.Stills > 0 {
-		seasons := map[int]map[int]tmdbEpisode{}
 		for _, ep := range t.stills {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if _, ok := seasons[ep.season]; !ok {
-				list, err := s.seasonFull(ctx, id, ep.season)
-				if err != nil {
-					list = map[int]tmdbEpisode{}
-				}
-				seasons[ep.season] = list
-			}
-			still := seasons[ep.season][ep.episode].Still
+			still := loadSeason(ep.season)[ep.episode].Still
 			if still == "" {
 				continue
 			}

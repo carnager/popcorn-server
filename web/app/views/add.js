@@ -247,6 +247,7 @@ function JobProgress({ job }) {
 }
 
 const EXTRA_LABELS = [
+  ["nfo", "NFO files", "NFO file"],
   ["theme", "theme songs", "theme song"],
   ["poster", "posters", "poster"],
   ["fanart", "backgrounds", "background"],
@@ -286,6 +287,10 @@ function UpkeepDialog({ onClose }) {
   const [st, setSt] = useState(null);
   const [filter, setFilter] = useState("");
   const [kind, setKind] = useState("");
+  const [identifying, setIdentifying] = useState(null);
+  const [idQuery, setIdQuery] = useState("");
+  const [idResults, setIdResults] = useState(null);
+  const [idBusy, setIdBusy] = useState(false);
   const load = useCallback(() => api("/api/inbox/upkeep").then((s) => { setSt(s); return s; }), []);
   const post = async (path, body) => {
     try {
@@ -293,6 +298,39 @@ function UpkeepDialog({ onClose }) {
     } catch (e) {
       toast(e.message, { tone: "error" });
     }
+  };
+  const openIdentify = async (t) => {
+    setIdentifying(t);
+    setIdQuery(t.title || "");
+    setIdResults(null);
+    setIdBusy(true);
+    try {
+      setIdResults(await api(q("/api/inbox/search", { kind: t.kind, q: t.title || "", year: t.year || "" })));
+    } catch (e) {
+      toast(`Search failed: ${e.message}`, { tone: "error" });
+      setIdResults([]);
+    } finally {
+      setIdBusy(false);
+    }
+  };
+  const searchIdentify = async (e) => {
+    e.preventDefault();
+    if (!identifying || !idQuery.trim()) return;
+    setIdBusy(true);
+    try {
+      setIdResults(await api(q("/api/inbox/search", { kind: identifying.kind, q: idQuery.trim() })));
+    } catch (err) {
+      toast(`Search failed: ${err.message}`, { tone: "error" });
+    } finally {
+      setIdBusy(false);
+    }
+  };
+  const pickIdentify = async (c) => {
+    if (!identifying) return;
+    const target = identifying;
+    setIdentifying(null);
+    setIdResults(null);
+    await post("identify", { id: target.id, tmdbId: c.id });
   };
   useEffect(() => {
     load().then((s) => { if (!s.audit.at && !s.audit.auditing && !s.task?.running) post("audit", {}); }).catch(() => {});
@@ -329,6 +367,18 @@ function UpkeepDialog({ onClose }) {
           <ul>${task.issues.map((it, i) => html`<li key=${i}><strong>${it.title}</strong><span>${it.message}</span></li>`)}</ul>
         </details>`}
       </div>`}
+      ${identifying && html`<section class="upkeep-identify">
+        <header class="review-head">
+          <h3>Identify: ${identifying.title}${identifying.year ? ` (${identifying.year})` : ""}</h3>
+          <button type="button" class="tool" onClick=${() => setIdentifying(null)}>Cancel</button>
+        </header>
+        <form class="review-search" onSubmit=${searchIdentify}>
+          <input type="search" aria-label="Search TMDb" placeholder="Search TMDb" value=${idQuery} onInput=${(e) => setIdQuery(e.currentTarget.value)} />
+          <button type="submit" class="btn btn-ghost" disabled=${idBusy}><${Icon} name="search" size=${16} /> Search</button>
+        </form>
+        ${idBusy && !idResults ? html`<div class="set-loading"></div>` : html`<${Candidates} list=${idResults} current=${null} onPick=${pickIdentify} />`}
+        ${idResults && !idResults.length && html`<p class="review-none">No matches. Try another spelling.</p>`}
+      </section>`}
       <section>
         <header class="review-head"><h3>Missing extras</h3>
           <button type="button" class="btn btn-text" disabled=${busy} onClick=${() => post("audit", {})}>${audit.auditing ? "Checking…" : "Check again"}</button>
@@ -336,7 +386,7 @@ function UpkeepDialog({ onClose }) {
         ${audit.error && html`<p class="set-result is-error">${audit.error}</p>`}
         ${audit.auditing && !audit.at && html`<p class="review-none">Checking your library…</p>`}
         ${audit.at && html`<p class="upkeep-sum">${total ? missingText(audit.totals) : "Nothing is missing."}</p>
-          <p class="review-none">Saved into each title's own folder. Existing files are never replaced.</p>`}
+          <p class="review-none">Creates missing NFOs and artwork in each title's folder without touching existing files.</p>`}
         ${total > 0 && html`
           ${activeKinds.length > 1 && html`<div class="upkeep-pills" role="group" aria-label="Filter by asset type">
             <button type="button" class=${cx("chip-btn", !selectedKind && "is-on")} onClick=${() => setKind("")}>All (${total.toLocaleString()})</button>
@@ -351,7 +401,10 @@ function UpkeepDialog({ onClose }) {
           <ul class="upkeep-list">
             ${rows.slice(0, 150).map((t) => html`<li key=${t.id}>
               <span><strong>${t.title}${t.year ? html` <small>(${t.year})</small>` : ""}</strong><small>${missingText(t.missing, selectedKind)}</small></span>
-              <button type="button" class="btn btn-ghost" disabled=${busy} onClick=${() => post("extras", selectedKind ? { ids: [t.id], kinds: [selectedKind] } : { ids: [t.id] })}>Fill in</button>
+              <span class="upkeep-row-actions">
+                ${(t.unmatched || t.missing.nfo > 0) && html`<button type="button" class="btn btn-text" disabled=${busy} onClick=${() => openIdentify(t)}>Identify</button>`}
+                <button type="button" class="btn btn-ghost" disabled=${busy} onClick=${() => post("extras", selectedKind ? { ids: [t.id], kinds: [selectedKind] } : { ids: [t.id] })}>Fill in</button>
+              </span>
             </li>`)}
             ${rows.length > 150 && html`<li class="review-none">${(rows.length - 150).toLocaleString()} more. Filter to find one.</li>`}
           </ul>`}
@@ -886,7 +939,7 @@ export function AddView({ query, user }) {
       <h1 class="display">Add</h1>
       <span class="add-actions">
         <button type="button" class="tool" disabled=${working} onClick=${rescan}>${state?.scanning ? "Scanning…" : "Rescan"}</button>
-        <button type="button" class="tool" onClick=${() => setUpkeep(true)}>Library upkeep</button>
+        <button type="button" class="tool" onClick=${() => setUpkeep(true)}>Library upkeep${state?.upkeepCount > 0 ? html` <span class="tool-badge">${state.upkeepCount}</span>` : ""}</button>
         <button type="button" class="tool" onClick=${() => setBrowsing(true)}>Add from elsewhere</button>
       </span>
     </header>
@@ -926,7 +979,7 @@ export function AddView({ query, user }) {
         <ul class="inbox-list">${rows.slice(0, shown).map((r, i) => html`<${ReleaseRow} key=${r.id} release=${r} onOpen=${setOpenId} cursor=${i === cursor} selected=${selected.has(r.id)} onSelect=${selectOne} onQuick=${(action, id) => runBatch(action, [id])} busy=${batching} />`)}</ul>`}
     <div ref=${sentinel} class="sentinel" aria-hidden="true"></div>
     ${openId && html`<${ReleaseDialog} key=${openId} id=${openId} ids=${rowIds} jobs=${state?.jobs || []} onOpen=${setOpenId} onClose=${() => setOpenId(null)} onChanged=${load} />`}
-    ${upkeep && html`<${UpkeepDialog} onClose=${() => setUpkeep(false)} />`}
+    ${upkeep && html`<${UpkeepDialog} onClose=${() => { setUpkeep(false); load(); }} />`}
     ${browsing && html`<${BrowseDialog} onClose=${() => setBrowsing(false)} onAdded=${(id) => { setBrowsing(false); load(); setOpenId(id); }} />`}
   </main>`;
 }
