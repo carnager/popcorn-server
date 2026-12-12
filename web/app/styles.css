@@ -751,7 +751,7 @@ a.person:hover strong { color: var(--accent); }
 .inspector-matched-main, .inspector-match-edit, .inspector-section { display: grid; gap: 10px; min-width: 0; }
 .inspector-match-edit .cand-list { max-height: 300px; overflow-y: auto; scrollbar-width: thin; }
 .inspector-foot { display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-.mobile-back { display: none; justify-self: start; margin-bottom: 4px; }
+.tool.mobile-back { display: none; justify-self: start; margin-bottom: 4px; }
 .upkeep-page { display: grid; gap: 14px; }
 .upkeep-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .stat-card { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-m); background: var(--surface); }
@@ -789,7 +789,7 @@ a.person:hover strong { color: var(--accent); }
   .split-grid { grid-template-columns: minmax(0, 1fr); }
   .split-list { position: static; max-height: none; }
   .inspector-matched { grid-template-columns: minmax(0, 1fr); }
-  .mobile-back { display: inline-flex; }
+  .tool.mobile-back { display: inline-flex; }
   .split-workspace:not(.has-mobile-detail) .split-detail,
   .upkeep-page:not(.has-mobile-detail) .split-detail { display: none; }
   .split-workspace.has-mobile-detail .split-list,

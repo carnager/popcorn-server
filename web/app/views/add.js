@@ -769,15 +769,19 @@ function UpkeepTab({ st, onPost }) {
   const running = Boolean(task?.running);
   const busy = running || Boolean(audit?.auditing);
 
+  const list = audit.list || [];
+  const actionableTitles = list.filter((t) => countTotal(t.missing) > 0);
+  const unavailTitles = list.filter((t) => countTotal(t.unavailable) > 0);
   const actionableTotal = countTotal(audit.totals);
   const unavailTotal = countTotal(audit.unavailable);
-  const unmatchedCount = (audit.list || []).filter((t) => t.unmatched || t.missing.nfo > 0).length;
+  const unmatchedCount = list.filter((t) => t.unmatched || t.missing.nfo > 0).length;
 
-  const activeKinds = EXTRA_LABELS.filter(([k]) => (audit.totals?.[k] || 0) > 0);
-  const selectedKind = !showUnavail && kind && ((kind === "_identify" && unmatchedCount > 0) || (audit.totals?.[kind] || 0) > 0) ? kind : "";
+  const titleCountFor = (k) => list.filter((t) => (t.missing?.[k] || 0) > 0).length;
+  const activeKinds = EXTRA_LABELS.filter(([k]) => titleCountFor(k) > 0);
+  const selectedKind = !showUnavail && kind && ((kind === "_identify" && unmatchedCount > 0) || titleCountFor(kind) > 0) ? kind : "";
 
   const needle = filter.trim().toLowerCase();
-  const rows = (audit.list || []).filter((t) => {
+  const rows = list.filter((t) => {
     if (needle && !t.title.toLowerCase().includes(needle)) return false;
     if (showUnavail) return countTotal(t.unavailable) > 0;
     if (selectedKind === "_identify") return t.unmatched || t.missing.nfo > 0;
@@ -805,8 +809,8 @@ function UpkeepTab({ st, onPost }) {
       <div class="stat-card">
         <div class="stat-copy">
           <span class="stat-label">Missing extras</span>
-          <strong class="stat-value">${audit.auditing && !audit.at ? "Checking…" : actionableTotal > 0 ? actionableTotal.toLocaleString() : "All caught up"}</strong>
-          <small>${actionableTotal > 0 ? missingText(audit.totals) : unavailTotal > 0 ? `${unavailTotal.toLocaleString()} checked & unavailable online` : "Every title has its NFO and artwork."}</small>
+          <strong class="stat-value">${audit.auditing && !audit.at ? "Checking…" : actionableTitles.length > 0 ? `${actionableTitles.length.toLocaleString()} ${actionableTitles.length === 1 ? "title" : "titles"}` : "All caught up"}</strong>
+          <small>${actionableTotal > 0 ? missingText(audit.totals) : unavailTitles.length > 0 ? `${unavailTitles.length.toLocaleString()} ${unavailTitles.length === 1 ? "title" : "titles"} checked & unavailable online` : "Every title has its NFO and artwork."}</small>
         </div>
         <div class="stat-actions">
           ${actionableTotal > 0 && html`<button type="button" class="btn btn-primary" disabled=${busy} onClick=${() => fillTitles(null, selectedKind && selectedKind !== "_identify" ? [selectedKind] : null)}>${fillAllLabel}</button>`}
@@ -851,16 +855,16 @@ function UpkeepTab({ st, onPost }) {
     <div class="upkeep-toolbar">
       <div class="scope-pills" role="group" aria-label="Filter missing extras">
         <button type="button" class=${cx("chip-btn", !showUnavail && !selectedKind && "is-on")} onClick=${() => { setShowUnavail(false); setKind(""); }}>
-          Actionable <span class="pill-count">${actionableTotal.toLocaleString()}</span>
+          Actionable <span class="pill-count">${actionableTitles.length.toLocaleString()}</span>
         </button>
         ${activeKinds.map(([k, plural]) => html`<button type="button" key=${k} class=${cx("chip-btn", !showUnavail && selectedKind === k && "is-on")} onClick=${() => { setShowUnavail(false); setKind(selectedKind === k ? "" : k); }}>
-          ${plural.charAt(0).toUpperCase() + plural.slice(1)} <span class="pill-count">${audit.totals[k].toLocaleString()}</span>
+          ${plural.charAt(0).toUpperCase() + plural.slice(1)} <span class="pill-count">${titleCountFor(k).toLocaleString()}</span>
         </button>`)}
-        ${unavailTotal > 0 && html`<button type="button" class=${cx("chip-btn is-muted-pill", showUnavail && "is-on")} onClick=${() => { setShowUnavail((v) => !v); setKind(""); }}>
-          Unavailable online <span class="pill-count">${unavailTotal.toLocaleString()}</span>
+        ${unavailTitles.length > 0 && html`<button type="button" class=${cx("chip-btn is-muted-pill", showUnavail && "is-on")} onClick=${() => { setShowUnavail((v) => !v); setKind(""); }}>
+          Unavailable online <span class="pill-count">${unavailTitles.length.toLocaleString()}</span>
         </button>`}
       </div>
-      ${showUnavail && unavailTotal > 0 && html`<button type="button" class="tool" disabled=${busy} onClick=${() => recheckUnavail("", "")}>Recheck all unavailable</button>`}
+      ${showUnavail && unavailTitles.length > 0 && html`<button type="button" class="tool" disabled=${busy} onClick=${() => recheckUnavail("", "")}>Recheck all unavailable</button>`}
     </div>
 
     <div class="split-grid">
