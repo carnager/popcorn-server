@@ -44,6 +44,9 @@ function StudioShell() {
 
   const switchTab = (next: StudioTab) => {
     setTab(next);
+    if (next === "library") {
+      void loadCatalog();
+    }
     const target = next === "library" ? "/studio" : `/studio/${next}`;
     if (window.location.pathname !== target) {
       window.history.replaceState(null, "", target);
@@ -180,6 +183,7 @@ function StudioShell() {
         if (pulseRev.current !== null && revision !== pulseRev.current) {
           void loadInbox();
           void loadUpkeep();
+          void loadCatalog();
         }
         pulseRev.current = revision;
       } catch {
@@ -187,7 +191,17 @@ function StudioShell() {
       }
     }, 4000);
     return () => clearInterval(t);
-  }, [user?.isAdmin, loadInbox, loadUpkeep]);
+  }, [user?.isAdmin, loadInbox, loadUpkeep, loadCatalog]);
+
+  // Refresh catalog whenever an inbox import job finishes
+  const prevInboxBusy = useRef(false);
+  useEffect(() => {
+    if (prevInboxBusy.current && !inboxBusy) {
+      void loadCatalog();
+      void loadUpkeep();
+    }
+    prevInboxBusy.current = inboxBusy;
+  }, [inboxBusy, loadCatalog, loadUpkeep]);
 
   // Refresh catalog whenever an upkeep audit or fill task finishes
   const prevBusy = useRef(false);
