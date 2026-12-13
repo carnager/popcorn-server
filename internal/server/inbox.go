@@ -249,6 +249,17 @@ func (a *App) inboxRelease(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
+func (a *App) inboxReleaseDelete(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	if err := a.organizer.DeleteIncoming(r.Context(), r.PathValue("id")); err != nil {
+		inboxError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (a *App) inboxInfo(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return

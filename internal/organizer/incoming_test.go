@@ -231,3 +231,57 @@ func TestPulseNoticesNewFiles(t *testing.T) {
 		t.Error("new file not listed")
 	}
 }
+
+func TestIncomingFolderWithLeftoverNFOIsRemovedAfterImport(t *testing.T) {
+	h := newHarness(t)
+	src := h.incomingVideo(incomingMovie + "/rh-a.mkv")
+	_ = os.WriteFile(filepath.Join(filepath.Dir(src), "release.nfo"), []byte("scene nfo"), 0o644)
+	h.scan()
+	id, _ := h.s.Import(h.ctx, h.release("Ausloeschung").ID)
+	if j := h.job(id); j.Status != JobDone {
+		t.Fatalf("job: %+v", j)
+	}
+	if exists(filepath.Dir(src)) {
+		t.Error("leftover metadata-only release folder was left behind in _incoming")
+	}
+	if !exists(h.incomingDir()) {
+		t.Error("_incoming itself was removed")
+	}
+}
+
+func TestDeleteIncomingOnlyDeletesIncomingEntries(t *testing.T) {
+	h := newHarness(t)
+	// External watched download folder entry must never be deleted.
+	h.video(incomingMovie + "/rh-a.mkv")
+	extPath := filepath.Join(h.downloads, incomingMovie, "rh-a.mkv")
+	// Incoming leftover folder with no videos (ignored) can be deleted.
+	ignDir := filepath.Join(h.incomingDir(), "Tenet.2020.German.1080p")
+	_ = os.MkdirAll(ignDir, 0o755)
+	_ = os.WriteFile(filepath.Join(ignDir, "tenet.nfo"), []byte("nfo"), 0o644)
+	h.scan()
+
+	ext := h.release("Ausloeschung")
+	if err := h.s.DeleteIncoming(h.ctx, ext.ID); err == nil {
+		t.Fatal("expected DeleteIncoming to refuse external download folder entry")
+	}
+	if !exists(extPath) {
+		t.Fatal("external download file was deleted")
+	}
+
+	var ignID string
+	for _, r := range h.s.State().Releases {
+		if r.Entry == "Tenet.2020.German.1080p" {
+			ignID = r.ID
+			break
+		}
+	}
+	if ignID == "" {
+		t.Fatal("ignored incoming folder not detected")
+	}
+	if err := h.s.DeleteIncoming(h.ctx, ignID); err != nil {
+		t.Fatalf("DeleteIncoming failed: %v", err)
+	}
+	if exists(ignDir) {
+		t.Fatal("ignored incoming folder still exists on disk")
+	}
+}

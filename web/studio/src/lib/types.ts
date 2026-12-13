@@ -242,6 +242,8 @@ export interface InboxSummary {
   title: string;
   year?: number;
   seasons?: number[];
+  episodeLabel?: string;
+  quality?: string;
   fileCount: number;
   archived?: boolean;
   manual?: boolean;

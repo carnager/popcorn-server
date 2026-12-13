@@ -215,9 +215,89 @@ func (s *Service) clearIncoming(ctx context.Context, e *entry, plan *Plan, done 
 			}
 		}
 	}
+	// If the top-level release folder inside _incoming only has tiny scene
+	// sidecar metadata left (.nfo/.sfv/.srr/.diz/.nzb), remove it so imported
+	// releases don't linger as 0-file ignored folders. Unknown files (like
+	// notes.txt) are always kept.
+	releasePath := filepath.Clean(filepath.Join(e.Folder, e.Entry))
+	if strings.HasPrefix(releasePath, root+string(filepath.Separator)) {
+		if info, err := os.Stat(releasePath); err == nil && info.IsDir() && incomingDirOnlySceneSidecars(releasePath) {
+			_ = os.RemoveAll(releasePath)
+		}
+	}
 	// A later file of the same name must not inherit this one's decisions.
 	if !exists(filepath.Join(e.Folder, e.Entry)) {
 		_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `DELETE FROM organizer_choices WHERE release_id = ?`, e.ID)
 	}
 	return warnings
+}
+
+var sceneSidecarExts = map[string]bool{
+	".nfo": true,
+	".sfv": true,
+	".srr": true,
+	".diz": true,
+	".nzb": true,
+	".url": true,
+}
+
+func incomingDirOnlySceneSidecars(dir string) bool {
+	ok := true
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if !sceneSidecarExts[ext] {
+			ok = false
+			return filepath.SkipAll
+		}
+		info, err := d.Info()
+		if err != nil || info.Size() > 1<<20 {
+			ok = false
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return ok
+}
+
+// DeleteIncoming permanently removes a release entry from _incoming. External
+// watched download folders are never touched.
+func (s *Service) DeleteIncoming(ctx context.Context, id string) error {
+	s.mu.RLock()
+	e := s.entries[id]
+	root := filepath.Clean(s.incoming)
+	s.mu.RUnlock()
+	if e == nil {
+		return ErrNotFound
+	}
+	if !e.Incoming || s.incoming == "" {
+		return fmt.Errorf("only items inside %s can be deleted from disk", IncomingName)
+	}
+	var active int
+	if s.db != nil {
+		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM organizer_jobs WHERE release_id = ? AND status IN (?, ?)`, id, JobQueued, JobRunning).Scan(&active); err == nil && active > 0 {
+			return fmt.Errorf("cannot delete while an import job is active")
+		}
+	}
+	target := filepath.Clean(filepath.Join(e.Folder, e.Entry))
+	if target == root || !strings.HasPrefix(target, root+string(filepath.Separator)) {
+		return fmt.Errorf("refusing to delete path outside %s", IncomingName)
+	}
+	if err := os.RemoveAll(target); err != nil {
+		return err
+	}
+	if s.db != nil {
+		_, _ = s.db.ExecContext(context.WithoutCancel(ctx), `DELETE FROM organizer_choices WHERE release_id = ?`, id)
+	}
+	s.mu.Lock()
+	delete(s.entries, id)
+	s.revision.Add(1)
+	s.mu.Unlock()
+	return nil
 }

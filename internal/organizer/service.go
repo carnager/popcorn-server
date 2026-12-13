@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -70,23 +71,25 @@ type entry struct {
 
 // Summary is one inbox row.
 type Summary struct {
-	ID         string   `json:"id"`
-	Entry      string   `json:"entry"`
-	Kind       string   `json:"kind"`
-	Reason     string   `json:"reason,omitempty"`
-	Title      string   `json:"title"`
-	Year       int      `json:"year,omitempty"`
-	Seasons    []int    `json:"seasons,omitempty"`
-	FileCount  int      `json:"fileCount"`
-	Archived   bool     `json:"archived,omitempty"`
-	Manual     bool     `json:"manual,omitempty"`
-	Incoming   bool     `json:"incoming,omitempty"`
-	Problems   []string `json:"problems,omitempty"`
-	Size       int64    `json:"size"`
-	ModTime    int64    `json:"modTime"`
-	Match      *Match   `json:"match,omitempty"`
-	Status     string   `json:"status"`
-	StatusText string   `json:"statusText,omitempty"`
+	ID           string   `json:"id"`
+	Entry        string   `json:"entry"`
+	Kind         string   `json:"kind"`
+	Reason       string   `json:"reason,omitempty"`
+	Title        string   `json:"title"`
+	Year         int      `json:"year,omitempty"`
+	Seasons      []int    `json:"seasons,omitempty"`
+	EpisodeLabel string   `json:"episodeLabel,omitempty"`
+	Quality      string   `json:"quality,omitempty"`
+	FileCount    int      `json:"fileCount"`
+	Archived     bool     `json:"archived,omitempty"`
+	Manual       bool     `json:"manual,omitempty"`
+	Incoming     bool     `json:"incoming,omitempty"`
+	Problems     []string `json:"problems,omitempty"`
+	Size         int64    `json:"size"`
+	ModTime      int64    `json:"modTime"`
+	Match        *Match   `json:"match,omitempty"`
+	Status       string   `json:"status"`
+	StatusText   string   `json:"statusText,omitempty"`
 }
 
 // State is the whole inbox.
@@ -869,9 +872,65 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
+var reSummaryQuality = regexp.MustCompile(`(?i)(?:^|[._ \-\[(])(2160p|1080p|720p|576p|480p|4K|UHD)(?:$|[._ \-\])])`)
+
+func summaryQuality(name string) string {
+	m := reSummaryQuality.FindStringSubmatch(name)
+	if m == nil {
+		return ""
+	}
+	q := strings.ToLower(m[1])
+	if q == "4k" || q == "uhd" {
+		return "2160p"
+	}
+	return q
+}
+
+func summaryEpisodeLabel(e *entry) string {
+	isTV := e.Kind == KindEpisode || e.Kind == KindSeason || e.Kind == KindSeries || (e.Match != nil && e.Match.Kind == "tv")
+	if !isTV {
+		return ""
+	}
+	type ep struct{ s, n, end int }
+	var eps []ep
+	seasons := map[int]bool{}
+	for _, f := range e.Files {
+		if f.Numbered {
+			eps = append(eps, ep{s: f.Season, n: f.Episode, end: f.EpisodeEnd})
+			seasons[f.Season] = true
+		}
+	}
+	if len(eps) == 1 {
+		x := eps[0]
+		if x.end > x.n {
+			return fmt.Sprintf("S%02dE%02d–E%02d", x.s, x.n, x.end)
+		}
+		return fmt.Sprintf("S%02dE%02d", x.s, x.n)
+	}
+	if len(eps) > 1 {
+		sList := make([]int, 0, len(seasons))
+		for s := range seasons {
+			sList = append(sList, s)
+		}
+		sort.Ints(sList)
+		if len(sList) == 1 {
+			return fmt.Sprintf("S%02d · %d eps", sList[0], len(eps))
+		}
+		return fmt.Sprintf("S%02d–S%02d · %d eps", sList[0], sList[len(sList)-1], len(eps))
+	}
+	if len(e.Seasons) == 1 {
+		return fmt.Sprintf("S%02d", e.Seasons[0])
+	}
+	if len(e.Seasons) > 1 {
+		return fmt.Sprintf("S%02d–S%02d", e.Seasons[0], e.Seasons[len(e.Seasons)-1])
+	}
+	return ""
+}
+
 func (e *entry) summary() Summary {
 	return Summary{
 		ID: e.ID, Entry: e.Entry, Kind: e.Kind, Reason: e.Reason, Title: e.Title, Year: e.Year, Seasons: e.Seasons,
+		EpisodeLabel: summaryEpisodeLabel(e), Quality: summaryQuality(e.Entry),
 		FileCount: len(e.Files), Archived: e.Archived, Manual: e.Manual, Incoming: e.Incoming, Problems: e.Problems, Size: e.Size, ModTime: e.ModTime,
 		Match: e.Match, Status: e.Status, StatusText: e.StatusText,
 	}

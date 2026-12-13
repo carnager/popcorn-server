@@ -303,6 +303,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/inbox/browse", a.inboxBrowse)
 	mux.HandleFunc("POST /api/inbox/manual", a.inboxManualAdd)
 	mux.HandleFunc("GET /api/inbox/releases/{id}", a.inboxRelease)
+	mux.HandleFunc("DELETE /api/inbox/releases/{id}", a.inboxReleaseDelete)
 	mux.HandleFunc("PUT /api/inbox/releases/{id}/choice", a.inboxChoiceSave)
 	mux.HandleFunc("DELETE /api/inbox/releases/{id}/choice", a.inboxChoiceDelete)
 	mux.HandleFunc("DELETE /api/inbox/releases/{id}/manual", a.inboxManualRemove)

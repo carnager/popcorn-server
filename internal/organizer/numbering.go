@@ -265,6 +265,8 @@ func (s *Service) Batch(ctx context.Context, action string, ids []string) (Batch
 		one = func(id string) error { return s.setSkip(ctx, id, true) }
 	case "unskip":
 		one = func(id string) error { return s.setSkip(ctx, id, false) }
+	case "delete":
+		one = func(id string) error { return s.DeleteIncoming(ctx, id) }
 	default:
 		return BatchResult{}, fmt.Errorf("unknown action")
 	}
