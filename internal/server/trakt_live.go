@@ -80,11 +80,109 @@ type traktLiveEntry struct {
 }
 
 // traktLiveScope is what a builder needs to say whether a row is on the shelf:
-// the import matchers for movies and episodes, and every show title the library
-// holds, because a show has no external id of its own here.
+// the import matchers for movies and episodes, plus external IDs and localized/
+// original titles from StudioCatalog (tvshow.nfo / movie NFOs).
 type traktLiveScope struct {
-	index traktImportIndex
-	shows map[string]bool
+	index       traktImportIndex
+	shows       map[string]bool
+	showTMDb    map[int]bool
+	showIMDb    map[string]bool
+	showTVDb    map[int]bool
+	movieTMDb   map[int]int64
+	movieIMDb   map[string]int64
+	showTitleByTMDb map[int]string
+}
+
+func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) traktLiveScope {
+	shows, _ := a.store.ShowTitleIndex(ctx)
+	if shows == nil {
+		shows = map[string]bool{}
+	}
+	scope := traktLiveScope{
+		index:           newTraktImportIndex(items),
+		shows:           shows,
+		showTMDb:        map[int]bool{},
+		showIMDb:        map[string]bool{},
+		showTVDb:        map[int]bool{},
+		movieTMDb:       map[int]int64{},
+		movieIMDb:       map[string]int64{},
+		showTitleByTMDb: map[int]string{},
+	}
+	for _, it := range items {
+		if it.Kind == "movie" {
+			if tid, err := strconv.Atoi(strings.TrimSpace(it.TMDbID)); err == nil && tid > 0 {
+				scope.movieTMDb[tid] = it.ID
+			}
+			if imdb := strings.ToLower(strings.TrimSpace(it.IMDbID)); imdb != "" {
+				scope.movieIMDb[imdb] = it.ID
+			}
+		} else if it.Kind == "episode" {
+			if orig := strings.ToLower(strings.TrimSpace(it.OriginalTitle)); orig != "" {
+				scope.shows[orig] = true
+			}
+		}
+	}
+	if a.organizer != nil {
+		if cat, err := a.organizer.StudioCatalog(ctx); err == nil {
+			for _, t := range cat.Titles {
+				if t.Kind == "tv" {
+					if t.TMDbID > 0 {
+						scope.showTMDb[t.TMDbID] = true
+						if scope.showTitleByTMDb[t.TMDbID] == "" {
+							scope.showTitleByTMDb[t.TMDbID] = t.Title
+						}
+					}
+					if imdb := strings.ToLower(strings.TrimSpace(t.IMDbID)); imdb != "" {
+						scope.showIMDb[imdb] = true
+					}
+					if t.TVDbID > 0 {
+						scope.showTVDb[t.TVDbID] = true
+					}
+					if k := strings.ToLower(strings.TrimSpace(t.Title)); k != "" {
+						scope.shows[k] = true
+					}
+					if k := strings.ToLower(strings.TrimSpace(t.OriginalTitle)); k != "" {
+						scope.shows[k] = true
+					}
+				} else if t.Kind == "movie" {
+					if t.TMDbID > 0 {
+						scope.movieTMDb[t.TMDbID] = t.ItemID
+					}
+					if imdb := strings.ToLower(strings.TrimSpace(t.IMDbID)); imdb != "" {
+						scope.movieIMDb[imdb] = t.ItemID
+					}
+				}
+			}
+		}
+	}
+	return scope
+}
+
+func (s traktLiveScope) ownsShowByID(tmdbID int, imdbID string, tvdbID int) bool {
+	if tmdbID > 0 && s.showTMDb[tmdbID] {
+		return true
+	}
+	if imdb := strings.ToLower(strings.TrimSpace(imdbID)); imdb != "" && s.showIMDb[imdb] {
+		return true
+	}
+	if tvdbID > 0 && s.showTVDb[tvdbID] {
+		return true
+	}
+	return false
+}
+
+func (s traktLiveScope) ownsMovieByID(tmdbID int, imdbID string) (int64, bool) {
+	if tmdbID > 0 {
+		if id, ok := s.movieTMDb[tmdbID]; ok {
+			return id, true
+		}
+	}
+	if imdb := strings.ToLower(strings.TrimSpace(imdbID)); imdb != "" {
+		if id, ok := s.movieIMDb[imdb]; ok {
+			return id, true
+		}
+	}
+	return 0, false
 }
 
 // A library title often carries a local subtitle the source does not have —
@@ -244,10 +342,14 @@ func (a *App) traktLiveRecommendations(w http.ResponseWriter, r *http.Request) {
 			} else {
 				reason = matchTraktShow(&entry, scope)
 			}
-			// A movie is dropped on an id match; a show on a title match,
-			// because that is the only handle a show has here.
-			if matchedByID(reason) || reason == "show-title" {
+			// A movie is dropped on an id match; a show on an id or title match.
+			if matchedByID(reason) || reason == "show-title" || entry.InLibrary {
 				continue
+			}
+			if entry.Kind == "movie" {
+				if _, owned := scope.ownsMovieByID(entry.TMDbID, entry.IMDbID); owned {
+					continue
+				}
 			}
 			entries = append(entries, entry)
 		}
@@ -295,7 +397,7 @@ func (a *App) upcomingShowsBuilder(days int) func(context.Context, string, trakt
 			applyTraktIDs(&entry, row.Episode.IDs)
 			// Trakt's calendar covers everything you watch; this list is for
 			// the shows actually on the shelf.
-			if !scope.ownsShow(row.Show.Title) {
+			if !scope.ownsShowByID(row.Show.IDs.TMDb, row.Show.IDs.IMDb, row.Show.IDs.TVDb) && !scope.ownsShow(row.Show.Title) {
 				continue
 			}
 			matchTraktEpisode(&entry, scope.index)
@@ -393,8 +495,10 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 	if v, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && v >= 7 && v <= 90 {
 		days = v
 	}
-	listName := fmt.Sprintf("upcoming-recs:%s:%d", kind, days)
+	listName := fmt.Sprintf("upcoming-recs-v2:%s:%d", kind, days)
 	a.serveTraktLive(w, r, listName, func(ctx context.Context, bearer string, scope traktLiveScope) ([]traktLiveEntry, error) {
+		now := time.Now().UTC()
+		curYear := now.Year()
 		type candidate struct {
 			entry       traktLiveEntry
 			listCount   int
@@ -402,20 +506,25 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			fromCal     bool
 		}
 		byKey := map[string]*candidate{}
+		isOwned := func(e *traktLiveEntry) bool {
+			if e.Kind == "movie" {
+				if _, owned := scope.ownsMovieByID(e.TMDbID, e.IMDbID); owned {
+					return true
+				}
+				reason := matchTraktMovie(e, scope.index)
+				return matchedByID(reason) || e.InLibrary
+			}
+			if scope.ownsShowByID(e.TMDbID, e.IMDbID, e.TVDbID) {
+				return true
+			}
+			return matchTraktShow(e, scope) != "" || e.InLibrary
+		}
 		upsert := func(e traktLiveEntry, listCount int, watchlisted, fromCal bool) {
 			if e.TMDbID <= 0 {
 				return
 			}
-			// Skip anything already in the library.
-			if e.Kind == "movie" {
-				reason := matchTraktMovie(&e, scope.index)
-				if matchedByID(reason) || e.InLibrary {
-					return
-				}
-			} else {
-				if matchTraktShow(&e, scope) == "show-title" || e.InLibrary {
-					return
-				}
+			if isOwned(&e) {
+				return
 			}
 			key := fmt.Sprintf("%s:%d", e.Kind, e.TMDbID)
 			cur, exists := byKey[key]
@@ -448,7 +557,7 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			}
 		}
 
-		start := time.Now().UTC().Format("2006-01-02")
+		start := now.Format("2006-01-02")
 		calDays := days
 		if calDays > 33 {
 			calDays = 33
@@ -456,38 +565,7 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 		var anyOK bool
 		var lastErr error
 
-		// 1. User's Trakt watchlist (titles not in library get top personalization priority).
-		if wl, err := a.traktWatchlist(ctx, bearer); err == nil {
-			anyOK = true
-			if kind == "all" || kind == "movies" {
-				for _, row := range wl.Movies {
-					e := traktLiveEntry{
-						Kind:        "movie",
-						Title:       row.Movie.Title,
-						Year:        row.Movie.Year,
-						ListedAt:    row.ListedAt,
-						ReleaseType: "watchlist",
-					}
-					applyTraktIDs(&e, row.Movie.IDs)
-					upsert(e, 0, true, false)
-				}
-			}
-			if kind == "all" || kind == "shows" {
-				for _, row := range wl.Shows {
-					e := traktLiveEntry{
-						Kind:        "show",
-						Title:       row.Show.Title,
-						Year:        row.Show.Year,
-						ListedAt:    row.ListedAt,
-						ReleaseType: "watchlist",
-					}
-					applyTraktIDs(&e, row.Show.IDs)
-					upsert(e, 0, true, false)
-				}
-			}
-		}
-
-		// 2. Upcoming Digital / Blu-ray movie drops + Anticipated movies.
+		// 1. Upcoming Digital / Blu-ray movie drops + Anticipated movies.
 		if kind == "all" || kind == "movies" {
 			var dvdRows []struct {
 				Released string `json:"released"`
@@ -500,6 +578,10 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			if err := a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/dvd/%s/%d", start, calDays), &dvdRows); err == nil {
 				anyOK = true
 				for _, row := range dvdRows {
+					// Skip catalog/4K steelbook re-releases of older movies.
+					if row.Movie.Year > 0 && row.Movie.Year < curYear-1 {
+						continue
+					}
 					e := traktLiveEntry{
 						Kind:        "movie",
 						Title:       row.Movie.Title,
@@ -525,6 +607,9 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			if err := a.traktGetInto(ctx, bearer, "/movies/anticipated?limit=40", &antMovies); err == nil {
 				anyOK = true
 				for _, row := range antMovies {
+					if row.Movie.Year > 0 && row.Movie.Year < curYear {
+						continue
+					}
 					e := traktLiveEntry{
 						Kind:        "movie",
 						Title:       row.Movie.Title,
@@ -539,7 +624,7 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			}
 		}
 
-		// 3. Upcoming new TV series & season premieres + Anticipated shows.
+		// 2. Upcoming new TV series & Anticipated shows.
 		if kind == "all" || kind == "shows" {
 			var showCal []struct {
 				FirstAired string `json:"first_aired"`
@@ -552,6 +637,9 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			if err := a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/shows/new/%s/%d", start, calDays), &showCal); err == nil {
 				anyOK = true
 				for _, row := range showCal {
+					if row.Show.Year > 0 && row.Show.Year < curYear-1 {
+						continue
+					}
 					relDate := row.FirstAired
 					if len(relDate) >= 10 {
 						relDate = relDate[:10]
@@ -581,6 +669,9 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			if err := a.traktGetInto(ctx, bearer, "/shows/anticipated?limit=40", &antShows); err == nil {
 				anyOK = true
 				for _, row := range antShows {
+					if row.Show.Year > 0 && row.Show.Year < curYear {
+						continue
+					}
 					e := traktLiveEntry{
 						Kind:        "show",
 						Title:       row.Show.Title,
@@ -592,6 +683,49 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 				}
 			} else {
 				lastErr = err
+			}
+		}
+
+		// 3. User's Trakt watchlist: ONLY boost existing upcoming candidates or
+		// include genuinely upcoming titles (year >= currentYear). Never pull
+		// already-released back-catalog titles (like 2013 movies) into Upcoming.
+		if wl, err := a.traktWatchlist(ctx, bearer); err == nil {
+			anyOK = true
+			if kind == "all" || kind == "movies" {
+				for _, row := range wl.Movies {
+					key := fmt.Sprintf("movie:%d", row.Movie.IDs.TMDb)
+					_, alreadyUpcoming := byKey[key]
+					if !alreadyUpcoming && (row.Movie.Year == 0 || row.Movie.Year < curYear) {
+						continue
+					}
+					e := traktLiveEntry{
+						Kind:        "movie",
+						Title:       row.Movie.Title,
+						Year:        row.Movie.Year,
+						ListedAt:    row.ListedAt,
+						ReleaseType: "watchlist",
+					}
+					applyTraktIDs(&e, row.Movie.IDs)
+					upsert(e, 0, true, false)
+				}
+			}
+			if kind == "all" || kind == "shows" {
+				for _, row := range wl.Shows {
+					key := fmt.Sprintf("show:%d", row.Show.IDs.TMDb)
+					_, alreadyUpcoming := byKey[key]
+					if !alreadyUpcoming && (row.Show.Year == 0 || row.Show.Year < curYear) {
+						continue
+					}
+					e := traktLiveEntry{
+						Kind:        "show",
+						Title:       row.Show.Title,
+						Year:        row.Show.Year,
+						ListedAt:    row.ListedAt,
+						ReleaseType: "watchlist",
+					}
+					applyTraktIDs(&e, row.Show.IDs)
+					upsert(e, 0, true, false)
+				}
 			}
 		}
 
@@ -630,7 +764,6 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 		a.fillTMDbDetails(ctx, entries)
 		taste := a.loadUserTaste(ctx, user.ID)
 
-		now := time.Now().UTC()
 		for i := range entries {
 			c := cands[i]
 			e := &entries[i]
@@ -815,11 +948,8 @@ func (a *App) buildTraktLive(ctx context.Context, userID int64, name string) (tr
 	if err != nil {
 		return traktLiveList{}, err
 	}
-	shows, err := a.store.ShowTitleIndex(ctx)
-	if err != nil {
-		return traktLiveList{}, err
-	}
-	entries, err := build(ctx, account.AccessToken, traktLiveScope{index: newTraktImportIndex(items), shows: shows})
+	scope := a.buildTraktLiveScope(ctx, items)
+	entries, err := build(ctx, account.AccessToken, scope)
 	if err != nil {
 		return traktLiveList{}, err
 	}
@@ -948,16 +1078,26 @@ func matchTraktMovie(entry *traktLiveEntry, index traktImportIndex) string {
 // An id match is a fact; a title match is a guess.
 func matchedByID(reason string) bool {
 	switch reason {
-	case "imdb", "tmdb", "episode-imdb", "episode-tmdb", "episode-tvdb":
+	case "imdb", "tmdb", "show-id", "episode-imdb", "episode-tmdb", "episode-tvdb":
 		return true
 	}
 	return false
 }
 
-// A show is in the library if the library holds episodes under that title.
-// Matching an episode by number missed anything whose first episode is not
-// S01E01 — which is why owned shows kept being recommended.
+// A show is in the library if its external ID (from tvshow.nfo / StudioCatalog)
+// or its title/original title matches a show on the shelf.
 func matchTraktShow(entry *traktLiveEntry, scope traktLiveScope) string {
+	if scope.ownsShowByID(entry.TMDbID, entry.IMDbID, entry.TVDbID) {
+		entry.InLibrary = true
+		lookupTitle := scope.showTitleByTMDb[entry.TMDbID]
+		if lookupTitle == "" {
+			lookupTitle = entry.Title
+		}
+		if item, _ := scope.index.matchEpisode(lookupTitle, entry.Year, traktIDsPayload{}, traktIDsPayload{}, 1, 1); item != nil {
+			entry.Item = item
+		}
+		return "show-id"
+	}
 	if !scope.ownsShow(entry.Title) {
 		return ""
 	}

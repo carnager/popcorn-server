@@ -354,7 +354,7 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	idx := newTraktImportIndex(items)
+	scope := a.buildTraktLiveScope(ctx, items)
 	showSeasonsByTitle := map[string]map[int]bool{}
 	showSeasonsByTMDb := map[int]map[int]bool{}
 	for _, it := range items {
@@ -374,8 +374,16 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 			showSeasonsByTMDb[tid][it.SeasonNumber] = true
 		}
 	}
-	shows, _ := a.store.ShowTitleIndex(ctx)
-	scope := traktLiveScope{index: idx, shows: shows}
+	for tid, title := range scope.showTitleByTMDb {
+		if seasons := showSeasonsByTitle[strings.ToLower(strings.TrimSpace(title))]; len(seasons) > 0 {
+			if showSeasonsByTMDb[tid] == nil {
+				showSeasonsByTMDb[tid] = map[int]bool{}
+			}
+			for s := range seasons {
+				showSeasonsByTMDb[tid][s] = true
+			}
+		}
+	}
 
 	for _, r := range reqs {
 		if !isActiveRequestStatus(r.Status) {
@@ -383,9 +391,13 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 		}
 		fulfilled := false
 		if r.Kind == "movie" {
-			probe := traktLiveEntry{Kind: "movie", Title: r.Title, Year: r.Year, TMDbID: r.TMDbID, IMDbID: r.IMDbID}
-			reason := matchTraktMovie(&probe, idx)
-			fulfilled = matchedByID(reason) || probe.InLibrary
+			if _, owned := scope.ownsMovieByID(r.TMDbID, r.IMDbID); owned {
+				fulfilled = true
+			} else {
+				probe := traktLiveEntry{Kind: "movie", Title: r.Title, Year: r.Year, TMDbID: r.TMDbID, IMDbID: r.IMDbID}
+				reason := matchTraktMovie(&probe, scope.index)
+				fulfilled = matchedByID(reason) || probe.InLibrary
+			}
 		} else if r.Kind == "tv" {
 			haveSeasons := showSeasonsByTMDb[r.TMDbID]
 			if len(haveSeasons) == 0 {
@@ -400,7 +412,7 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 					}
 				}
 				fulfilled = allHave
-			} else if len(haveSeasons) > 0 || scope.ownsShow(r.Title) {
+			} else if len(haveSeasons) > 0 || scope.ownsShowByID(r.TMDbID, r.IMDbID, r.TVDbID) || scope.ownsShow(r.Title) {
 				fulfilled = true
 			}
 		}
@@ -511,7 +523,7 @@ func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items, _ := a.store.AllItems(r.Context())
-	idx := newTraktImportIndex(items)
+	scope := a.buildTraktLiveScope(r.Context(), items)
 	showSeasonsByTitle := map[string]map[int]bool{}
 	for _, it := range items {
 		if it.Kind != "episode" {
@@ -526,8 +538,6 @@ func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
 		}
 		showSeasonsByTitle[k][it.SeasonNumber] = true
 	}
-	shows, _ := a.store.ShowTitleIndex(r.Context())
-	scope := traktLiveScope{index: idx, shows: shows}
 	reqIdx := a.currentRequestIndex(r.Context())
 
 	var raw struct {
@@ -593,17 +603,28 @@ func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
 			hit.PosterURL = tmdbPosterBase + row.PosterPath
 		}
 		if rk == "movie" {
-			probe := traktLiveEntry{Kind: "movie", Title: title, Year: year, TMDbID: row.ID}
-			matchTraktMovie(&probe, idx)
-			if probe.InLibrary && probe.Item != nil {
+			if itemID, owned := scope.ownsMovieByID(row.ID, ""); owned {
 				hit.InLibrary = true
-				hit.LibraryItemID = probe.Item.ID
+				hit.LibraryItemID = itemID
+			} else {
+				probe := traktLiveEntry{Kind: "movie", Title: title, Year: year, TMDbID: row.ID}
+				matchTraktMovie(&probe, scope.index)
+				if probe.InLibrary && probe.Item != nil {
+					hit.InLibrary = true
+					hit.LibraryItemID = probe.Item.ID
+				}
 			}
 		} else {
-			if scope.ownsShow(title) || (hit.OriginalTitle != "" && scope.ownsShow(hit.OriginalTitle)) {
+			if scope.ownsShowByID(row.ID, "", 0) || scope.ownsShow(title) || (hit.OriginalTitle != "" && scope.ownsShow(hit.OriginalTitle)) {
 				hit.InLibrary = true
 			}
-			seasonSet := showSeasonsByTitle[strings.ToLower(title)]
+			var seasonSet map[int]bool
+			if mapped := scope.showTitleByTMDb[row.ID]; mapped != "" {
+				seasonSet = showSeasonsByTitle[strings.ToLower(strings.TrimSpace(mapped))]
+			}
+			if len(seasonSet) == 0 {
+				seasonSet = showSeasonsByTitle[strings.ToLower(title)]
+			}
 			if len(seasonSet) == 0 && hit.OriginalTitle != "" {
 				seasonSet = showSeasonsByTitle[strings.ToLower(hit.OriginalTitle)]
 			}
@@ -1212,6 +1233,7 @@ func (a *App) acquisitionWanted(w http.ResponseWriter, r *http.Request) {
 	if len(monitored) > 0 {
 		items, err := a.store.AllItems(r.Context())
 		if err == nil {
+			scope := a.buildTraktLiveScope(r.Context(), items)
 			byTitle := map[string]map[int][]int{}
 			byTMDb := map[int]map[int][]int{}
 			for _, it := range items {
@@ -1233,6 +1255,11 @@ func (a *App) acquisitionWanted(w http.ResponseWriter, r *http.Request) {
 			}
 			for i := range monitored {
 				eps := byTMDb[monitored[i].TMDbID]
+				if len(eps) == 0 {
+					if mapped := scope.showTitleByTMDb[monitored[i].TMDbID]; mapped != "" {
+						eps = byTitle[strings.ToLower(strings.TrimSpace(mapped))]
+					}
+				}
 				if len(eps) == 0 {
 					eps = byTitle[strings.ToLower(strings.TrimSpace(monitored[i].Title))]
 				}

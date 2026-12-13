@@ -286,7 +286,10 @@ func TestTraktUpcomingRecommendationsPersonalizationAndRequestStatus(t *testing.
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/sync/watchlist/movies":
-			_, _ = w.Write([]byte(`[{"listed_at":"2026-12-01T00:00:00Z","movie":{"title":"Watchlisted Gem","year":2027,"ids":{"tmdb":222,"imdb":"tt222"}}}]`))
+			_, _ = w.Write([]byte(`[
+				{"listed_at":"2026-12-01T00:00:00Z","movie":{"title":"Old 2013 Movie","year":2013,"ids":{"tmdb":212167,"imdb":"tt2981768"}}},
+				{"listed_at":"2026-12-01T00:00:00Z","movie":{"title":"Watchlisted Gem","year":2027,"ids":{"tmdb":222,"imdb":"tt222"}}}
+			]`))
 		case r.URL.Path == "/sync/watchlist/shows":
 			_, _ = w.Write([]byte(`[]`))
 		case r.URL.Path == "/sync/watchlist/episodes":
@@ -339,9 +342,9 @@ func TestTraktUpcomingRecommendationsPersonalizationAndRequestStatus(t *testing.
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
 		t.Fatalf("decode upcoming recs: %v", err)
 	}
-	// Owned Movie (111) must be excluded; Watchlisted Gem (222) must rank #1; Big Upcoming (333) must carry requestStatus="approved".
+	// Owned Movie (111) and Old 2013 Movie (212167) must be excluded; Watchlisted Gem (222) must rank #1; Big Upcoming (333) must carry requestStatus="approved".
 	if len(list.Entries) != 3 {
-		t.Fatalf("got %d entries, want 3 (owned filtered out): %+v", len(list.Entries), list.Entries)
+		t.Fatalf("got %d entries, want 3 (owned & 2013 filtered out): %+v", len(list.Entries), list.Entries)
 	}
 	if list.Entries[0].TMDbID != 222 {
 		t.Fatalf("expected watchlisted entry 222 ranked first, got %+v", list.Entries[0])

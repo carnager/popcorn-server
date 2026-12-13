@@ -563,7 +563,7 @@ export function RequestsView({
                             >
                               {statusLabel(hit.requestStatus)}
                             </span>
-                          ) : !hit.inLibrary || hit.kind === "tv" ? (
+                          ) : !hit.inLibrary ? (
                             <Button
                               size="xs"
                               variant="primary"
