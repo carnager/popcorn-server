@@ -2,6 +2,7 @@ package organizer
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -140,13 +141,81 @@ type upkeepTitle struct {
 }
 
 type upkeepRuntime struct {
-	mu      sync.Mutex
-	audit   UpkeepAudit
-	titles  map[string]*upkeepTitle
-	task    *UpkeepTask
-	history []UpkeepTask
-	nextID  int64
-	cancel  context.CancelFunc
+	mu        sync.Mutex
+	audit     UpkeepAudit
+	fullAudit bool
+	titles    map[string]*upkeepTitle
+	task      *UpkeepTask
+	history   []UpkeepTask
+	nextID    int64
+	cancel    context.CancelFunc
+}
+
+const auditCacheSettingKey = "upkeep.auditCache"
+
+func (s *Service) loadAuditCache(ctx context.Context) {
+	if s.db == nil {
+		return
+	}
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = ?`, auditCacheSettingKey).Scan(&raw); err != nil || raw == "" {
+		return
+	}
+	var a UpkeepAudit
+	if err := json.Unmarshal([]byte(raw), &a); err != nil || a.At == "" {
+		return
+	}
+	a.Auditing = false
+	a.Error = ""
+	if a.List == nil {
+		a.List = []UpkeepTitle{}
+	}
+	s.upkeep.mu.Lock()
+	s.upkeep.audit = a
+	s.upkeep.mu.Unlock()
+}
+
+func (s *Service) saveAuditCache(a UpkeepAudit) {
+	if s.db == nil || a.At == "" || a.Error != "" {
+		return
+	}
+	a.Auditing = false
+	if a.List == nil {
+		a.List = []UpkeepTitle{}
+	}
+	b, err := json.Marshal(a)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _ = s.db.ExecContext(ctx, `INSERT INTO app_settings(key, value) VALUES (?, ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value`, auditCacheSettingKey, string(b))
+}
+
+func (s *Service) ensureUpkeepTitle(ctx context.Context, id string) *upkeepTitle {
+	s.upkeep.mu.Lock()
+	t := s.upkeep.titles[id]
+	s.upkeep.mu.Unlock()
+	if t != nil {
+		return t
+	}
+	if s.items == nil {
+		return nil
+	}
+	resolved, _, err := s.resolveStudioTitle(ctx, id)
+	if err != nil || resolved == nil {
+		return nil
+	}
+	unavail := s.loadUnavailable(ctx)
+	refreshUpkeepTitle(resolved, unavail)
+	s.upkeep.mu.Lock()
+	if s.upkeep.titles == nil {
+		s.upkeep.titles = map[string]*upkeepTitle{}
+	}
+	s.upkeep.titles[resolved.ID] = resolved
+	s.upkeep.mu.Unlock()
+	return resolved
 }
 
 func cloneTask(t UpkeepTask) UpkeepTask {
@@ -200,11 +269,11 @@ func (s *Service) StartAudit() error {
 func (s *Service) runAudit(ctx context.Context) {
 	titles, err := s.upkeepScan(ctx)
 	s.upkeep.mu.Lock()
-	defer s.upkeep.mu.Unlock()
 	a := UpkeepAudit{List: []UpkeepTitle{}}
 	if err != nil {
 		a.Error = err.Error()
 		s.upkeep.audit = a
+		s.upkeep.mu.Unlock()
 		return
 	}
 	s.upkeep.titles = make(map[string]*upkeepTitle, len(titles))
@@ -220,7 +289,10 @@ func (s *Service) runAudit(ctx context.Context) {
 	a.At = time.Now().Format(time.RFC3339)
 	sort.Slice(a.List, func(i, j int) bool { return strings.ToLower(a.List[i].Title) < strings.ToLower(a.List[j].Title) })
 	s.upkeep.audit = a
+	s.upkeep.fullAudit = true
 	s.revision.Add(1)
+	s.upkeep.mu.Unlock()
+	s.saveAuditCache(a)
 }
 
 var imageExts = []string{".jpg", ".jpeg", ".png", ".webp"}
@@ -366,7 +438,6 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 				t.imdb = imdb
 				t.tmdb, _ = strconv.Atoi(tmdb)
 			}
-			refreshUpkeepTitle(t, unavail)
 			out = append(out, t)
 		case "episode":
 			rel, err := filepath.Rel(lib.Path, it.Path)
@@ -404,8 +475,36 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 			}
 		}
 	}
-	for _, t := range shows {
-		refreshUpkeepTitle(t, unavail)
+	// Inspect each title's folder and NFO concurrently so manual re-checks finish quickly.
+	workers := 8
+	if len(out) < workers {
+		workers = len(out)
+	}
+	if workers > 0 {
+		ch := make(chan *upkeepTitle, workers*2)
+		var wg sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for t := range ch {
+					refreshUpkeepTitle(t, unavail)
+				}
+			}()
+		}
+	feed:
+		for _, t := range out {
+			select {
+			case ch <- t:
+			case <-ctx.Done():
+				break feed
+			}
+		}
+		close(ch)
+		wg.Wait()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -547,16 +646,44 @@ func (s *Service) clearUnavailable(ctx context.Context, titleID, kind string) {
 // RecheckUnavailable clears checked-and-unavailable markers (all, or scoped by
 // title id and/or asset kind) and refreshes the audit counts immediately.
 func (s *Service) RecheckUnavailable(ctx context.Context, id, kind string) error {
-	s.clearUnavailable(ctx, strings.TrimSpace(id), strings.ToLower(strings.TrimSpace(kind)))
+	id = strings.TrimSpace(id)
+	s.clearUnavailable(ctx, id, strings.ToLower(strings.TrimSpace(kind)))
 	unavail := s.loadUnavailable(ctx)
 	s.upkeep.mu.Lock()
+	full := s.upkeep.fullAudit
 	var list []*upkeepTitle
-	for _, t := range s.upkeep.titles {
-		if id == "" || t.ID == id {
-			list = append(list, t)
+	var cachedIDs []string
+	if full {
+		for _, t := range s.upkeep.titles {
+			if id == "" || t.ID == id {
+				list = append(list, t)
+			}
+		}
+	} else {
+		seen := map[string]bool{}
+		if id != "" {
+			cachedIDs = append(cachedIDs, id)
+			seen[id] = true
+		} else {
+			for _, u := range s.upkeep.audit.List {
+				if u.Unavailable.total() > 0 && !seen[u.ID] {
+					cachedIDs = append(cachedIDs, u.ID)
+					seen[u.ID] = true
+				}
+			}
+			for _, t := range s.upkeep.titles {
+				if !seen[t.ID] {
+					list = append(list, t)
+				}
+			}
 		}
 	}
 	s.upkeep.mu.Unlock()
+	for _, cid := range cachedIDs {
+		if t := s.ensureUpkeepTitle(ctx, cid); t != nil {
+			list = append(list, t)
+		}
+	}
 	for _, t := range list {
 		refreshUpkeepTitle(t, unavail)
 	}
@@ -566,7 +693,6 @@ func (s *Service) RecheckUnavailable(ctx context.Context, id, kind string) error
 
 func (s *Service) rebuildAuditLocked() {
 	s.upkeep.mu.Lock()
-	defer s.upkeep.mu.Unlock()
 	a := UpkeepAudit{
 		Auditing: s.upkeep.audit.Auditing,
 		Titles:   len(s.upkeep.titles),
@@ -576,16 +702,40 @@ func (s *Service) rebuildAuditLocked() {
 	if a.At == "" {
 		a.At = time.Now().Format(time.RFC3339)
 	}
-	for _, t := range s.upkeep.titles {
-		a.Totals.add(t.Missing)
-		a.Unavailable.add(t.Unavailable)
-		if t.Missing.total() > 0 || t.Unavailable.total() > 0 {
-			a.List = append(a.List, t.UpkeepTitle)
+	if s.upkeep.fullAudit {
+		for _, t := range s.upkeep.titles {
+			a.Totals.add(t.Missing)
+			a.Unavailable.add(t.Unavailable)
+			if t.Missing.total() > 0 || t.Unavailable.total() > 0 {
+				a.List = append(a.List, t.UpkeepTitle)
+			}
+		}
+	} else {
+		if s.upkeep.audit.Titles > a.Titles {
+			a.Titles = s.upkeep.audit.Titles
+		}
+		merged := make(map[string]UpkeepTitle, len(s.upkeep.audit.List)+len(s.upkeep.titles))
+		for _, prev := range s.upkeep.audit.List {
+			merged[prev.ID] = prev
+		}
+		for _, t := range s.upkeep.titles {
+			if t.Missing.total() > 0 || t.Unavailable.total() > 0 {
+				merged[t.ID] = t.UpkeepTitle
+			} else {
+				delete(merged, t.ID)
+			}
+		}
+		for _, u := range merged {
+			a.Totals.add(u.Missing)
+			a.Unavailable.add(u.Unavailable)
+			a.List = append(a.List, u)
 		}
 	}
 	sort.Slice(a.List, func(i, j int) bool { return strings.ToLower(a.List[i].Title) < strings.ToLower(a.List[j].Title) })
 	s.upkeep.audit = a
 	s.revision.Add(1)
+	s.upkeep.mu.Unlock()
+	s.saveAuditCache(a)
 }
 
 func applyUnavailable(t *upkeepTitle, unavail map[string]bool) {
@@ -723,21 +873,55 @@ func (s *Service) StartFill(ids []string, kinds ...string) error {
 		}
 	}
 	s.upkeep.mu.Lock()
+	full := s.upkeep.fullAudit
 	var todo []*upkeepTitle
+	var missingIDs []string
 	if len(ids) == 0 {
-		for _, t := range s.upkeep.titles {
-			if filterMissing(t.Missing, kindSet).total() > 0 {
-				todo = append(todo, t)
+		if full {
+			for _, t := range s.upkeep.titles {
+				if filterMissing(t.Missing, kindSet).total() > 0 {
+					todo = append(todo, t)
+				}
+			}
+		} else {
+			seen := map[string]bool{}
+			for _, u := range s.upkeep.audit.List {
+				if filterMissing(u.Missing, kindSet).total() > 0 {
+					if t := s.upkeep.titles[u.ID]; t != nil {
+						todo = append(todo, t)
+					} else {
+						missingIDs = append(missingIDs, u.ID)
+					}
+					seen[u.ID] = true
+				}
+			}
+			for _, t := range s.upkeep.titles {
+				if !seen[t.ID] && filterMissing(t.Missing, kindSet).total() > 0 {
+					todo = append(todo, t)
+				}
 			}
 		}
 	} else {
 		for _, id := range ids {
-			if t := s.upkeep.titles[id]; t != nil && filterMissing(t.Missing, kindSet).total() > 0 {
-				todo = append(todo, t)
+			if t := s.upkeep.titles[id]; t != nil {
+				if filterMissing(t.Missing, kindSet).total() > 0 {
+					todo = append(todo, t)
+				}
+			} else {
+				missingIDs = append(missingIDs, id)
 			}
 		}
 	}
 	s.upkeep.mu.Unlock()
+	if len(missingIDs) > 0 {
+		resolveCtx, cancel := context.WithTimeout(s.baseCtx, 30*time.Second)
+		for _, id := range missingIDs {
+			if t := s.ensureUpkeepTitle(resolveCtx, id); t != nil && filterMissing(t.Missing, kindSet).total() > 0 {
+				todo = append(todo, t)
+			}
+		}
+		cancel()
+	}
 	if len(todo) == 0 {
 		return fmt.Errorf("nothing to fill in")
 	}
@@ -976,9 +1160,9 @@ func (s *Service) IdentifyUpkeepTitle(id string, tmdbID int) error {
 	if tmdbID <= 0 {
 		return fmt.Errorf("invalid TMDb id")
 	}
-	s.upkeep.mu.Lock()
-	t := s.upkeep.titles[id]
-	s.upkeep.mu.Unlock()
+	resolveCtx, resolveCancel := context.WithTimeout(s.baseCtx, 15*time.Second)
+	t := s.ensureUpkeepTitle(resolveCtx, id)
+	resolveCancel()
 	if t == nil {
 		return ErrNotFound
 	}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"popcorn/internal/media"
 )
@@ -458,4 +459,55 @@ func TestFillRefreshesModifiedNFO(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".actors", "Jane_Doe.jpg")); err != nil {
 		t.Fatalf("missing downloaded actor portrait: %v", err)
 	}
+}
+
+func TestUpkeepAuditCacheSurvivesRestart(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.movies, "Cached Film (2021)")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "Cached Film (2021).mkv"), []byte("video"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "Cached Film (2021).nfo"), []byte(`<movie><title>Cached Film</title><uniqueid type="tmdb" default="true">10</uniqueid></movie>`), 0o644)
+	h.items = []media.Item{{ID: 11, LibraryID: "movies", Kind: "movie", Title: "Cached Film", Year: 2021, TMDbID: "10", Path: filepath.Join(dir, "Cached Film (2021).mkv")}}
+
+	if err := h.s.StartAudit(); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("audit", func() bool { return !h.s.UpkeepState().Audit.Auditing })
+	before := h.s.UpkeepState().Audit
+	if before.At == "" || len(before.List) != 1 || before.Totals.Poster != 1 {
+		t.Fatalf("unexpected initial audit: %+v", before)
+	}
+
+	// Simulate restart: brand-new Service pointing at the same DB.
+	s2 := New(context.Background(), Options{
+		DB:           h.s.db,
+		Log:          h.s.log,
+		TMDb:         h.s.tmdb,
+		Libraries:    h.s.libs,
+		Items:        h.s.items,
+		FetchImage:   h.s.fetchImage,
+		FetchTheme:   h.s.fetchTheme,
+		FetchTrailer: h.s.fetchTrailer,
+	})
+	restored := s2.UpkeepState().Audit
+	if restored.At != before.At || restored.Auditing || len(restored.List) != 1 || restored.Totals.Poster != 1 {
+		t.Fatalf("restored audit mismatch: got %+v, want %+v", restored, before)
+	}
+
+	// Fill works directly from the restored cache without running another audit.
+	if err := s2.StartFill(nil, "poster"); err != nil {
+		t.Fatalf("StartFill from cache: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		st := s2.UpkeepState()
+		if st.Task != nil && !st.Task.Running {
+			if st.Audit.Totals.Poster != 0 {
+				t.Fatalf("expected poster filled and cache updated, got %+v", st.Audit)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for cached fill")
 }

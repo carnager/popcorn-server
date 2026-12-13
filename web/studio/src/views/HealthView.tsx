@@ -128,16 +128,20 @@ export function HealthView({
             <div className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">
               {audit?.auditing && !audit.at
                 ? "Checking…"
-                : actionableTitles.length > 0
-                  ? `${actionableTitles.length.toLocaleString()} ${actionableTitles.length === 1 ? "title" : "titles"}`
-                  : "All caught up"}
+                : !audit?.at
+                  ? "Not checked"
+                  : actionableTitles.length > 0
+                    ? `${actionableTitles.length.toLocaleString()} ${actionableTitles.length === 1 ? "title" : "titles"}`
+                    : "All caught up"}
             </div>
             <div className="mt-1 text-xs text-ink-3">
-              {countMissing(audit?.totals) > 0
-                ? formatMissingSummary(audit?.totals)
-                : unavailTitles.length > 0
-                  ? `${unavailTitles.length.toLocaleString()} titles checked & unavailable online`
-                  : "Every title has its NFO and artwork."}
+              {!audit?.at && !audit?.auditing
+                ? "Run a library check on demand to scan for missing NFOs, artwork, trailers, and themes."
+                : countMissing(audit?.totals) > 0
+                  ? formatMissingSummary(audit?.totals)
+                  : unavailTitles.length > 0
+                    ? `${unavailTitles.length.toLocaleString()} titles checked & unavailable online`
+                    : "Every title has its NFO and artwork."}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -159,7 +163,7 @@ export function HealthView({
             )}
             <Button size="sm" variant="secondary" disabled={busy} loading={Boolean(audit?.auditing)} onClick={() => onPostUpkeep("audit", {})}>
               <RefreshCw className="h-3.5 w-3.5" />
-              Re-check
+              {audit?.at ? "Re-check" : "Check library"}
             </Button>
           </div>
         </div>

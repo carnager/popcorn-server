@@ -561,11 +561,6 @@ export function LibraryView({
           </label>
 
           <div className="ml-auto flex items-center gap-1.5">
-            <span className="hidden lg:inline text-[11px] text-ink-3 mr-1">
-              <kbd className="rounded border border-line px-1 text-[10px]">j</kbd>/
-              <kbd className="rounded border border-line px-1 text-[10px]">k</kbd> navigate ·{" "}
-              <kbd className="rounded border border-line px-1 text-[10px]">Space</kbd> select
-            </span>
             <Button size="sm" variant="secondary" onClick={onReload} loading={loading}>
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh

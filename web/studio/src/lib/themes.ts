@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
 
-export type StudioThemeId = "cinema" | "catppuccin" | "nord" | "gruvbox" | "noir" | "paper";
+export type StudioThemeId =
+  | "cinema"
+  | "catppuccin"
+  | "solarized-dark"
+  | "nord"
+  | "gruvbox"
+  | "noir"
+  | "solarized-light"
+  | "gruvbox-light"
+  | "latte"
+  | "paper";
 
 export interface StudioTheme {
   id: StudioThemeId;
@@ -20,10 +30,17 @@ export const STUDIO_THEMES: StudioTheme[] = [
   },
   {
     id: "catppuccin",
-    name: "Catppuccin",
-    tagline: "Mocha velvet & mauve",
+    name: "Catppuccin Mocha",
+    tagline: "Velvet dark & mauve",
     scheme: "dark",
     swatches: ["#11111b", "#1e1e2e", "#cba6f7"],
+  },
+  {
+    id: "solarized-dark",
+    name: "Solarized Dark",
+    tagline: "Deep teal & cyan",
+    scheme: "dark",
+    swatches: ["#00212b", "#073642", "#2aa198"],
   },
   {
     id: "nord",
@@ -34,7 +51,7 @@ export const STUDIO_THEMES: StudioTheme[] = [
   },
   {
     id: "gruvbox",
-    name: "Gruvbox",
+    name: "Gruvbox Dark",
     tagline: "Warm darkroom & gold",
     scheme: "dark",
     swatches: ["#1d2021", "#282828", "#fe8019"],
@@ -47,11 +64,32 @@ export const STUDIO_THEMES: StudioTheme[] = [
     swatches: ["#000000", "#111115", "#f43f5e"],
   },
   {
+    id: "solarized-light",
+    name: "Solarized Light",
+    tagline: "Warm parchment & ochre",
+    scheme: "light",
+    swatches: ["#eee8d5", "#fdf6e3", "#cb4b16"],
+  },
+  {
+    id: "gruvbox-light",
+    name: "Gruvbox Sand",
+    tagline: "Tinted sepia & rust",
+    scheme: "light",
+    swatches: ["#dfd3b6", "#f2e5bc", "#af3a03"],
+  },
+  {
+    id: "latte",
+    name: "Catppuccin Latte",
+    tagline: "Soft stone & mauve",
+    scheme: "light",
+    swatches: ["#dce0e8", "#eff1f5", "#8839ef"],
+  },
+  {
     id: "paper",
     name: "Paper",
-    tagline: "Warm daylight light",
+    tagline: "Crisp alabaster & amber",
     scheme: "light",
-    swatches: ["#f4f3ef", "#ffffff", "#d95d18"],
+    swatches: ["#f2f1ec", "#ffffff", "#d95d18"],
   },
 ];
 

@@ -25,7 +25,7 @@ export function Button({
         size === "sm" && "h-7 px-2.5 text-xs",
         size === "md" && "h-8 px-3.5 text-xs",
         variant === "primary" && "bg-accent text-accent-ink hover:bg-accent-hover font-semibold",
-        variant === "secondary" && "bg-surface-2 text-ink border border-line-strong hover:bg-surface-hover",
+        variant === "secondary" && "bg-surface text-ink border border-line-strong hover:bg-surface-2",
         variant === "ghost" && "bg-transparent text-ink-2 hover:text-ink hover:bg-surface-2",
         variant === "danger" && "bg-danger/15 text-danger border border-danger/35 hover:bg-danger/25",
         className,
@@ -56,7 +56,7 @@ export function Pill({
       type="button"
       onClick={onClick}
       className={cx(
-        "inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
+        "inline-flex items-center gap-1.5 h-6 px-2 rounded-md text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
         active
           ? "bg-accent-soft text-accent border-accent/40"
           : tone === "muted"

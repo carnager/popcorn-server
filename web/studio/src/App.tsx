@@ -87,51 +87,63 @@ function ThemeSwitcher() {
       {open && (
         <div
           role="menu"
-          className="absolute bottom-full left-0 mb-1.5 z-50 w-56 rounded-xl border border-line-strong bg-surface p-1.5 shadow-2xl"
+          className="absolute bottom-full left-0 mb-1.5 z-50 w-60 max-h-[75vh] overflow-y-auto rounded-xl border border-line-strong bg-surface p-1.5 shadow-2xl"
         >
-          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-3">
-            Studio Theme
-          </div>
-          <div className="flex flex-col gap-0.5">
-            {themes.map((t) => {
-              const active = t.id === themeId;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={active}
-                  onClick={() => {
-                    setTheme(t.id);
-                    setOpen(false);
-                  }}
-                  className={cx(
-                    "flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer",
-                    active ? "bg-accent-soft text-accent" : "text-ink hover:bg-surface-2",
-                  )}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line-strong overflow-hidden"
-                      style={{ backgroundColor: t.swatches[0] }}
-                    >
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: t.swatches[2] }}
-                      />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-xs font-medium leading-tight">{t.name}</span>
-                      <span className={cx("block text-[10px] leading-tight mt-0.5", active ? "text-accent/80" : "text-ink-3")}>
-                        {t.tagline}
-                      </span>
-                    </span>
-                  </span>
-                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
-                </button>
-              );
-            })}
-          </div>
+          {(["dark", "light"] as const).map((scheme, idx) => {
+            const group = themes.filter((t) => t.scheme === scheme);
+            return (
+              <div key={scheme} className={idx > 0 ? "mt-1.5 pt-1.5 border-t border-line" : ""}>
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                  {scheme === "dark" ? "Dark Themes" : "Light Themes"}
+                </div>
+                <div className="flex flex-col gap-0.5">
+                  {group.map((t) => {
+                    const active = t.id === themeId;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => {
+                          setTheme(t.id);
+                          setOpen(false);
+                        }}
+                        className={cx(
+                          "flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer",
+                          active ? "bg-accent-soft text-accent" : "text-ink hover:bg-surface-2",
+                        )}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line-strong overflow-hidden"
+                            style={{ backgroundColor: t.swatches[0] }}
+                          >
+                            <span
+                              className="h-2.5 w-2.5 rounded-full"
+                              style={{ backgroundColor: t.swatches[2] }}
+                            />
+                          </span>
+                          <span className="min-w-0">
+                            <span className="block text-xs font-medium leading-tight">{t.name}</span>
+                            <span
+                              className={cx(
+                                "block text-[10px] leading-tight mt-0.5",
+                                active ? "text-accent/80" : "text-ink-3",
+                              )}
+                            >
+                              {t.tagline}
+                            </span>
+                          </span>
+                        </span>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
@@ -235,18 +247,6 @@ function StudioShell() {
     void loadInbox();
     void loadUpkeep();
   }, [user?.isAdmin, loadCatalog, loadInbox, loadUpkeep]);
-
-  // Kick off background upkeep audit once if not yet audited
-  const auditStarted = useRef(false);
-  useEffect(() => {
-    if (!user?.isAdmin || !upkeep || auditStarted.current) return;
-    if (!upkeep.audit?.at && !upkeep.audit?.auditing && !upkeep.task?.running) {
-      auditStarted.current = true;
-      void api("/api/inbox/upkeep/audit", { method: "POST", body: {} })
-        .then(() => setTimeout(loadUpkeep, 300))
-        .catch(() => {});
-    }
-  }, [user?.isAdmin, upkeep, loadUpkeep]);
 
   const postUpkeep = useCallback(
     async (action: string, body: unknown = {}) => {

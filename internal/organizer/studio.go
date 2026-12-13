@@ -216,7 +216,10 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 
 	s.upkeep.mu.Lock()
 	audited := s.upkeep.audit.At != ""
-	upkeepMap := make(map[string]UpkeepTitle, len(s.upkeep.titles))
+	upkeepMap := make(map[string]UpkeepTitle, len(s.upkeep.titles)+len(s.upkeep.audit.List))
+	for _, v := range s.upkeep.audit.List {
+		upkeepMap[v.ID] = v
+	}
 	for k, v := range s.upkeep.titles {
 		upkeepMap[k] = v.UpkeepTitle
 	}

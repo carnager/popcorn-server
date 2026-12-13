@@ -64,6 +64,28 @@
   --color-danger: #f38ba8;
 }
 
+:root[data-theme="solarized-dark"] {
+  color-scheme: dark;
+  --color-canvas: #00212b;
+  --color-rail: #002b36;
+  --color-panel: #042f3a;
+  --color-surface: #073642;
+  --color-surface-2: #0b414f;
+  --color-surface-hover: #104b5a;
+  --color-line: rgba(147, 161, 161, 0.14);
+  --color-line-strong: rgba(147, 161, 161, 0.26);
+  --color-ink: #eee8d5;
+  --color-ink-2: #93a1a1;
+  --color-ink-3: #657b83;
+  --color-accent: #2aa198;
+  --color-accent-hover: #35b9af;
+  --color-accent-ink: #00212b;
+  --color-accent-soft: rgba(42, 161, 152, 0.18);
+  --color-ok: #859900;
+  --color-warn: #b58900;
+  --color-danger: #dc322f;
+}
+
 :root[data-theme="nord"] {
   color-scheme: dark;
   --color-canvas: #1e222a;
@@ -128,6 +150,72 @@
   --color-ok: #34d399;
   --color-warn: #fbbf24;
   --color-danger: #f87171;
+}
+
+:root[data-theme="solarized-light"] {
+  color-scheme: light;
+  --color-canvas: #e6dfc9;
+  --color-rail: #eee8d5;
+  --color-panel: #f5efd9;
+  --color-surface: #fdf6e3;
+  --color-surface-2: #ece5cf;
+  --color-surface-hover: #e2dac2;
+  --color-line: rgba(88, 110, 117, 0.16);
+  --color-line-strong: rgba(88, 110, 117, 0.3);
+  --color-ink: #073642;
+  --color-ink-2: #586e75;
+  --color-ink-3: #7c9196;
+  --color-accent: #cb4b16;
+  --color-accent-hover: #b34011;
+  --color-accent-ink: #fdf6e3;
+  --color-accent-soft: rgba(203, 75, 22, 0.14);
+  --color-ok: #6f8000;
+  --color-warn: #a07600;
+  --color-danger: #dc322f;
+}
+
+:root[data-theme="gruvbox-light"] {
+  color-scheme: light;
+  --color-canvas: #d5c4a1;
+  --color-rail: #dfd1b0;
+  --color-panel: #e8dbb9;
+  --color-surface: #f2e5bc;
+  --color-surface-2: #e3d5b2;
+  --color-surface-hover: #d8c8a2;
+  --color-line: rgba(60, 56, 54, 0.15);
+  --color-line-strong: rgba(60, 56, 54, 0.28);
+  --color-ink: #282828;
+  --color-ink-2: #504945;
+  --color-ink-3: #7c6f64;
+  --color-accent: #af3a03;
+  --color-accent-hover: #963102;
+  --color-accent-ink: #fbf1c7;
+  --color-accent-soft: rgba(175, 58, 3, 0.14);
+  --color-ok: #5e6b0a;
+  --color-warn: #9d6906;
+  --color-danger: #b51d17;
+}
+
+:root[data-theme="latte"] {
+  color-scheme: light;
+  --color-canvas: #dce0e8;
+  --color-rail: #e6e9ef;
+  --color-panel: #eaedf3;
+  --color-surface: #eff1f5;
+  --color-surface-2: #e0e3eb;
+  --color-surface-hover: #d3d7e2;
+  --color-line: rgba(76, 79, 105, 0.13);
+  --color-line-strong: rgba(76, 79, 105, 0.25);
+  --color-ink: #4c4f69;
+  --color-ink-2: #5c5f77;
+  --color-ink-3: #7c7f93;
+  --color-accent: #8839ef;
+  --color-accent-hover: #7428d9;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: rgba(136, 57, 239, 0.13);
+  --color-ok: #40a02b;
+  --color-warn: #df8e1d;
+  --color-danger: #d20f39;
 }
 
 :root[data-theme="paper"] {
@@ -197,10 +285,10 @@
 .checkerboard {
   background-color: var(--color-panel);
   background-image:
-    linear-gradient(45deg, var(--color-line) 25%, transparent 25%),
-    linear-gradient(-45deg, var(--color-line) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, var(--color-line) 75%),
-    linear-gradient(-45deg, transparent 75%, var(--color-line) 75%);
-  background-size: 16px 16px;
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+    linear-gradient(45deg, color-mix(in oklab, var(--color-ink) 4.5%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in oklab, var(--color-ink) 4.5%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in oklab, var(--color-ink) 4.5%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in oklab, var(--color-ink) 4.5%, transparent) 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 0 6px, 6px -6px, -6px 0px;
 }

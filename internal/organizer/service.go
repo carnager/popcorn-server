@@ -245,6 +245,7 @@ func New(ctx context.Context, opts Options) *Service {
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'inbox.folders'`).Scan(&raw); err == nil {
 		_ = json.Unmarshal([]byte(raw), &s.folders)
 	}
+	s.loadAuditCache(ctx)
 	s.incoming = incomingFolder(s)
 	return s
 }
