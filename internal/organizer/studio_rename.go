@@ -182,14 +182,15 @@ func (s *Service) buildRenamePlan(ctx context.Context, req StudioRenameRequest) 
 
 	// Group shows first
 	type showGroup struct {
-		id    string
-		lib   config.Library
-		dir   string
-		title string
-		year  int
-		tmdb  string
-		imdb  string
-		eps   []media.Item
+		id        string
+		lib       config.Library
+		dir       string
+		title     string
+		origTitle string
+		year      int
+		tmdb      string
+		imdb      string
+		eps       []media.Item
 	}
 	shows := map[string]*showGroup{}
 
@@ -327,18 +328,47 @@ func (s *Service) buildRenamePlan(ctx context.Context, req StudioRenameRequest) 
 			}
 			sg := shows[dir]
 			if sg == nil {
+				nfoPath := filepath.Join(dir, "tvshow.nfo")
+				nfo, hasNFO := readStudioNFO(nfoPath, dir, nil)
 				year := 0
-				if m := reFolderYear.FindStringSubmatch(parts[0]); m != nil {
-					year, _ = strconv.Atoi(m[1])
-				} else {
-					year = ParseName(parts[0]).Year
+				if hasNFO {
+					if nfo.Year > 0 {
+						year = nfo.Year
+					} else if y := yearOf(nfo.Premiered); y > 0 {
+						year = y
+					}
+				}
+				if year == 0 {
+					if m := reFolderYear.FindStringSubmatch(parts[0]); m != nil {
+						year, _ = strconv.Atoi(m[1])
+					} else {
+						year = ParseName(parts[0]).Year
+					}
+				}
+				if year == 0 && it.Year > 0 {
+					year = it.Year
 				}
 				title := it.ShowTitle
+				if title == "" && hasNFO && nfo.Title != "" {
+					title = nfo.Title
+				}
 				if title == "" {
 					title = parts[0]
 				}
-				imdb, tmdb, _ := media.ReadNFOExternalIDs(filepath.Join(dir, "tvshow.nfo"))
-				sg = &showGroup{id: id, lib: lib, dir: dir, title: title, year: year, tmdb: tmdb, imdb: imdb}
+				imdb, tmdb := nfo.IMDbID, nfo.TMDbID
+				if imdb == "" && tmdb == "" {
+					imdb, tmdb, _ = media.ReadNFOExternalIDs(nfoPath)
+				}
+				sg = &showGroup{
+					id:        id,
+					lib:       lib,
+					dir:       dir,
+					title:     title,
+					origTitle: nfo.OriginalTitle,
+					year:      year,
+					tmdb:      tmdb,
+					imdb:      imdb,
+				}
 				shows[dir] = sg
 			}
 			sg.eps = append(sg.eps, it)
@@ -351,10 +381,11 @@ func (s *Service) buildRenamePlan(ctx context.Context, req StudioRenameRequest) 
 			yearStr = strconv.Itoa(sg.year)
 		}
 		showVars := map[string]string{
-			"title":  sg.title,
-			"year":   yearStr,
-			"tmdbId": sg.tmdb,
-			"imdbId": sg.imdb,
+			"title":         sg.title,
+			"originalTitle": sg.origTitle,
+			"year":          yearStr,
+			"tmdbId":        sg.tmdb,
+			"imdbId":        sg.imdb,
 		}
 		newShowFolder := renderTemplate(tmpl.ShowFolder, showVars, tmpl.ASCII, " ")
 		targetShowDir := filepath.Join(sg.lib.Path, newShowFolder)
@@ -405,15 +436,18 @@ func (s *Service) buildRenamePlan(ctx context.Context, req StudioRenameRequest) 
 				}, tmpl.ASCII, " ")
 			}
 			epVars := map[string]string{
-				"title":       sg.title,
-				"year":        yearStr,
-				"season":      strconv.Itoa(ep.SeasonNumber),
-				"season:02d":  fmt.Sprintf("%02d", ep.SeasonNumber),
-				"episode":     strconv.Itoa(ep.EpisodeNumber),
-				"episode:02d": fmt.Sprintf("%02d", ep.EpisodeNumber),
-				"epTitle":     ep.EpisodeTitle,
-				"resolution":  renameResolution(ep.Width, ep.Height),
-				"codec":       strings.ToUpper(ep.VideoCodec),
+				"title":         sg.title,
+				"originalTitle": sg.origTitle,
+				"year":          yearStr,
+				"season":        strconv.Itoa(ep.SeasonNumber),
+				"season:02d":    fmt.Sprintf("%02d", ep.SeasonNumber),
+				"episode":       strconv.Itoa(ep.EpisodeNumber),
+				"episode:02d":   fmt.Sprintf("%02d", ep.EpisodeNumber),
+				"epTitle":       ep.EpisodeTitle,
+				"resolution":    renameResolution(ep.Width, ep.Height),
+				"codec":         strings.ToUpper(ep.VideoCodec),
+				"tmdbId":        sg.tmdb,
+				"imdbId":        sg.imdb,
 			}
 			newEpStem := renderTemplate(tmpl.EpisodeFile, epVars, tmpl.ASCII, " ")
 			ext := strings.ToLower(filepath.Ext(ep.Path))

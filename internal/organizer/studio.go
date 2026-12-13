@@ -443,6 +443,15 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 					title = parts[0]
 				}
 				nfoPath := filepath.Join(dir, "tvshow.nfo")
+				if year == 0 {
+					if nfo, ok := readStudioNFO(nfoPath, dir, nil); ok {
+						if nfo.Year > 0 {
+							year = nfo.Year
+						} else if y := yearOf(nfo.Premiered); y > 0 {
+							year = y
+						}
+					}
+				}
 				agg = &showAgg{
 					seasons: map[int]bool{},
 					nfoPath: nfoPath,
@@ -726,6 +735,15 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 					t.Year, _ = strconv.Atoi(m[1])
 				} else {
 					t.Year = ParseName(parts[0]).Year
+				}
+				if t.Year == 0 {
+					if nfo, ok := readStudioNFO(t.nfo, showDir, nil); ok {
+						if nfo.Year > 0 {
+							t.Year = nfo.Year
+						} else if y := yearOf(nfo.Premiered); y > 0 {
+							t.Year = y
+						}
+					}
 				}
 			}
 			eps = append(eps, it)

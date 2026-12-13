@@ -303,3 +303,30 @@ func TestStudioRescrapeTVEpisodesAndEnglishFallback(t *testing.T) {
 		t.Fatalf("expected 0 episode diffs after apply, got %+v", afterPrev)
 	}
 }
+
+func TestStudioRenameTVShowUsesNFOYear(t *testing.T) {
+	h := newHarness(t)
+	showDir := filepath.Join(h.shows, "Raumschiff Enterprise")
+	epDir := filepath.Join(showDir, "Season 1")
+	if err := os.MkdirAll(epDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(showDir, "tvshow.nfo"), []byte(`<tvshow><title>Raumschiff Enterprise</title><year>1966</year></tvshow>`), 0o644)
+	ep := filepath.Join(epDir, "Raumschiff Enterprise - S01E01 - Das Letzte seiner Art.mkv")
+	_ = os.WriteFile(ep, []byte("vid"), 0o644)
+
+	h.items = []media.Item{
+		{ID: 401, LibraryID: "tv", Kind: "episode", ShowTitle: "Raumschiff Enterprise", SeasonNumber: 1, EpisodeNumber: 1, EpisodeTitle: "Das Letzte seiner Art", Path: ep},
+	}
+
+	prev, err := h.s.StudioRenamePreview(context.Background(), StudioRenameRequest{
+		IDs:       []string{"s:" + showDir},
+		Templates: DefaultRenameTemplates(),
+	})
+	if err != nil {
+		t.Fatalf("StudioRenamePreview: %v", err)
+	}
+	if len(prev.Ops) != 1 || prev.Ops[0].OpType != "dir" || prev.Ops[0].NewRel != "Raumschiff Enterprise (1966)" {
+		t.Fatalf("expected show folder rename to include NFO year 1966, got %+v", prev.Ops)
+	}
+}
