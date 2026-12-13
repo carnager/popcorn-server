@@ -1,9 +1,35 @@
-import { Activity, AlertCircle, CheckCircle2, FolderSearch, RefreshCw, RotateCcw, XCircle } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  Activity,
+  AlertCircle,
+  CheckCircle2,
+  FolderSearch,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  XCircle,
+} from "lucide-react";
 import { api } from "../lib/api";
 import { cx, formatRelTime } from "../lib/format";
 import type { InboxState, JobView, ScanStatus, StudioLib, UpkeepState, UpkeepTask } from "../lib/types";
 import { Button, EmptyBox, ProgressBar } from "../components/ui";
 import { useToast } from "../components/Toast";
+
+type ActivityCategory = "all" | "scan" | "import" | "upkeep";
+
+interface ActivityLogRow {
+  key: string;
+  category: Exclude<ActivityCategory, "all">;
+  typeLabel: string;
+  title: string;
+  summary: string;
+  status: "ok" | "warn" | "error";
+  finishedAt?: string;
+  timestamp: number;
+  details?: Array<{ label?: string; text: string; tone?: "warn" | "muted" }>;
+  retryReleaseId?: string;
+}
 
 function jobActive(j: JobView) {
   return j.status === "queued" || j.status === "running";
@@ -30,7 +56,7 @@ function formatUpkeepResult(t: UpkeepTask): string {
 }
 
 function upkeepKindLabel(t: UpkeepTask): string {
-  if (t.kind === "ratings") return "Ratings update";
+  if (t.kind === "ratings") return t.dry ? "Ratings dry-run" : "Ratings update";
   if (t.kind === "rescrape") return t.stage || "Batch re-scrape";
   return "Library upkeep fill";
 }
@@ -44,6 +70,12 @@ function formatScanSummary(s: ScanStatus): string {
   if (s.filesSkipped > 0) parts.push(`${s.filesSkipped.toLocaleString()} skipped`);
   if (s.errors > 0) parts.push(`${s.errors.toLocaleString()} error${s.errors === 1 ? "" : "s"}`);
   return parts.join(" · ");
+}
+
+function parseTime(iso?: string): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso);
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 export function ActivityView({
@@ -68,6 +100,9 @@ export function ActivityView({
   onCancelUpkeep: () => void;
 }) {
   const { toast } = useToast();
+  const [category, setCategory] = useState<ActivityCategory>("all");
+  const [search, setSearch] = useState("");
+
   const libName = (id: string) => libraries.find((l) => l.id === id)?.name || id;
 
   const jobs = inbox?.jobs || [];
@@ -79,14 +114,89 @@ export function ActivityView({
   const runningScans = scans.filter((s) => s.status === "running");
   const doneScans = scans.filter((s) => s.status !== "running" && (s.finishedAt || s.startedAt));
 
-  const hasRunning =
-    activeJobs.length > 0 ||
-    Boolean(activeUpkeep) ||
-    auditRunning ||
-    runningScans.length > 0 ||
-    scanningHygiene ||
-    applyingHygiene;
-  const hasHistory = doneJobs.length > 0 || upkeepHistory.length > 0 || doneScans.length > 0;
+  const runningCount =
+    runningScans.length +
+    activeJobs.length +
+    (activeUpkeep ? 1 : 0) +
+    (auditRunning ? 1 : 0) +
+    (scanningHygiene || applyingHygiene ? 1 : 0);
+
+  // Unified chronological history rows
+  const allRows = useMemo<ActivityLogRow[]>(() => {
+    const out: ActivityLogRow[] = [];
+
+    for (const s of doneScans) {
+      const failed = s.status === "failed";
+      const ts = s.finishedAt || s.startedAt;
+      out.push({
+        key: `scan-done-${s.libraryId}-${ts || ""}`,
+        category: "scan",
+        typeLabel: s.message === "incremental" ? "Inc. Scan" : "Scan",
+        title: libName(s.libraryId),
+        summary: formatScanSummary(s),
+        status: failed ? "error" : s.errors > 0 ? "warn" : "ok",
+        finishedAt: ts,
+        timestamp: parseTime(ts),
+      });
+    }
+
+    for (const t of upkeepHistory) {
+      out.push({
+        key: `upkeep-${t.id}`,
+        category: "upkeep",
+        typeLabel: t.kind === "ratings" ? "Ratings" : t.kind === "rescrape" ? "Re-scrape" : "Upkeep",
+        title: upkeepKindLabel(t),
+        summary: formatUpkeepResult(t),
+        status: t.error ? "error" : t.failed > 0 || t.cancelled ? "warn" : "ok",
+        finishedAt: t.finishedAt,
+        timestamp: parseTime(t.finishedAt),
+        details: t.issues?.map((iss) => ({ label: iss.title, text: iss.message, tone: "muted" as const })),
+      });
+    }
+
+    for (const j of doneJobs) {
+      const failed = j.status === "failed";
+      out.push({
+        key: `job-${j.id}`,
+        category: "import",
+        typeLabel: "Import",
+        title: j.title,
+        summary: failed ? j.error || "Import failed" : `Imported (${j.filesDone.toLocaleString()} file${j.filesDone === 1 ? "" : "s"})`,
+        status: failed ? "error" : (j.warnings?.length || 0) > 0 ? "warn" : "ok",
+        finishedAt: j.finishedAt,
+        timestamp: parseTime(j.finishedAt),
+        details: j.warnings?.map((w) => ({ text: w, tone: "warn" as const })),
+        retryReleaseId: failed ? j.releaseId : undefined,
+      });
+    }
+
+    out.sort((a, b) => b.timestamp - a.timestamp);
+    return out;
+  }, [doneScans, upkeepHistory, doneJobs, libraries]);
+
+  const counts = useMemo(() => {
+    let scan = 0;
+    let imp = 0;
+    let up = 0;
+    for (const r of allRows) {
+      if (r.category === "scan") scan++;
+      else if (r.category === "import") imp++;
+      else up++;
+    }
+    return { all: allRows.length, scan, import: imp, upkeep: up };
+  }, [allRows]);
+
+  const visibleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allRows.filter((r) => {
+      if (category !== "all" && r.category !== category) return false;
+      if (q) {
+        const hay = `${r.typeLabel} ${r.title} ${r.summary}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allRows, category, search]);
 
   const cancelJob = async (id: number) => {
     try {
@@ -109,38 +219,81 @@ export function ActivityView({
   };
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto p-4 gap-4 max-w-4xl">
-      {/* Header actions */}
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="font-display text-base font-bold text-ink">Activity</h1>
-          <p className="text-[12.5px] text-ink-3">Library scans, imports, upkeep fills, and audits.</p>
+    <div className="flex h-full flex-col overflow-hidden">
+      {/* Top workstation toolbar */}
+      <div className="shrink-0 border-b border-line bg-panel px-4 py-2.5 flex flex-wrap items-center gap-2">
+        <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
+          {(
+            [
+              ["all", `All (${counts.all})`],
+              ["scan", `Scans (${counts.scan})`],
+              ["import", `Imports (${counts.import})`],
+              ["upkeep", `Upkeep (${counts.upkeep})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setCategory(id)}
+              className={cx(
+                "h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer tabular-nums",
+                category === id ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
+              )}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        {onTriggerScan && (
-          <Button size="sm" variant="secondary" disabled={runningScans.length > 0} onClick={onTriggerScan}>
-            <RefreshCw className={cx("h-3.5 w-3.5", runningScans.length > 0 && "animate-spin")} />
-            {runningScans.length > 0 ? "Scanning…" : "Scan libraries"}
-          </Button>
+
+        <label className="relative flex items-center flex-1 min-w-[180px] max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter activity…"
+            className="h-7 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-3 outline-none focus:border-accent"
+          />
+        </label>
+
+        {runningCount > 0 && (
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-accent/35 bg-accent-soft px-2.5 h-7 text-[12px] font-medium text-accent tabular-nums">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            {runningCount} active
+          </span>
         )}
+
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button size="sm" variant="ghost" onClick={onReload}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Refresh
+          </Button>
+          {onTriggerScan && (
+            <Button size="sm" variant="secondary" disabled={runningScans.length > 0} onClick={onTriggerScan}>
+              <FolderSearch className={cx("h-3.5 w-3.5", runningScans.length > 0 && "animate-pulse")} />
+              {runningScans.length > 0 ? "Scanning…" : "Scan libraries"}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Running section */}
-      {hasRunning && (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
+      {/* Running jobs strip */}
+      {runningCount > 0 && (
+        <div className="shrink-0 border-b border-line bg-rail divide-y divide-line">
+          <div className="px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
             Running Now
-          </h2>
+          </div>
 
           {runningScans.map((s) => (
-            <div key={`scan-${s.libraryId}`} className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
+            <div key={`scan-${s.libraryId}`} className="px-4 py-2.5 flex items-center gap-4">
+              <div className="flex items-center gap-2 w-52 shrink-0 min-w-0">
+                <FolderSearch className="h-3.5 w-3.5 text-accent shrink-0" />
+                <span className="truncate text-xs font-semibold text-ink">
+                  {libName(s.libraryId)}
+                  {s.message === "incremental" ? " (inc.)" : ""}
+                </span>
+              </div>
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 text-xs font-semibold text-ink mb-1.5">
-                  <FolderSearch className="h-3.5 w-3.5 text-accent shrink-0" />
-                  <span>
-                    Scanning {libName(s.libraryId)}
-                    {s.message === "incremental" ? " (incremental)" : ""}
-                  </span>
-                </div>
                 <ProgressBar
                   label={
                     s.filesSeen > 0 || s.mediaFound > 0
@@ -154,20 +307,20 @@ export function ActivityView({
           ))}
 
           {auditRunning && (
-            <div className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
+            <div className="px-4 py-2.5 flex items-center gap-4">
+              <div className="w-52 shrink-0 text-xs font-semibold text-ink">Library health audit</div>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold text-ink mb-1.5">Library health audit</div>
                 <ProgressBar label="Checking NFOs, artwork, trailers, and actor portraits…" indeterminate />
               </div>
             </div>
           )}
 
           {(scanningHygiene || applyingHygiene) && (
-            <div className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
+            <div className="px-4 py-2.5 flex items-center gap-4">
+              <div className="w-52 shrink-0 text-xs font-semibold text-ink">
+                {applyingHygiene ? "NFO Hygiene cleanup" : "NFO Hygiene scan"}
+              </div>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold text-ink mb-1.5">
-                  {applyingHygiene ? "NFO Hygiene cleanup" : "NFO Hygiene scan"}
-                </div>
                 <ProgressBar
                   label={
                     applyingHygiene
@@ -181,11 +334,11 @@ export function ActivityView({
           )}
 
           {activeUpkeep && (
-            <div className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
+            <div className="px-4 py-2.5 flex items-center gap-4">
+              <div className="w-52 shrink-0 truncate text-xs font-semibold text-ink">
+                {upkeepKindLabel(activeUpkeep)}
+              </div>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold text-ink mb-1.5">
-                  {upkeepKindLabel(activeUpkeep)}
-                </div>
                 <ProgressBar
                   label={`${activeUpkeep.stage || "Working"}${activeUpkeep.current ? ` · ${activeUpkeep.current}` : ""}`}
                   done={activeUpkeep.done}
@@ -201,9 +354,9 @@ export function ActivityView({
           )}
 
           {activeJobs.map((j) => (
-            <div key={j.id} className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
+            <div key={j.id} className="px-4 py-2.5 flex items-center gap-4">
+              <div className="w-52 shrink-0 truncate text-xs font-semibold text-ink">{j.title}</div>
               <div className="flex-1 min-w-0">
-                <div className="text-xs font-semibold text-ink mb-1.5">{j.title}</div>
                 <ProgressBar
                   label={j.stage || j.status}
                   done={Math.round(j.progress * 100)}
@@ -211,122 +364,107 @@ export function ActivityView({
                   indeterminate={j.status === "queued"}
                 />
               </div>
-              <Button size="xs" variant="danger" onClick={() => cancelJob(j.id)}>
+              <Button size="xs" variant="danger" onClick={() => void cancelJob(j.id)}>
                 Cancel
               </Button>
             </div>
           ))}
-        </section>
+        </div>
       )}
 
-      {/* Completed history */}
-      <section className="flex flex-col gap-2">
-        <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
-          Recent Activity
-        </h2>
+      {/* Full-bleed Activity log table */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {visibleRows.length > 0 && (
+          <div
+            className="shrink-0 grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
+            style={{ gridTemplateColumns: "24px 86px minmax(160px,1fr) minmax(220px,2fr) 110px 76px" }}
+          >
+            <div />
+            <div>Type</div>
+            <div>Task</div>
+            <div>Summary</div>
+            <div className="text-right">Finished</div>
+            <div className="text-right">Action</div>
+          </div>
+        )}
 
-        {!hasHistory ? (
-          <div className="rounded-xl border border-line bg-surface">
+        <div className="flex-1 overflow-y-auto divide-y divide-line/60">
+          {visibleRows.length === 0 ? (
             <EmptyBox
               icon={<Activity className="h-7 w-7" />}
-              title="No recent activity"
-              subtitle="Library scans, imports, upkeep runs, and ratings updates appear here."
+              title={allRows.length === 0 ? "No recent activity" : "No matching activity"}
+              subtitle={
+                allRows.length === 0
+                  ? "Library scans, imports, upkeep runs, and ratings updates appear here."
+                  : "Try switching the category filter or clearing your search."
+              }
             />
-          </div>
-        ) : (
-          <div className="divide-y divide-line rounded-xl border border-line bg-surface">
-            {doneScans.map((s) => {
-              const failed = s.status === "failed";
-              return (
-                <div key={`scan-done-${s.libraryId}`} className="flex items-start justify-between gap-3 px-4 py-3">
-                  <div className="flex items-start gap-2 min-w-0">
-                    {failed ? (
-                      <AlertCircle className="mt-0.5 h-4 w-4 text-danger shrink-0" />
-                    ) : s.errors > 0 ? (
-                      <AlertCircle className="mt-0.5 h-4 w-4 text-warn shrink-0" />
+          ) : (
+            visibleRows.map((row) => (
+              <div key={row.key} className="hover:bg-surface/60 transition-colors">
+                <div
+                  style={{ gridTemplateColumns: "24px 86px minmax(160px,1fr) minmax(220px,2fr) 110px 76px" }}
+                  className="grid items-center gap-3 px-4 py-2.5 text-[12.5px]"
+                >
+                  <div className="flex items-center justify-center">
+                    {row.status === "error" ? (
+                      <AlertCircle className="h-4 w-4 text-danger" />
+                    ) : row.status === "warn" ? (
+                      <AlertCircle className="h-4 w-4 text-warn" />
                     ) : (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 text-ok shrink-0" />
+                      <CheckCircle2 className="h-4 w-4 text-ok" />
                     )}
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-ink">
-                        Library scan · {libName(s.libraryId)}
-                        {s.message === "incremental" ? " (incremental)" : ""}
-                      </div>
-                      <div className={cx("text-xs", failed ? "text-danger" : "text-ink-2")}>
-                        {formatScanSummary(s)}
-                      </div>
-                    </div>
                   </div>
-                  <span className="text-[12.5px] text-ink-3 shrink-0">
-                    {formatRelTime(s.finishedAt || s.startedAt)}
-                  </span>
-                </div>
-              );
-            })}
 
-            {upkeepHistory.map((t) => (
-              <div key={`u-${t.id}`} className="flex flex-col gap-1.5 px-4 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {t.error || t.failed > 0 ? (
-                      <AlertCircle className="h-4 w-4 text-warn shrink-0" />
-                    ) : (
-                      <CheckCircle2 className="h-4 w-4 text-ok shrink-0" />
-                    )}
-                    <span className="text-xs font-semibold text-ink">
-                      {upkeepKindLabel(t)}
+                  <div>
+                    <span className="inline-flex rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-ink-2">
+                      {row.typeLabel}
                     </span>
                   </div>
-                  <span className="text-[12.5px] text-ink-3">{formatRelTime(t.finishedAt)}</span>
+
+                  <div className="truncate font-medium text-ink" title={row.title}>
+                    {row.title}
+                  </div>
+
+                  <div
+                    className={cx(
+                      "truncate tabular-nums",
+                      row.status === "error" ? "text-danger" : "text-ink-2",
+                    )}
+                    title={row.summary}
+                  >
+                    {row.summary}
+                  </div>
+
+                  <div className="text-right text-[12px] text-ink-3 tabular-nums">
+                    {formatRelTime(row.finishedAt)}
+                  </div>
+
+                  <div className="flex justify-end">
+                    {row.retryReleaseId ? (
+                      <Button size="xs" variant="secondary" onClick={() => void retryJob(row.retryReleaseId!)}>
+                        <RotateCcw className="h-3 w-3" />
+                        Retry
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
-                <div className="pl-6 text-xs text-ink-2">{formatUpkeepResult(t)}</div>
-                {(t.issues?.length || 0) > 0 && (
-                  <div className="ml-6 mt-1 rounded-md border border-line bg-panel px-2.5 py-1.5 text-[12.5px] text-ink-3 space-y-0.5">
-                    {t.issues!.map((iss, idx) => (
-                      <div key={idx}>
-                        <span className="text-ink-2 font-medium">{iss.title}:</span> {iss.message}
+
+                {row.details && row.details.length > 0 && (
+                  <div className="mx-4 mb-2.5 ml-10 rounded-md border border-line bg-panel px-3 py-1.5 text-[12px] space-y-0.5">
+                    {row.details.map((d, idx) => (
+                      <div key={idx} className={d.tone === "warn" ? "text-warn" : "text-ink-3"}>
+                        {d.label && <span className="font-medium text-ink-2 mr-1.5">{d.label}:</span>}
+                        {d.text}
                       </div>
                     ))}
                   </div>
                 )}
               </div>
-            ))}
-
-            {doneJobs.map((j) => {
-              const failed = j.status === "failed";
-              return (
-                <div key={`j-${j.id}`} className="flex items-start justify-between gap-3 px-4 py-3">
-                  <div className="flex items-start gap-2 min-w-0">
-                    {failed ? (
-                      <AlertCircle className="mt-0.5 h-4 w-4 text-danger shrink-0" />
-                    ) : (
-                      <CheckCircle2 className="mt-0.5 h-4 w-4 text-ok shrink-0" />
-                    )}
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-ink">{j.title}</div>
-                      <div className={cx("text-xs", failed ? "text-danger" : "text-ink-2")}>
-                        {failed ? j.error || "Import failed" : `Imported (${j.filesDone} files)`}
-                      </div>
-                      {(j.warnings?.length || 0) > 0 && (
-                        <div className="mt-1 text-[12.5px] text-warn">{j.warnings!.join(" · ")}</div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[12.5px] text-ink-3">{formatRelTime(j.finishedAt)}</span>
-                    {failed && (
-                      <Button size="xs" variant="secondary" onClick={() => retryJob(j.releaseId)}>
-                        <RotateCcw className="h-3 w-3" />
-                        Retry
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+            ))
+          )}
+        </div>
+      </div>
     </div>
   );
 }

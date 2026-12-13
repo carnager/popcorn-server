@@ -27,7 +27,7 @@ import type {
   BrowseResponse,
   User,
 } from "../lib/types";
-import { Button, Pill } from "../components/ui";
+import { Button } from "../components/ui";
 import { useToast } from "../components/Toast";
 
 export type SettingsSection = "libraries" | "integrations" | "transcode" | "scanner" | "users" | "apps";
@@ -124,27 +124,33 @@ export function SettingsView({
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      {/* Top sub-nav bar */}
+      {/* Top workstation sub-nav bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2.5 shrink-0">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex flex-wrap rounded-md border border-line bg-surface p-0.5">
           {sections.map((s) => (
-            <Pill key={s.id} active={section === s.id} onClick={() => setSection(s.id)}>
-              <span className="inline-flex items-center gap-1.5">
-                {s.icon}
-                {s.label}
-              </span>
-            </Pill>
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setSection(s.id)}
+              className={cx(
+                "inline-flex items-center gap-1.5 h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                section === s.id ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
+              )}
+            >
+              {s.icon}
+              <span>{s.label}</span>
+            </button>
           ))}
         </div>
-        <Button size="xs" variant="ghost" loading={loading} onClick={() => void loadAll()}>
-          <RefreshCw className="h-3 w-3" />
+        <Button size="sm" variant="ghost" loading={loading} onClick={() => void loadAll()}>
+          <RefreshCw className="h-3.5 w-3.5" />
           Refresh
         </Button>
       </div>
 
       {/* Main settings scroll area */}
-      <div className="flex-1 overflow-y-auto p-5">
-        <div className="mx-auto max-w-4xl flex flex-col gap-5">
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="mx-auto max-w-5xl flex flex-col gap-5">
           {section === "libraries" && (
             <LibrariesPanel
               data={libsResp}
@@ -214,6 +220,7 @@ function LibrariesPanel({
   const [path, setPath] = useState("");
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [scanningLibId, setScanningLibId] = useState<string | null>(null);
 
   const [actorsDir, setActorsDir] = useState(settings?.actorsDir || "");
   const [savingActorsDir, setSavingActorsDir] = useState(false);
@@ -320,15 +327,23 @@ function LibrariesPanel({
     }
   };
 
-  const triggerScan = async () => {
-    setScanning(true);
+  const triggerScan = async (lib?: AdminLibrary) => {
+    if (lib) {
+      setScanningLibId(lib.id);
+    } else {
+      setScanning(true);
+    }
     try {
-      await api("/api/scan", { method: "POST" });
-      toast("Library scan started", "ok");
+      await api(lib ? `/api/scan?libraryId=${encodeURIComponent(lib.id)}` : "/api/scan", { method: "POST" });
+      toast(lib ? `Scan started for ${lib.name}` : "Library scan started", "ok");
     } catch (e) {
       toast((e as Error).message, "error");
     } finally {
-      setScanning(false);
+      if (lib) {
+        setScanningLibId(null);
+      } else {
+        setScanning(false);
+      }
     }
   };
 
@@ -353,212 +368,244 @@ function LibrariesPanel({
         </Button>
       </div>
 
-      {/* Existing libraries */}
-      <div className="rounded-xl border border-line bg-surface divide-y divide-line overflow-hidden">
-        {libs.length === 0 ? (
-          <div className="p-6 text-center text-xs text-ink-3">No libraries configured yet. Add one below.</div>
-        ) : (
-          libs.map((lib) => {
-            const isEditing = editingId === lib.id;
-            return (
-              <div key={lib.id} className="p-3.5 flex flex-col gap-2.5">
-                {isEditing ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                    <label className="sm:col-span-3 flex flex-col gap-1">
-                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Name</span>
-                      <input
-                        value={editForm.name}
-                        onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))}
-                        className={inputCls}
-                      />
-                    </label>
-                    <label className="sm:col-span-2 flex flex-col gap-1">
-                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
-                      <select
-                        value={editForm.type}
-                        onChange={(e) => setEditForm((p) => ({ ...p, type: e.target.value }))}
-                        className={inputCls}
-                      >
-                        <option value="movies">Movies</option>
-                        <option value="tv">TV Shows</option>
-                      </select>
-                    </label>
-                    <label className="sm:col-span-5 flex flex-col gap-1">
-                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Folder path</span>
-                      <div className="flex gap-1.5">
+      {/* Existing libraries table */}
+      <div className="rounded-lg border border-line bg-surface overflow-hidden">
+        {libs.length > 0 && (
+          <div
+            className="hidden md:grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
+            style={{ gridTemplateColumns: "minmax(150px,1.1fr) 88px minmax(180px,1.6fr) 76px 90px 168px" }}
+          >
+            <div>Library</div>
+            <div>Type</div>
+            <div>Folder Path</div>
+            <div className="text-right">Indexed</div>
+            <div>Status</div>
+            <div className="text-right">Actions</div>
+          </div>
+        )}
+        <div className="divide-y divide-line">
+          {libs.length === 0 ? (
+            <div className="p-6 text-center text-xs text-ink-3">No libraries configured yet. Add one below.</div>
+          ) : (
+            libs.map((lib) => {
+              const isEditing = editingId === lib.id;
+              return (
+                <div key={lib.id} className="px-4 py-2.5">
+                  {isEditing ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end py-1">
+                      <label className="sm:col-span-3 flex flex-col gap-1">
+                        <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Name</span>
                         <input
-                          value={editForm.path}
-                          onChange={(e) => setEditForm((p) => ({ ...p, path: e.target.value }))}
-                          className={cx(inputCls, "font-mono")}
+                          value={editForm.name}
+                          onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))}
+                          className={inputCls}
                         />
-                        <Button size="xs" variant="secondary" onClick={() => void openBrowser("edit", editForm.path)}>
-                          <FolderOpen className="h-3.5 w-3.5" />
+                      </label>
+                      <label className="sm:col-span-2 flex flex-col gap-1">
+                        <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
+                        <select
+                          value={editForm.type}
+                          onChange={(e) => setEditForm((p) => ({ ...p, type: e.target.value }))}
+                          className={inputCls}
+                        >
+                          <option value="movies">Movies</option>
+                          <option value="tv">TV Shows</option>
+                        </select>
+                      </label>
+                      <label className="sm:col-span-5 flex flex-col gap-1">
+                        <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Folder path</span>
+                        <div className="flex gap-1.5">
+                          <input
+                            value={editForm.path}
+                            onChange={(e) => setEditForm((p) => ({ ...p, path: e.target.value }))}
+                            className={cx(inputCls, "font-mono")}
+                          />
+                          <Button size="xs" variant="secondary" onClick={() => void openBrowser("edit", editForm.path)}>
+                            <FolderOpen className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </label>
+                      <div className="sm:col-span-2 flex items-center justify-end gap-1.5">
+                        <Button size="xs" variant="ghost" onClick={() => setEditingId(null)}>
+                          Cancel
+                        </Button>
+                        <Button size="xs" variant="primary" loading={saving} onClick={() => void saveEdit(lib.id)}>
+                          Save
                         </Button>
                       </div>
-                    </label>
-                    <div className="sm:col-span-2 flex items-center justify-end gap-1.5">
-                      <Button size="xs" variant="ghost" onClick={() => setEditingId(null)}>
-                        Cancel
-                      </Button>
-                      <Button size="xs" variant="primary" loading={saving} onClick={() => void saveEdit(lib.id)}>
-                        Save
-                      </Button>
                     </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm text-ink">{lib.name}</span>
-                        <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[11.5px] font-semibold uppercase text-ink-2">
+                  ) : (
+                    <div
+                      className="grid grid-cols-1 md:grid-cols-[minmax(150px,1.1fr)_88px_minmax(180px,1.6fr)_76px_90px_168px] items-center gap-2 md:gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate font-semibold text-[13px] text-ink">{lib.name}</div>
+                        <div className="font-mono text-[11px] text-ink-3 truncate">{lib.id}</div>
+                      </div>
+                      <div>
+                        <span className="inline-flex rounded border border-line bg-panel px-1.5 py-0.5 text-[11px] font-semibold uppercase text-ink-2">
                           {lib.type === "tv" ? "TV Shows" : "Movies"}
                         </span>
-                        <span className="font-mono text-[11.5px] text-ink-3">id: {lib.id}</span>
+                      </div>
+                      <div className="truncate font-mono text-[12px] text-ink-2" title={lib.path}>
+                        {lib.path}
+                      </div>
+                      <div className="md:text-right text-[12.5px] text-ink-2 tabular-nums">
+                        {lib.itemCount.toLocaleString()}
+                      </div>
+                      <div>
                         <span
                           className={cx(
-                            "rounded px-1.5 py-0.5 text-[11.5px] font-medium",
+                            "inline-flex rounded px-1.5 py-0.5 text-[11px] font-medium",
                             lib.exists ? "bg-ok/12 text-ok" : "bg-danger/15 text-danger",
                           )}
                         >
-                          {lib.exists ? "Online" : "Path not found"}
+                          {lib.exists ? "Online" : "Missing"}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-3">
-                        <span className="font-mono truncate">{lib.path}</span>
-                        <span>·</span>
-                        <span className="tabular-nums">{lib.itemCount.toLocaleString()} indexed files</span>
-                      </div>
-                    </div>
-                    {!locked && (
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center md:justify-end gap-1 shrink-0">
                         <Button
                           size="xs"
-                          variant="secondary"
-                          onClick={() => {
-                            setEditingId(lib.id);
-                            setEditForm({ name: lib.name, path: lib.path, type: lib.type });
-                          }}
+                          variant="ghost"
+                          loading={scanningLibId === lib.id}
+                          onClick={() => void triggerScan(lib)}
+                          title={`Scan ${lib.name}`}
                         >
-                          Edit
+                          <RefreshCw className="h-3 w-3" />
+                          Scan
                         </Button>
-                        <Button size="xs" variant="danger" onClick={() => void removeLibrary(lib)}>
-                          <Trash2 className="h-3 w-3" />
-                        </Button>
+                        {!locked && (
+                          <>
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              onClick={() => {
+                                setEditingId(lib.id);
+                                setEditForm({ name: lib.name, path: lib.path, type: lib.type });
+                              }}
+                            >
+                              Edit
+                            </Button>
+                            <Button size="xs" variant="danger" onClick={() => void removeLibrary(lib)} title={`Remove ${lib.name}`}>
+                              <Trash2 className="h-3 w-3" />
+                            </Button>
+                          </>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
       </div>
 
-      {/* Add Library Card */}
+      {/* Add Library Panel */}
       {!locked && (
-        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
-          <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+        <div className="rounded-lg border border-line bg-surface overflow-hidden">
+          <div className="border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
             <Plus className="h-3.5 w-3.5 text-accent" />
             Add Library
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-            <label className="sm:col-span-3 flex flex-col gap-1">
-              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Kids Movies"
-                className={inputCls}
-              />
-            </label>
-            <label className="sm:col-span-2 flex flex-col gap-1">
-              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">ID (optional)</span>
-              <input
-                value={id}
-                onChange={(e) => setId(e.target.value)}
-                placeholder="auto"
-                className={cx(inputCls, "font-mono")}
-              />
-            </label>
-            <label className="sm:col-span-2 flex flex-col gap-1">
-              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
-              <select
-                value={type}
-                onChange={(e) => setType(e.target.value as "movies" | "tv")}
-                className={inputCls}
-              >
-                <option value="movies">Movies</option>
-                <option value="tv">TV Shows</option>
-              </select>
-            </label>
-            <label className="sm:col-span-5 flex flex-col gap-1">
-              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Server Folder Path</span>
-              <div className="flex gap-1.5">
+          <div className="p-4 flex flex-col gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+              <label className="sm:col-span-3 flex flex-col gap-1">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
                 <input
-                  value={path}
-                  onChange={(e) => setPath(e.target.value)}
-                  placeholder="/mnt/nas/Videos/Kids"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Kids Movies"
+                  className={inputCls}
+                />
+              </label>
+              <label className="sm:col-span-2 flex flex-col gap-1">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">ID (optional)</span>
+                <input
+                  value={id}
+                  onChange={(e) => setId(e.target.value)}
+                  placeholder="auto"
                   className={cx(inputCls, "font-mono")}
                 />
-                <Button size="xs" variant="secondary" onClick={() => void openBrowser("new", path)}>
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  Browse
-                </Button>
-              </div>
-            </label>
-          </div>
-          <div className="flex justify-end">
-            <Button size="sm" variant="primary" loading={saving} onClick={() => void addLibrary()}>
-              <Plus className="h-3.5 w-3.5" />
-              Add Library
-            </Button>
+              </label>
+              <label className="sm:col-span-2 flex flex-col gap-1">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
+                <select
+                  value={type}
+                  onChange={(e) => setType(e.target.value as "movies" | "tv")}
+                  className={inputCls}
+                >
+                  <option value="movies">Movies</option>
+                  <option value="tv">TV Shows</option>
+                </select>
+              </label>
+              <label className="sm:col-span-5 flex flex-col gap-1">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Server Folder Path</span>
+                <div className="flex gap-1.5">
+                  <input
+                    value={path}
+                    onChange={(e) => setPath(e.target.value)}
+                    placeholder="/mnt/nas/Videos/Kids"
+                    className={cx(inputCls, "font-mono")}
+                  />
+                  <Button size="xs" variant="secondary" onClick={() => void openBrowser("new", path)}>
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Browse
+                  </Button>
+                </div>
+              </label>
+            </div>
+            <div className="flex justify-end">
+              <Button size="sm" variant="primary" loading={saving} onClick={() => void addLibrary()}>
+                <Plus className="h-3.5 w-3.5" />
+                Add Library
+              </Button>
+            </div>
           </div>
         </div>
       )}
 
       {/* Shared Actors Folder */}
       {settings && (
-        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
-                Shared Actor Portraits Folder
-                <EnvLockBadge locked={settings.lockedByEnv?.actorsDir} />
-              </div>
-              <p className="text-[12.5px] text-ink-3 mt-0.5">
-                Single shared folder for actor portraits across all Movies &amp; TV Shows (e.g.{" "}
-                <span className="font-mono">/mnt/nas/Videos/.actors</span>). Leave empty to use{" "}
-                <span className="font-mono">{settings.effectiveActorsDir || "actors/"}</span>.
-              </p>
-            </div>
+        <div className="rounded-lg border border-line bg-surface overflow-hidden">
+          <div className="border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            Shared Actor Portraits Folder
+            <EnvLockBadge locked={settings.lockedByEnv?.actorsDir} />
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              disabled={settings.lockedByEnv?.actorsDir}
-              value={actorsDir}
-              onChange={(e) => setActorsDir(e.target.value)}
-              placeholder={settings.effectiveActorsDir || "/mnt/nas/Videos/.actors"}
-              className={cx(inputCls, "font-mono flex-1 min-w-[220px]")}
-            />
-            <Button
-              size="xs"
-              variant="secondary"
-              disabled={settings.lockedByEnv?.actorsDir}
-              onClick={() => void openBrowser("actors", actorsDir || settings.effectiveActorsDir)}
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-              Browse
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={settings.lockedByEnv?.actorsDir}
-              loading={savingActorsDir}
-              onClick={() => void saveActorsDir()}
-            >
-              <Save className="h-3.5 w-3.5" />
-              Save
-            </Button>
+          <div className="p-4 flex flex-col gap-2.5">
+            <p className="text-[12.5px] text-ink-3">
+              Single shared folder for actor portraits across all Movies &amp; TV Shows (e.g.{" "}
+              <span className="font-mono">/mnt/nas/Videos/.actors</span>). Leave empty to use{" "}
+              <span className="font-mono">{settings.effectiveActorsDir || "actors/"}</span>.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                disabled={settings.lockedByEnv?.actorsDir}
+                value={actorsDir}
+                onChange={(e) => setActorsDir(e.target.value)}
+                placeholder={settings.effectiveActorsDir || "/mnt/nas/Videos/.actors"}
+                className={cx(inputCls, "font-mono flex-1 min-w-[220px]")}
+              />
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={settings.lockedByEnv?.actorsDir}
+                onClick={() => void openBrowser("actors", actorsDir || settings.effectiveActorsDir)}
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                Browse
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={settings.lockedByEnv?.actorsDir}
+                loading={savingActorsDir}
+                onClick={() => void saveActorsDir()}
+              >
+                <Save className="h-3.5 w-3.5" />
+                Save
+              </Button>
+            </div>
           </div>
         </div>
       )}
@@ -730,7 +777,7 @@ function IntegrationsPanel({
       </div>
 
       {/* TMDb */}
-      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
         <div className="flex items-center justify-between">
           <div>
             <div className="text-xs font-semibold text-ink">The Movie Database (TMDb)</div>
@@ -808,7 +855,7 @@ function IntegrationsPanel({
 
       {/* Fanart & OMDb */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-2.5">
+        <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
               Fanart.tv
@@ -846,7 +893,7 @@ function IntegrationsPanel({
           <TestResultChip result={results.fanart} />
         </div>
 
-        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-2.5">
+        <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
               OMDb
@@ -886,7 +933,7 @@ function IntegrationsPanel({
       </div>
 
       {/* Trakt */}
-      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
         <div>
           <div className="text-xs font-semibold text-ink">Trakt App Credentials</div>
           <div className="text-[12.5px] text-ink-3">
@@ -1076,7 +1123,7 @@ function TranscodePanel({
         <p className="text-xs text-ink-3">Applied live to new transcodes, media probes, trailer/theme downloads, and logs.</p>
       </div>
 
-      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="flex flex-col gap-1">
             <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
@@ -1255,7 +1302,7 @@ function TranscodePanel({
       </div>
 
       {/* Bootstrap read-only info */}
-      <div className="rounded-xl border border-line bg-panel p-3.5 text-[12.5px] text-ink-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <div className="rounded-lg border border-line bg-panel p-3.5 text-[12.5px] text-ink-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
           <div className="text-[11.5px] uppercase tracking-wider text-ink-3">Listen Address</div>
           <div className="font-mono text-ink-2 mt-0.5">{settings.listen}</div>
@@ -1338,7 +1385,7 @@ function ScannerPanel({
         </p>
       </div>
 
-      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-4">
+      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-4">
         <div className="flex flex-col gap-3">
           <label className="flex items-start gap-2.5 cursor-pointer">
             <input
@@ -1611,60 +1658,64 @@ function UsersPanel({
 
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
         {/* User list */}
-        <div className="md:col-span-4 rounded-xl border border-line bg-surface p-2 flex flex-col gap-1 self-start">
-          {users.map((u) => (
+        <div className="md:col-span-4 rounded-lg border border-line bg-surface overflow-hidden self-start">
+          <div className="border-b border-line bg-rail px-3.5 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center justify-between">
+            <span>Accounts ({users.length})</span>
             <button
-              key={u.id}
               type="button"
-              onClick={() => setSelected(u.id)}
-              className={cx(
-                "flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer",
-                selected === u.id ? "bg-accent-soft text-accent" : "text-ink hover:bg-surface-2",
-              )}
+              onClick={() => {
+                setSelected("new");
+                setNewAllowed(libraries.map((l) => l.id));
+              }}
+              className="inline-flex items-center gap-1 text-accent hover:underline font-medium normal-case tracking-normal cursor-pointer"
             >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-[12.5px] font-bold text-ink-2">
-                  {u.avatar ? (
-                    <img
-                      src={`/api/users/${u.id}/avatar?v=${encodeURIComponent(u.avatar)}`}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    (u.displayName || u.username || "?").slice(0, 1).toUpperCase()
-                  )}
-                </span>
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold truncate">{u.displayName || u.username}</div>
-                  <div className="text-[11.5px] text-ink-3 truncate">
-                    {u.username} · {u.isAdmin ? "Admin" : u.restrictLibraries ? `${u.allowedLibraries?.length || 0} libs` : "All libs"}
-                    {u.disabled ? " · Disabled" : ""}
+              <Plus className="h-3 w-3" />
+              New
+            </button>
+          </div>
+          <div className="divide-y divide-line/60">
+            {users.map((u) => (
+              <button
+                key={u.id}
+                type="button"
+                onClick={() => setSelected(u.id)}
+                className={cx(
+                  "flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition-colors cursor-pointer",
+                  selected === u.id
+                    ? "bg-accent-soft/80 text-accent shadow-[inset_2px_0_0_0_var(--color-accent)]"
+                    : "text-ink hover:bg-surface-2/60",
+                )}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-[12px] font-bold text-ink-2">
+                    {u.avatar ? (
+                      <img
+                        src={`/api/users/${u.id}/avatar?v=${encodeURIComponent(u.avatar)}`}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      (u.displayName || u.username || "?").slice(0, 1).toUpperCase()
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">{u.displayName || u.username}</div>
+                    <div className="text-[11.5px] text-ink-3 truncate">
+                      {u.username} · {u.isAdmin ? "Admin" : u.restrictLibraries ? `${u.allowedLibraries?.length || 0} libs` : "All libs"}
+                      {u.disabled ? " · Disabled" : ""}
+                    </div>
                   </div>
                 </div>
-              </div>
-              {u.id === me.id && (
-                <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold text-ink-2">You</span>
-              )}
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => {
-              setSelected("new");
-              setNewAllowed(libraries.map((l) => l.id));
-            }}
-            className={cx(
-              "mt-1 flex items-center gap-1.5 rounded-lg border border-dashed border-line-strong px-3 py-2 text-xs font-medium cursor-pointer",
-              selected === "new" ? "border-accent bg-accent-soft text-accent" : "text-ink-2 hover:text-ink",
-            )}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New user
-          </button>
+                {u.id === me.id && (
+                  <span className="rounded border border-line bg-panel px-1.5 py-0 text-[11px] font-semibold text-ink-2">You</span>
+                )}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* User form */}
-        <div className="md:col-span-8 rounded-xl border border-line bg-surface p-4 flex flex-col gap-4">
+        <div className="md:col-span-8 rounded-lg border border-line bg-surface p-4 flex flex-col gap-4">
           {selected === "new" ? (
             <>
               <div className="text-sm font-semibold text-ink">Create New User</div>
@@ -1989,7 +2040,7 @@ function AppBuildCard({
   };
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+    <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="text-sm font-semibold text-ink">{title}</div>
