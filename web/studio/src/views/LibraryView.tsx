@@ -717,7 +717,7 @@ export function LibraryView({
               size="xs"
               variant="secondary"
               loading={batchBusy}
-              onClick={() => batchRescrape(["metadata", "cast", "ratings", "ids"])}
+              onClick={() => batchRescrape(["metadata", "episodes", "cast", "ratings", "ids"])}
             >
               Full re-scrape
             </Button>

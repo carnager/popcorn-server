@@ -219,17 +219,16 @@ func patchXMLSingleTag(doc, rootTag, tag, value string) string {
 	if strings.Contains(doc, "\r\n") {
 		eol = "\r\n"
 	}
-	// Match both <tag>...</tag> and self-closing <tag/>
-	re := regexp.MustCompile(`(?s)([ \t]*)<` + regexp.QuoteMeta(tag) + `\b[^>]*>(?:.*?</` + regexp.QuoteMeta(tag) + `>)|([ \t]*)<` + regexp.QuoteMeta(tag) + `\b[^>]*/>`)
+	// Match both self-closing <tag/> and <tag>...</tag>
+	re := regexp.MustCompile(`(?s)<` + regexp.QuoteMeta(tag) + `\b[^/>]*/>|<` + regexp.QuoteMeta(tag) + `\b[^>]*>.*?</` + regexp.QuoteMeta(tag) + `>`)
 	if loc := re.FindStringIndex(doc); loc != nil {
-		// Find leading indent of that line
 		lineStart := strings.LastIndexByte(doc[:loc[0]], '\n') + 1
-		indent := doc[lineStart:loc[0]]
-		if strings.TrimSpace(indent) != "" {
-			indent = "  "
-		}
+		prefix := doc[lineStart:loc[0]]
+		ownLine := strings.TrimSpace(prefix) == ""
 		if value == "" {
-			// Remove the entire line if empty
+			if !ownLine {
+				return doc[:loc[0]] + doc[loc[1]:]
+			}
 			end := loc[1]
 			if end < len(doc) && doc[end] == '\r' {
 				end++
@@ -239,7 +238,10 @@ func patchXMLSingleTag(doc, rootTag, tag, value string) string {
 			}
 			return doc[:lineStart] + doc[end:]
 		}
-		replacement := indent + "<" + tag + ">" + xmlEscapeText(value) + "</" + tag + ">"
+		if !ownLine {
+			return doc[:loc[0]] + "<" + tag + ">" + xmlEscapeText(value) + "</" + tag + ">" + doc[loc[1]:]
+		}
+		replacement := prefix + "<" + tag + ">" + xmlEscapeText(value) + "</" + tag + ">"
 		return doc[:lineStart] + replacement + doc[loc[1]:]
 	}
 	if value == "" {

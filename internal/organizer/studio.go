@@ -3,6 +3,7 @@ package organizer
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"net/url"
@@ -880,14 +881,22 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 			rel, _ := filepath.Rel(t.dir, ep.Path)
 			epStem := stem(ep.Path)
 			epDir := filepath.Dir(ep.Path)
+			epNFO := nfoFor(ep.Path)
+			hasEpNFO := fileExists(epNFO)
+			epTitle := ep.EpisodeTitle
+			if hasEpNFO {
+				if nfoTitle := readEpisodeNFOTitle(epNFO); nfoTitle != "" {
+					epTitle = nfoTitle
+				}
+			}
 			sec.Episodes = append(sec.Episodes, StudioEpisode{
 				ID:         ep.ID,
 				Season:     ep.SeasonNumber,
 				Episode:    ep.EpisodeNumber,
-				Title:      ep.EpisodeTitle,
+				Title:      epTitle,
 				File:       filepath.Base(ep.Path),
 				RelPath:    filepath.ToSlash(rel),
-				HasNFO:     fileExists(nfoFor(ep.Path)),
+				HasNFO:     hasEpNFO,
 				HasThumb:   anyImage(epDir, epStem+"-thumb", epStem),
 				Width:      ep.Width,
 				Height:     ep.Height,
@@ -1138,7 +1147,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 		sec[strings.ToLower(strings.TrimSpace(x))] = true
 	}
 	if len(sec) == 0 {
-		sec["metadata"], sec["cast"], sec["ratings"], sec["ids"] = true, true, true, true
+		sec["metadata"], sec["cast"], sec["ratings"], sec["ids"], sec["episodes"] = true, true, true, true, true
 	}
 
 	existingBytes, _ := os.ReadFile(t.nfo)
@@ -1239,7 +1248,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			if err := writeAtomicFile(t.nfo, data); err != nil {
 				return StudioTitleDetail{}, err
 			}
-		} else {
+		} else if sec["metadata"] || sec["ids"] || sec["ratings"] || sec["cast"] {
 			doc := existing
 			if sec["metadata"] {
 				cert := ""
@@ -1298,12 +1307,125 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			var w []string
 			s.saveActors(ctx, t.dir, m.Credits, &w)
 		}
+		if sec["episodes"] && len(t.episodes) > 0 {
+			showTitle := strings.TrimSpace(m.Name)
+			if showTitle == "" {
+				showTitle = t.Title
+			}
+			if err := s.rescrapeShowEpisodes(ctx, t, tmdbID, showTitle); err != nil {
+				return StudioTitleDetail{}, err
+			}
+		}
 	}
 
 	s.clearUnavailable(ctx, t.ID, "")
 	s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
 	s.refreshSingleUpkeepTitle(ctx, t.ID)
 	return s.StudioTitleDetail(ctx, id)
+}
+
+func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdbID int, showTitle string) error {
+	seasonData := map[int]map[int]tmdbEpisode{}
+	for _, ep := range t.episodes {
+		if _, loaded := seasonData[ep.season]; loaded {
+			continue
+		}
+		eps, err := s.fetchSeasonEpisodes(ctx, tmdbID, ep.season)
+		if err != nil {
+			seasonData[ep.season] = map[int]tmdbEpisode{}
+			continue
+		}
+		seasonData[ep.season] = eps
+	}
+	for _, ep := range t.episodes {
+		epData, ok := seasonData[ep.season][ep.episode]
+		if !ok {
+			continue
+		}
+		epNFO := nfoFor(ep.video)
+		raw, err := os.ReadFile(epNFO)
+		if err != nil || strings.TrimSpace(string(raw)) == "" {
+			ext := s.episodeExternal(ctx, tmdbID, ep.season, ep.episode)
+			data, rerr := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, ext, filepath.Base(ep.video)))
+			if rerr != nil {
+				continue
+			}
+			if werr := writeAtomicFile(epNFO, data); werr != nil {
+				return werr
+			}
+			continue
+		}
+		doc := string(raw)
+		if !strings.Contains(doc, "</episodedetails>") {
+			ext := s.episodeExternal(ctx, tmdbID, ep.season, ep.episode)
+			data, rerr := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, ext, filepath.Base(ep.video)))
+			if rerr != nil {
+				continue
+			}
+			if werr := writeAtomicFile(epNFO, data); werr != nil {
+				return werr
+			}
+			continue
+		}
+		if strings.TrimSpace(epData.Name) != "" {
+			doc = patchXMLSingleTag(doc, "episodedetails", "title", epData.Name)
+		}
+		if showTitle != "" {
+			doc = patchXMLSingleTag(doc, "episodedetails", "showtitle", showTitle)
+		}
+		if strings.TrimSpace(epData.Overview) != "" {
+			doc = patchXMLSingleTag(doc, "episodedetails", "plot", epData.Overview)
+		}
+		if epData.AirDate != "" {
+			doc = patchXMLSingleTag(doc, "episodedetails", "aired", epData.AirDate)
+			doc = patchXMLSingleTag(doc, "episodedetails", "premiered", epData.AirDate)
+		}
+		if epData.Runtime > 0 {
+			doc = patchXMLSingleTag(doc, "episodedetails", "runtime", strconv.Itoa(epData.Runtime))
+		}
+		directors, writers := crewNames(epData.Crew)
+		if len(directors) > 0 {
+			doc = patchXMLListTag(doc, "episodedetails", "director", directors)
+		}
+		if len(writers) > 0 {
+			doc = patchXMLListTag(doc, "episodedetails", "credits", writers)
+		}
+		if epData.ID > 0 {
+			doc = patchXMLSingleTag(doc, "episodedetails", "tmdbid", strconv.Itoa(epData.ID))
+			doc = patchXMLUniqueID(doc, "episodedetails", "tmdb", strconv.Itoa(epData.ID))
+		}
+		if epData.VoteCount > 0 {
+			doc, _ = setRating(doc, reTMDbBlock, "themoviedb", &ratingValue{Value: epData.VoteAverage, Votes: epData.VoteCount})
+		}
+		if !wellFormedXML(doc) {
+			continue
+		}
+		if werr := writeAtomicFile(epNFO, []byte(doc)); werr != nil {
+			return werr
+		}
+	}
+	return nil
+}
+
+func readEpisodeNFOTitle(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	dec := xml.NewDecoder(strings.NewReader(string(data)))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		if se, ok := tok.(xml.StartElement); ok && se.Name.Local == "title" {
+			var v string
+			if err := dec.DecodeElement(&v, &se); err == nil {
+				return strings.TrimSpace(v)
+			}
+			return ""
+		}
+	}
 }
 
 type tmdbImageRich struct {

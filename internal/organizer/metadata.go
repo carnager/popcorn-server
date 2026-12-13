@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -142,20 +143,65 @@ func (s *Service) showFull(ctx context.Context, id int) (tmdbShow, error) {
 	return out, err
 }
 
-func (s *Service) seasonFull(ctx context.Context, showID, season int) (map[int]tmdbEpisode, error) {
-	out := map[int]tmdbEpisode{}
-	err := s.cached(ctx, fmt.Sprintf("full:season:%d:%d", showID, season), &out, func() (any, error) {
-		var res struct {
+var reGenericEpisodeName = regexp.MustCompile(`(?i)^(?:episode|folge)\s*0*\d+$`)
+
+func isGenericEpisodeName(name string) bool {
+	s := strings.TrimSpace(name)
+	return s == "" || reGenericEpisodeName.MatchString(s)
+}
+
+// fetchSeasonEpisodes loads a TV season from TMDb in German, falling back to
+// English per episode when a title is empty/generic ("Episode 1"/"Folge 1") or
+// the plot overview is empty.
+func (s *Service) fetchSeasonEpisodes(ctx context.Context, showID, season int) (map[int]tmdbEpisode, error) {
+	var res struct {
+		Episodes []tmdbEpisode `json:"episodes"`
+	}
+	if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {"de-DE"}}, &res); err != nil {
+		return nil, err
+	}
+	m := make(map[int]tmdbEpisode, len(res.Episodes))
+	needFallback := false
+	for _, e := range res.Episodes {
+		m[e.Number] = e
+		if isGenericEpisodeName(e.Name) || strings.TrimSpace(e.Overview) == "" {
+			needFallback = true
+		}
+	}
+	if needFallback {
+		var enRes struct {
 			Episodes []tmdbEpisode `json:"episodes"`
 		}
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {"de-DE"}}, &res); err != nil {
-			return nil, err
+		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {"en-US"}}, &enRes); err == nil {
+			for _, en := range enRes.Episodes {
+				cur, ok := m[en.Number]
+				if !ok {
+					m[en.Number] = en
+					continue
+				}
+				if strings.TrimSpace(cur.Name) == "" || (isGenericEpisodeName(cur.Name) && !isGenericEpisodeName(en.Name)) {
+					cur.Name = en.Name
+				}
+				if strings.TrimSpace(cur.Overview) == "" && strings.TrimSpace(en.Overview) != "" {
+					cur.Overview = en.Overview
+				}
+				if cur.Still == "" {
+					cur.Still = en.Still
+				}
+				if cur.AirDate == "" {
+					cur.AirDate = en.AirDate
+				}
+				m[en.Number] = cur
+			}
 		}
-		m := make(map[int]tmdbEpisode, len(res.Episodes))
-		for _, e := range res.Episodes {
-			m[e.Number] = e
-		}
-		return m, nil
+	}
+	return m, nil
+}
+
+func (s *Service) seasonFull(ctx context.Context, showID, season int) (map[int]tmdbEpisode, error) {
+	out := map[int]tmdbEpisode{}
+	err := s.cached(ctx, fmt.Sprintf("full:season:v2:%d:%d", showID, season), &out, func() (any, error) {
+		return s.fetchSeasonEpisodes(ctx, showID, season)
 	})
 	return out, err
 }

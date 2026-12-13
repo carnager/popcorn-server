@@ -113,6 +113,7 @@ export function TitleInspector({
     cast: true,
     ratings: true,
     ids: true,
+    episodes: true,
   });
   const [rescraping, setRescraping] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -280,7 +281,7 @@ export function TitleInspector({
   const runRescrape = async (overrideTmdbId?: number) => {
     if (!detail) return;
     const picked = Object.entries(sections)
-      .filter(([, on]) => on)
+      .filter(([k, on]) => on && (k !== "episodes" || detail.title.kind === "tv"))
       .map(([k]) => k);
     if (!picked.length && !overrideTmdbId) {
       toast("Select at least one section to re-scrape", "error");
@@ -293,7 +294,11 @@ export function TitleInspector({
         body: {
           id: detail.title.id,
           tmdbId: overrideTmdbId || 0,
-          sections: overrideTmdbId ? ["metadata", "cast", "ratings", "ids"] : picked,
+          sections: overrideTmdbId
+            ? detail.title.kind === "tv"
+              ? ["metadata", "cast", "ratings", "ids", "episodes"]
+              : ["metadata", "cast", "ratings", "ids"]
+            : picked,
         },
       });
       setDetail(updated);
@@ -601,7 +606,10 @@ export function TitleInspector({
           <div className="border-t border-line bg-surface px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <span className="font-medium text-ink-2">Refresh from TMDb:</span>
-              {(["metadata", "cast", "ratings", "ids"] as const).map((sec) => (
+              {(t.kind === "tv"
+                ? (["metadata", "episodes", "cast", "ratings", "ids"] as const)
+                : (["metadata", "cast", "ratings", "ids"] as const)
+              ).map((sec) => (
                 <label key={sec} className="inline-flex items-center gap-1.5 cursor-pointer text-ink">
                   <input
                     type="checkbox"

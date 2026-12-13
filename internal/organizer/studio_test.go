@@ -2,6 +2,8 @@ package organizer
 
 import (
 	"context"
+	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -183,5 +185,94 @@ func TestStudioRenamePreviewAndApply(t *testing.T) {
 		if !fileExists(filepath.Join(wantDir, f)) {
 			t.Errorf("expected renamed file %s in %s", f, wantDir)
 		}
+	}
+}
+
+type episodeFallbackTMDb struct {
+	fakeTMDb
+}
+
+func (f episodeFallbackTMDb) Get(ctx context.Context, path string, values url.Values, dest any) error {
+	if path == "/3/tv/20/season/2" {
+		lang := ""
+		if values != nil {
+			lang = values.Get("language")
+		}
+		if lang == "en-US" {
+			return json.Unmarshal([]byte(`{"episodes":[
+				{"id":901,"episode_number":1,"name":"Episode VII","overview":"English plot 1","air_date":"2022-12-22","runtime":52,"vote_average":7.8,"vote_count":14},
+				{"id":902,"episode_number":2,"name":"Episode VIII","overview":"English plot 2","air_date":"2022-12-29","runtime":49,"vote_average":7.9,"vote_count":12}
+			]}`), dest)
+		}
+		// German has generic placeholder for ep 1 and empty title/plot for ep 2
+		return json.Unmarshal([]byte(`{"episodes":[
+			{"id":901,"episode_number":1,"name":"Folge 1","overview":"","air_date":"2022-12-22","runtime":52,"vote_average":7.8,"vote_count":14},
+			{"id":902,"episode_number":2,"name":"","overview":"","air_date":"2022-12-29","runtime":49,"vote_average":7.9,"vote_count":12}
+		]}`), dest)
+	}
+	return f.fakeTMDb.Get(ctx, path, values, dest)
+}
+
+func TestStudioRescrapeTVEpisodesAndEnglishFallback(t *testing.T) {
+	h := newHarness(t)
+	h.s.mu.Lock()
+	h.s.tmdb = episodeFallbackTMDb{}
+	h.s.mu.Unlock()
+
+	showDir := filepath.Join(h.shows, "The Head (2020)")
+	s2Dir := filepath.Join(showDir, "Season 2")
+	if err := os.MkdirAll(s2Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(showDir, "tvshow.nfo"), []byte(`<tvshow><title>The Head</title><uniqueid type="tmdb">20</uniqueid></tvshow>`), 0o644)
+
+	ep1Vid := filepath.Join(s2Dir, "the.head.2020.s02e01.german.720p.web.x264-wayne.mkv")
+	ep1NFO := filepath.Join(s2Dir, "the.head.2020.s02e01.german.720p.web.x264-wayne.nfo")
+	ep2Vid := filepath.Join(s2Dir, "the.head.2020.s02e02.german.1080p.web.x264-wvf.mkv")
+	ep2NFO := filepath.Join(s2Dir, "the.head.2020.s02e02.german.1080p.web.x264-wvf.nfo")
+	_ = os.WriteFile(ep1Vid, []byte("vid1"), 0o644)
+	_ = os.WriteFile(ep2Vid, []byte("vid2"), 0o644)
+	// Existing broken tMM NFO on ep 1; ep 2 has no NFO at all yet.
+	_ = os.WriteFile(ep1NFO, []byte(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<episodedetails>
+  <title>the head 2020 german web wayne</title>
+  <showtitle>The Head</showtitle>
+  <season>2</season>
+  <episode>1</episode>
+  <plot/>
+  <aired/>
+  <watched>true</watched>
+</episodedetails>`), 0o644)
+
+	h.items = []media.Item{
+		{ID: 301, LibraryID: "tv", Kind: "episode", ShowTitle: "The Head", SeasonNumber: 2, EpisodeNumber: 1, EpisodeTitle: "the head 2020 german web wayne", Path: ep1Vid},
+		{ID: 302, LibraryID: "tv", Kind: "episode", ShowTitle: "The Head", SeasonNumber: 2, EpisodeNumber: 2, EpisodeTitle: "the head 2020 german web wvf", Path: ep2Vid},
+	}
+
+	detail, err := h.s.StudioRescrape(context.Background(), "s:"+showDir, 20, []string{"metadata", "episodes", "ids", "ratings"})
+	if err != nil {
+		t.Fatalf("StudioRescrape: %v", err)
+	}
+
+	if len(detail.Seasons) != 1 || len(detail.Seasons[0].Episodes) != 2 {
+		t.Fatalf("unexpected seasons: %+v", detail.Seasons)
+	}
+	if detail.Seasons[0].Episodes[0].Title != "Episode VII" {
+		t.Errorf("ep 1 title = %q, want Episode VII (fallback from generic Folge 1)", detail.Seasons[0].Episodes[0].Title)
+	}
+	if detail.Seasons[0].Episodes[1].Title != "Episode VIII" {
+		t.Errorf("ep 2 title = %q, want Episode VIII (fallback from empty de-DE)", detail.Seasons[0].Episodes[1].Title)
+	}
+
+	raw1, err := os.ReadFile(ep1NFO)
+	if err != nil {
+		t.Fatalf("read ep1 nfo: %v", err)
+	}
+	s1 := string(raw1)
+	if !strings.Contains(s1, "<title>Episode VII</title>") || !strings.Contains(s1, "<plot>English plot 1</plot>") || !strings.Contains(s1, "<watched>true</watched>") {
+		t.Errorf("ep1 nfo not patched properly:\n%s", s1)
+	}
+	if !fileExists(ep2NFO) {
+		t.Fatalf("expected missing ep2 NFO to be created at %s", ep2NFO)
 	}
 }

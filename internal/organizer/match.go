@@ -462,19 +462,14 @@ func (s *Service) SeasonTitles(ctx context.Context, showID, season int) (map[int
 		return nil, fmt.Errorf("TMDb is not configured")
 	}
 	out := map[int]string{}
-	err := s.cached(ctx, fmt.Sprintf("season:%d:%d", showID, season), &out, func() (any, error) {
-		var res struct {
-			Episodes []struct {
-				Number int    `json:"episode_number"`
-				Name   string `json:"name"`
-			} `json:"episodes"`
-		}
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {"de-DE"}}, &res); err != nil {
+	err := s.cached(ctx, fmt.Sprintf("season:v2:%d:%d", showID, season), &out, func() (any, error) {
+		eps, err := s.fetchSeasonEpisodes(ctx, showID, season)
+		if err != nil {
 			return nil, err
 		}
-		titles := make(map[int]string, len(res.Episodes))
-		for _, e := range res.Episodes {
-			titles[e.Number] = e.Name
+		titles := make(map[int]string, len(eps))
+		for num, e := range eps {
+			titles[num] = e.Name
 		}
 		return titles, nil
 	})
