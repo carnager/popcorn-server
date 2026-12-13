@@ -496,7 +496,7 @@ export function InboxView({
                 <HardDrive className="h-3.5 w-3.5 text-accent shrink-0" />
                 <span className="text-xs font-semibold text-ink">Pick a folder or video from the server</span>
                 {browseData?.path && (
-                  <span className="truncate font-mono text-[11px] text-ink-3">{browseData.path}</span>
+                  <span className="truncate font-mono text-[12.5px] text-ink-3">{browseData.path}</span>
                 )}
               </div>
               <div className="flex items-center gap-1.5">
@@ -506,7 +506,7 @@ export function InboxView({
                     type="button"
                     onClick={() => void browseDir(r)}
                     className={cx(
-                      "rounded border px-2 py-0.5 font-mono text-[10px] cursor-pointer",
+                      "rounded border px-2 py-0.5 font-mono text-[11.5px] cursor-pointer",
                       browseData.path === r
                         ? "border-accent/50 bg-accent-soft text-accent"
                         : "border-line bg-panel text-ink-3 hover:text-ink",
@@ -552,7 +552,7 @@ export function InboxView({
                         <Archive className="h-3.5 w-3.5 shrink-0 text-warn" />
                       )}
                       <span className="truncate">{e.name}</span>
-                      {e.size ? <span className="text-[10px] text-ink-3 tabular-nums shrink-0">{formatBytes(e.size)}</span> : null}
+                      {e.size ? <span className="text-[11.5px] text-ink-3 tabular-nums shrink-0">{formatBytes(e.size)}</span> : null}
                     </button>
                     <Button
                       size="xs"
@@ -586,7 +586,7 @@ export function InboxView({
               placeholder="/mnt/nas/Videos/_incoming"
             />
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-ink-3">
+              <span className="text-[12.5px] text-ink-3">
                 {inbox?.incoming ? `Auto-watched incoming folder: ${inbox.incoming}` : "Drop movies or TV folders into any watched path."}
               </span>
               <div className="flex gap-2">
@@ -619,7 +619,7 @@ export function InboxView({
                 .map((dir) => (
                   <span
                     key={dir}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 font-mono text-[11px] text-ink-2"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 font-mono text-[12.5px] text-ink-2"
                   >
                     <Folder className="h-3 w-3 text-accent" />
                     {dir}
@@ -697,12 +697,12 @@ export function InboxView({
                           <span className="truncate text-xs font-semibold text-ink">
                             {r.match?.title || r.title}
                           </span>
-                          <span className={cx("shrink-0 rounded border px-1.5 py-0 text-[9px] font-semibold", badge.cls)}>
+                          <span className={cx("shrink-0 rounded border px-1.5 py-0 text-[11px] font-semibold", badge.cls)}>
                             {badge.label}
                           </span>
                         </div>
-                        <div className="truncate font-mono text-[10px] text-ink-3 mt-0.5">{r.entry}</div>
-                        <div className="flex items-center justify-between gap-2 text-[10px] text-ink-3 mt-1 tabular-nums">
+                        <div className="truncate font-mono text-[11.5px] text-ink-3 mt-0.5">{r.entry}</div>
+                        <div className="flex items-center justify-between gap-2 text-[11.5px] text-ink-3 mt-1 tabular-nums">
                           <span className="flex items-center gap-1.5">
                             <span>{formatBytes(r.size)}</span>
                             <span>· {r.fileCount} file{r.fileCount === 1 ? "" : "s"}</span>
@@ -712,7 +712,7 @@ export function InboxView({
                             <button
                               type="button"
                               onClick={(e) => void importOne(r.id, e)}
-                              className="opacity-0 group-hover:opacity-100 rounded bg-accent px-1.5 py-0.5 text-[10px] font-semibold text-accent-ink hover:bg-accent-hover transition-opacity cursor-pointer"
+                              className="opacity-0 group-hover:opacity-100 rounded bg-accent px-1.5 py-0.5 text-[11.5px] font-semibold text-accent-ink hover:bg-accent-hover transition-opacity cursor-pointer"
                             >
                               Import
                             </button>
@@ -767,7 +767,7 @@ export function InboxView({
                         </div>
                         <span
                           className={cx(
-                            "rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+                            "rounded-full border px-2.5 py-0.5 text-[12.5px] font-semibold",
                             (STATUS_BADGE[currentSummary.status] || STATUS_BADGE.review).cls,
                           )}
                         >
@@ -777,7 +777,7 @@ export function InboxView({
 
                       {/* Facts row */}
                       <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-2 tabular-nums">
-                        <span className="rounded bg-panel px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-2">
+                        <span className="rounded bg-panel px-1.5 py-0.5 text-[11.5px] font-semibold uppercase text-ink-2">
                           {currentSummary.match?.kind === "tv" || currentSummary.kind === "tv" ? "TV Show" : "Movie"}
                         </span>
                         {preview?.rating ? (
@@ -798,7 +798,7 @@ export function InboxView({
                         </p>
                       )}
                       {(preview?.directors?.length || 0) > 0 && (
-                        <div className="mt-1.5 text-[11px] text-ink-3">
+                        <div className="mt-1.5 text-[12.5px] text-ink-3">
                           Directed by <span className="text-ink-2">{preview!.directors!.join(", ")}</span>
                         </div>
                       )}
@@ -807,7 +807,7 @@ export function InboxView({
 
                   {/* Source folder + Action bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-                    <div className="min-w-0 flex-1 font-mono text-[11px] text-ink-3 truncate" title={currentSummary.entry}>
+                    <div className="min-w-0 flex-1 font-mono text-[12.5px] text-ink-3 truncate" title={currentSummary.entry}>
                       {currentSummary.entry} · {formatBytes(currentSummary.size)}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -870,7 +870,7 @@ export function InboxView({
                 {(editMatch || !currentSummary.match || currentSummary.status === "review") && (
                   <div className="rounded-xl border border-line-strong bg-surface p-3.5 flex flex-col gap-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+                      <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                         TMDb Match
                       </span>
                       {editMatch && (
@@ -887,7 +887,7 @@ export function InboxView({
                             type="button"
                             onClick={() => setMatchKind(k)}
                             className={cx(
-                              "h-6 rounded px-2.5 text-[11px] font-medium cursor-pointer",
+                              "h-6 rounded px-2.5 text-[12.5px] font-medium cursor-pointer",
                               matchKind === k ? "bg-surface-2 text-ink" : "text-ink-3",
                             )}
                           >
@@ -925,11 +925,11 @@ export function InboxView({
                             <div className="min-w-0 flex-1">
                               <div className="text-xs font-medium text-ink">
                                 {c.title} {c.year ? <span className="text-ink-3">({c.year})</span> : null}
-                                <span className="ml-1.5 rounded bg-surface px-1 py-0 text-[9px] uppercase text-ink-3">
+                                <span className="ml-1.5 rounded bg-surface px-1 py-0 text-[11px] uppercase text-ink-3">
                                   {c.kind === "tv" ? "TV" : "Movie"}
                                 </span>
                               </div>
-                              <div className="truncate text-[11px] text-ink-3">{c.overview || `TMDb #${c.id}`}</div>
+                              <div className="truncate text-[12.5px] text-ink-3">{c.overview || `TMDb #${c.id}`}</div>
                             </div>
                             {on && <Check className="h-4 w-4 text-accent shrink-0" />}
                           </button>
@@ -943,11 +943,11 @@ export function InboxView({
                 {info?.details && (
                   <div className="rounded-xl border border-line bg-surface p-3.5 flex flex-col gap-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+                      <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                         Media Info
                       </span>
                       {info.details.bitrate ? (
-                        <span className="text-[11px] text-ink-3 tabular-nums">
+                        <span className="text-[12.5px] text-ink-3 tabular-nums">
                           {(info.details.bitrate / 1e6).toFixed(1)} Mbit/s
                         </span>
                       ) : null}
@@ -987,7 +987,7 @@ export function InboxView({
                         </span>
                       </div>
                       {plan.folder && (
-                        <span className="font-mono text-[11px] text-accent truncate max-w-[300px]" title={plan.folder}>
+                        <span className="font-mono text-[12.5px] text-accent truncate max-w-[300px]" title={plan.folder}>
                           {plan.folder}
                         </span>
                       )}
@@ -1001,19 +1001,19 @@ export function InboxView({
                           <div key={f.source} className={cx("flex flex-col gap-1.5 px-3.5 py-2.5", f.excluded && "opacity-50")}>
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0 flex-1">
-                                <span className={cx("shrink-0 rounded border px-1.5 py-0 text-[9px] font-semibold", st.cls)}>
+                                <span className={cx("shrink-0 rounded border px-1.5 py-0 text-[11px] font-semibold", st.cls)}>
                                   {st.label}
                                 </span>
-                                <span className="truncate font-mono text-[11px] text-ink-2" title={f.source}>
+                                <span className="truncate font-mono text-[12.5px] text-ink-2" title={f.source}>
                                   {f.source}
                                 </span>
                                 {f.size ? (
-                                  <span className="shrink-0 text-[10px] text-ink-3 tabular-nums">{formatBytes(f.size)}</span>
+                                  <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">{formatBytes(f.size)}</span>
                                 ) : null}
                               </div>
 
                               {(isTV || plan.files.length > 1) && (
-                                <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+                                <div className="flex items-center gap-1.5 shrink-0 text-[12.5px]">
                                   {isTV && (
                                     <>
                                       <label className="inline-flex items-center gap-1 text-ink-3">
@@ -1053,7 +1053,7 @@ export function InboxView({
                                   <button
                                     type="button"
                                     onClick={() => void updateFileChoice(f, { excluded: !f.excluded })}
-                                    className="rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] text-ink-3 hover:text-ink cursor-pointer"
+                                    className="rounded border border-line bg-panel px-1.5 py-0.5 text-[11.5px] text-ink-3 hover:text-ink cursor-pointer"
                                   >
                                     {f.excluded ? "Include" : "Skip"}
                                   </button>
@@ -1062,12 +1062,12 @@ export function InboxView({
                             </div>
 
                             {f.target && !f.excluded && (
-                              <div className="flex items-center gap-1.5 pl-1 font-mono text-[11px] text-ok">
+                              <div className="flex items-center gap-1.5 pl-1 font-mono text-[12.5px] text-ok">
                                 <ChevronRight className="h-3 w-3 shrink-0 text-ink-3" />
                                 <span className="truncate">{f.target}</span>
                               </div>
                             )}
-                            {f.note && <div className="text-[11px] text-warn pl-1">{f.note}</div>}
+                            {f.note && <div className="text-[12.5px] text-warn pl-1">{f.note}</div>}
                           </div>
                         );
                       })}

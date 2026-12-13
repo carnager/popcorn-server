@@ -300,10 +300,10 @@ export function SetupWizard({
               </svg>
               <div>
                 <h1 className="font-display text-sm font-bold text-ink leading-none">Popcorn Setup</h1>
-                <p className="text-[11px] text-ink-3 mt-0.5">Configure your server in a few quick steps</p>
+                <p className="text-[12.5px] text-ink-3 mt-0.5">Configure your server in a few quick steps</p>
               </div>
             </div>
-            <span className="text-[11px] font-medium text-ink-3 tabular-nums">
+            <span className="text-[12.5px] font-medium text-ink-3 tabular-nums">
               Step {step} of {STEPS.length}
             </span>
           </div>
@@ -317,7 +317,7 @@ export function SetupWizard({
                 <div
                   key={s.id}
                   className={cx(
-                    "flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[11px] font-medium transition-colors",
+                    "flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-[12.5px] font-medium transition-colors",
                     active
                       ? "border-accent/50 bg-accent-soft text-accent"
                       : done
@@ -346,7 +346,7 @@ export function SetupWizard({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Username</span>
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Username</span>
                   <input
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
@@ -357,7 +357,7 @@ export function SetupWizard({
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
                     Display Name (optional)
                   </span>
                   <input
@@ -368,7 +368,7 @@ export function SetupWizard({
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
                     Password (min 6 characters)
                   </span>
                   <input
@@ -382,7 +382,7 @@ export function SetupWizard({
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
                     Confirm Password
                   </span>
                   <input
@@ -425,7 +425,7 @@ export function SetupWizard({
                 const group = themes.filter((t) => t.scheme === scheme);
                 return (
                   <div key={scheme} className="flex flex-col gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                    <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
                       {scheme === "dark" ? "Dark Themes" : "Light Themes"}
                     </span>
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -461,7 +461,7 @@ export function SetupWizard({
                                 <div className={cx("truncate text-xs font-semibold", active ? "text-accent" : "text-ink")}>
                                   {t.name}
                                 </div>
-                                <div className="truncate text-[10px] text-ink-3">{t.tagline}</div>
+                                <div className="truncate text-[11.5px] text-ink-3">{t.tagline}</div>
                               </div>
                               {active && <Check className="h-3.5 w-3.5 shrink-0 text-accent" />}
                             </div>
@@ -507,11 +507,11 @@ export function SetupWizard({
                         <div className="min-w-0">
                           <div className="font-semibold text-ink truncate">
                             {l.name}{" "}
-                            <span className="ml-1 text-[10px] font-normal uppercase text-ink-3">
+                            <span className="ml-1 text-[11.5px] font-normal uppercase text-ink-3">
                               {l.type === "tv" ? "TV Shows" : "Movies"}
                             </span>
                           </div>
-                          <div className="truncate font-mono text-[11px] text-ink-3">{l.path}</div>
+                          <div className="truncate font-mono text-[12.5px] text-ink-3">{l.path}</div>
                         </div>
                       </div>
                       {!libsLocked && (
@@ -528,7 +528,7 @@ export function SetupWizard({
                 <div className="rounded-lg border border-line bg-panel p-3 flex flex-col gap-2.5">
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                     <label className="sm:col-span-3 flex flex-col gap-1">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Name</span>
+                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Name</span>
                       <input
                         value={libName}
                         onChange={(e) => setLibName(e.target.value)}
@@ -537,7 +537,7 @@ export function SetupWizard({
                       />
                     </label>
                     <label className="sm:col-span-3 flex flex-col gap-1">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
+                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
                       <select
                         value={libType}
                         onChange={(e) => {
@@ -554,7 +554,7 @@ export function SetupWizard({
                       </select>
                     </label>
                     <label className="sm:col-span-6 flex flex-col gap-1">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
                         Server Folder Path
                       </span>
                       <div className="flex gap-1.5">
@@ -582,10 +582,10 @@ export function SetupWizard({
 
               {/* Shared actors folder */}
               <div className="rounded-lg border border-line bg-panel p-3 flex flex-col gap-1.5">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
                   Shared Actor Portraits Folder (optional)
                 </span>
-                <p className="text-[11px] text-ink-3">
+                <p className="text-[12.5px] text-ink-3">
                   Store all cast photos in one shared folder instead of duplicating per movie. Leave empty to default to{" "}
                   <span className="font-mono">{status.effectiveActorsDir || "actors/"}</span>.
                 </p>
@@ -633,7 +633,7 @@ export function SetupWizard({
               </div>
 
               <div className="rounded-lg border border-line bg-panel p-3.5 flex flex-col gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                   <KeyRound className="h-3 w-3 text-accent" />
                   TMDb API Key or Read Access Token (optional)
                 </span>
@@ -668,7 +668,7 @@ export function SetupWizard({
                     {tmdbTest && (
                       <div
                         className={cx(
-                          "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]",
+                          "flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12.5px]",
                           tmdbTest.ok
                             ? "border-ok/35 bg-ok/10 text-ok"
                             : "border-danger/35 bg-danger/10 text-danger",
@@ -682,7 +682,7 @@ export function SetupWizard({
                         <span className="truncate">{tmdbTest.detail}</span>
                       </div>
                     )}
-                    <p className="text-[11px] text-ink-3">
+                    <p className="text-[12.5px] text-ink-3">
                       Free at <span className="font-mono">themoviedb.org/settings/api</span>. You can also configure Fanart.tv, OMDb, Trakt, and yt-dlp later in Settings.
                     </p>
                   </>
@@ -725,7 +725,7 @@ export function SetupWizard({
             <div className="flex items-center justify-between border-b border-line bg-panel px-4 py-2.5">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-ink">Choose server folder</div>
-                <div className="font-mono text-[11px] text-ink-3 truncate">{browseData.path}</div>
+                <div className="font-mono text-[12.5px] text-ink-3 truncate">{browseData.path}</div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {browseData.parent && (
@@ -770,7 +770,7 @@ export function SetupWizard({
                     type="button"
                     onClick={() => void openBrowser(browseTarget, root)}
                     className={cx(
-                      "rounded border px-2 py-0.5 font-mono text-[10px] cursor-pointer",
+                      "rounded border px-2 py-0.5 font-mono text-[11.5px] cursor-pointer",
                       browseData.path === root
                         ? "border-accent bg-accent-soft text-accent"
                         : "border-line bg-surface text-ink-2 hover:text-ink",

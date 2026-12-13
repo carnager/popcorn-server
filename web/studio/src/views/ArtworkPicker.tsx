@@ -191,10 +191,10 @@ export function ArtworkPicker({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-semibold text-ink">
+          <div className="text-[12.5px] font-semibold text-ink">
             {data?.current.present ? `Current: ${data.current.file}` : `No local ${kind} yet`}
           </div>
-          <div className="text-[11px] text-ink-3">
+          <div className="text-[12.5px] text-ink-3">
             {data?.current.present
               ? `${formatBytes(data.current.size)} · Click any image below to replace it immediately.`
               : "Pick any option below to save it into the title folder."}
@@ -280,7 +280,7 @@ export function ArtworkPicker({
                     )}
                   />
                   <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-[11px] font-semibold text-accent-ink shadow-lg">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1 text-[12.5px] font-semibold text-accent-ink shadow-lg">
                       {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Check className="h-3 w-3" />}
                       {busy ? "Saving…" : "Use this"}
                     </span>
@@ -291,7 +291,7 @@ export function ArtworkPicker({
                     </div>
                   )}
                 </div>
-                <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[10px] text-ink-3 tabular-nums">
+                <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11.5px] text-ink-3 tabular-nums">
                   <span className="flex items-center gap-1">
                     <span className="uppercase font-semibold text-ink-2">
                       {c.language ? c.language : "∅"}

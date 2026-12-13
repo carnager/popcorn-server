@@ -39,6 +39,13 @@
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Bricolage Grotesque", "Inter", system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5;
 }
 
 /* Studio color themes (applied via data-theme on <html>) */
@@ -289,7 +296,12 @@
 }
 
 @layer base {
-  html,
+  html {
+    height: 100%;
+    margin: 0;
+    font-size: 16px;
+  }
+
   body,
   #root {
     height: 100%;
@@ -297,8 +309,8 @@
     background: var(--color-canvas);
     color: var(--color-ink);
     font-family: var(--font-sans);
-    font-size: 13px;
-    line-height: 1.45;
+    font-size: 14px;
+    line-height: 1.5;
     font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
     overflow: hidden;

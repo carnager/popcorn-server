@@ -94,7 +94,7 @@ function ThemeSwitcher() {
             const group = themes.filter((t) => t.scheme === scheme);
             return (
               <div key={scheme} className={idx > 0 ? "mt-1.5 pt-1.5 border-t border-line" : ""}>
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                <div className="px-2 py-1 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
                   {scheme === "dark" ? "Dark Themes" : "Light Themes"}
                 </div>
                 <div className="flex flex-col gap-0.5">
@@ -129,7 +129,7 @@ function ThemeSwitcher() {
                             <span className="block text-xs font-medium leading-tight">{t.name}</span>
                             <span
                               className={cx(
-                                "block text-[10px] leading-tight mt-0.5",
+                                "block text-[11.5px] leading-tight mt-0.5",
                                 active ? "text-accent/80" : "text-ink-3",
                               )}
                             >
@@ -481,7 +481,7 @@ function StudioShell() {
   return (
     <div className="flex h-full w-full overflow-hidden bg-canvas">
       {/* Left workstation rail */}
-      <aside className="flex w-[196px] shrink-0 flex-col border-r border-line bg-rail select-none">
+      <aside className="flex w-[216px] shrink-0 flex-col border-r border-line bg-rail select-none">
         <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-3">
           <svg className="h-5 w-5 shrink-0 fill-none stroke-accent" strokeWidth={3.6} strokeLinecap="round" viewBox="0 0 48 48">
             <path d="M39.3 35.1a18.5 18.5 0 1 1 0-22.2" />
@@ -490,7 +490,7 @@ function StudioShell() {
           </svg>
           <div className="min-w-0">
             <div className="font-display text-sm font-bold leading-none text-ink">Popcorn</div>
-            <div className="text-[10px] font-semibold uppercase tracking-widest text-accent mt-0.5">Studio</div>
+            <div className="text-[11.5px] font-semibold uppercase tracking-widest text-accent mt-0.5">Studio</div>
           </div>
         </div>
 
@@ -516,7 +516,7 @@ function StudioShell() {
                 {item.badge !== undefined && (
                   <span
                     className={cx(
-                      "rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none",
+                      "rounded-full px-1.5 py-0.5 text-[11.5px] font-semibold tabular-nums leading-none",
                       item.pulse
                         ? "bg-accent text-accent-ink animate-pulse"
                         : on
@@ -538,7 +538,7 @@ function StudioShell() {
             <button
               type="button"
               onClick={() => switchTab("activity")}
-              className="flex items-center gap-2 rounded-md border border-accent/30 bg-accent-soft px-2.5 py-1.5 text-[11px] text-accent cursor-pointer"
+              className="flex items-center gap-2 rounded-md border border-accent/30 bg-accent-soft px-2.5 py-1.5 text-[12.5px] text-accent cursor-pointer"
             >
               <Loader2 className="h-3 w-3 animate-spin shrink-0" />
               <span className="truncate">

@@ -40,7 +40,7 @@ function EnvLockBadge({ locked }: { locked?: boolean }) {
   return (
     <span
       title="Controlled by an environment variable — edit the service environment to change this."
-      className="inline-flex items-center gap-1 rounded border border-warn/35 bg-warn/10 px-1.5 py-0.5 text-[10px] font-medium text-warn"
+      className="inline-flex items-center gap-1 rounded border border-warn/35 bg-warn/10 px-1.5 py-0.5 text-[11.5px] font-medium text-warn"
     >
       <Lock className="h-2.5 w-2.5" />
       Env
@@ -53,7 +53,7 @@ function TestResultChip({ result }: { result?: { ok: boolean; detail: string } }
   return (
     <div
       className={cx(
-        "mt-1.5 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]",
+        "mt-1.5 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12.5px]",
         result.ok
           ? "border-ok/35 bg-ok/10 text-ok"
           : "border-danger/35 bg-danger/10 text-danger",
@@ -365,7 +365,7 @@ function LibrariesPanel({
                 {isEditing ? (
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                     <label className="sm:col-span-3 flex flex-col gap-1">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Name</span>
+                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Name</span>
                       <input
                         value={editForm.name}
                         onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))}
@@ -373,7 +373,7 @@ function LibrariesPanel({
                       />
                     </label>
                     <label className="sm:col-span-2 flex flex-col gap-1">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
+                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
                       <select
                         value={editForm.type}
                         onChange={(e) => setEditForm((p) => ({ ...p, type: e.target.value }))}
@@ -384,7 +384,7 @@ function LibrariesPanel({
                       </select>
                     </label>
                     <label className="sm:col-span-5 flex flex-col gap-1">
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Folder path</span>
+                      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Folder path</span>
                       <div className="flex gap-1.5">
                         <input
                           value={editForm.path}
@@ -410,13 +410,13 @@ function LibrariesPanel({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-sm text-ink">{lib.name}</span>
-                        <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-2">
+                        <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[11.5px] font-semibold uppercase text-ink-2">
                           {lib.type === "tv" ? "TV Shows" : "Movies"}
                         </span>
-                        <span className="font-mono text-[10px] text-ink-3">id: {lib.id}</span>
+                        <span className="font-mono text-[11.5px] text-ink-3">id: {lib.id}</span>
                         <span
                           className={cx(
-                            "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                            "rounded px-1.5 py-0.5 text-[11.5px] font-medium",
                             lib.exists ? "bg-ok/12 text-ok" : "bg-danger/15 text-danger",
                           )}
                         >
@@ -463,7 +463,7 @@ function LibrariesPanel({
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
             <label className="sm:col-span-3 flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -472,7 +472,7 @@ function LibrariesPanel({
               />
             </label>
             <label className="sm:col-span-2 flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">ID (optional)</span>
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">ID (optional)</span>
               <input
                 value={id}
                 onChange={(e) => setId(e.target.value)}
@@ -481,7 +481,7 @@ function LibrariesPanel({
               />
             </label>
             <label className="sm:col-span-2 flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
               <select
                 value={type}
                 onChange={(e) => setType(e.target.value as "movies" | "tv")}
@@ -492,7 +492,7 @@ function LibrariesPanel({
               </select>
             </label>
             <label className="sm:col-span-5 flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Server Folder Path</span>
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Server Folder Path</span>
               <div className="flex gap-1.5">
                 <input
                   value={path}
@@ -525,7 +525,7 @@ function LibrariesPanel({
                 Shared Actor Portraits Folder
                 <EnvLockBadge locked={settings.lockedByEnv?.actorsDir} />
               </div>
-              <p className="text-[11px] text-ink-3 mt-0.5">
+              <p className="text-[12.5px] text-ink-3 mt-0.5">
                 Single shared folder for actor portraits across all Movies &amp; TV Shows (e.g.{" "}
                 <span className="font-mono">/mnt/nas/Videos/.actors</span>). Leave empty to use{" "}
                 <span className="font-mono">{settings.effectiveActorsDir || "actors/"}</span>.
@@ -570,7 +570,7 @@ function LibrariesPanel({
             <div className="flex items-center justify-between border-b border-line bg-panel px-4 py-2.5">
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-ink">Choose server folder</div>
-                <div className="font-mono text-[11px] text-ink-3 truncate">{browseData.path}</div>
+                <div className="font-mono text-[12.5px] text-ink-3 truncate">{browseData.path}</div>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 {browseData.parent && (
@@ -608,7 +608,7 @@ function LibrariesPanel({
                     type="button"
                     onClick={() => void openBrowser(browseTarget, root)}
                     className={cx(
-                      "rounded border px-2 py-0.5 font-mono text-[10px] cursor-pointer",
+                      "rounded border px-2 py-0.5 font-mono text-[11.5px] cursor-pointer",
                       browseData.path === root
                         ? "border-accent bg-accent-soft text-accent"
                         : "border-line bg-surface text-ink-2 hover:text-ink",
@@ -734,7 +734,7 @@ function IntegrationsPanel({
         <div className="flex items-center justify-between">
           <div>
             <div className="text-xs font-semibold text-ink">The Movie Database (TMDb)</div>
-            <div className="text-[11px] text-ink-3">
+            <div className="text-[12.5px] text-ink-3">
               Powers metadata scraping, artwork picker, trailer lookup, cast, and recommendations.
             </div>
           </div>
@@ -750,7 +750,7 @@ function IntegrationsPanel({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                 API Key (v3)
                 <EnvLockBadge locked={locked.tmdbApiKey} />
               </span>
@@ -758,7 +758,7 @@ function IntegrationsPanel({
                 <button
                   type="button"
                   onClick={() => void save({ clearTmdbApiKey: true })}
-                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                  className="text-[11.5px] text-danger hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -775,7 +775,7 @@ function IntegrationsPanel({
           </div>
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                 Read Access Token (v4 Bearer)
                 <EnvLockBadge locked={locked.tmdbReadAccessToken} />
               </span>
@@ -783,7 +783,7 @@ function IntegrationsPanel({
                 <button
                   type="button"
                   onClick={() => void save({ clearTmdbReadAccessToken: true })}
-                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                  className="text-[11.5px] text-danger hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -819,7 +819,7 @@ function IntegrationsPanel({
                 <button
                   type="button"
                   onClick={() => void save({ clearFanartApiKey: true })}
-                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                  className="text-[11.5px] text-danger hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -834,7 +834,7 @@ function IntegrationsPanel({
               </Button>
             </div>
           </div>
-          <p className="text-[11px] text-ink-3">HD clearlogos, clearart, and fallback posters/backdrops.</p>
+          <p className="text-[12.5px] text-ink-3">HD clearlogos, clearart, and fallback posters/backdrops.</p>
           <input
             type="password"
             disabled={locked.fanartApiKey}
@@ -857,7 +857,7 @@ function IntegrationsPanel({
                 <button
                   type="button"
                   onClick={() => void save({ clearOmdbApiKey: true })}
-                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                  className="text-[11.5px] text-danger hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -872,7 +872,7 @@ function IntegrationsPanel({
               </Button>
             </div>
           </div>
-          <p className="text-[11px] text-ink-3">Rotten Tomatoes and Metacritic scores on detail pages.</p>
+          <p className="text-[12.5px] text-ink-3">Rotten Tomatoes and Metacritic scores on detail pages.</p>
           <input
             type="password"
             disabled={locked.omdbApiKey}
@@ -889,13 +889,13 @@ function IntegrationsPanel({
       <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
         <div>
           <div className="text-xs font-semibold text-ink">Trakt App Credentials</div>
-          <div className="text-[11px] text-ink-3">
+          <div className="text-[12.5px] text-ink-3">
             Create an app at trakt.tv/oauth/applications and enter its Client ID. Client Secret is deprecated on Trakt — leave it blank for new PKCE / secret-less apps, or fill it only for legacy apps.
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               Client ID
               <EnvLockBadge locked={locked.traktClientId} />
             </span>
@@ -909,7 +909,7 @@ function IntegrationsPanel({
           </label>
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                 Client Secret (optional / legacy)
                 <EnvLockBadge locked={locked.traktClientSecret} />
               </span>
@@ -917,7 +917,7 @@ function IntegrationsPanel({
                 <button
                   type="button"
                   onClick={() => void save({ clearTraktClientSecret: true })}
-                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                  className="text-[11.5px] text-danger hover:underline cursor-pointer"
                 >
                   Clear
                 </button>
@@ -933,7 +933,7 @@ function IntegrationsPanel({
             />
           </div>
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               API URL
               <EnvLockBadge locked={locked.traktApiUrl} />
             </span>
@@ -1079,7 +1079,7 @@ function TranscodePanel({
       <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               Hardware Acceleration
               <EnvLockBadge locked={locked.hwAccel} />
             </span>
@@ -1098,7 +1098,7 @@ function TranscodePanel({
             </select>
           </label>
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               GPU Render Device
               <EnvLockBadge locked={locked.hwDevice} />
             </span>
@@ -1131,7 +1131,7 @@ function TranscodePanel({
             ] as const
           ).map(([target, envKey, label, val, setter]) => (
             <div key={target} className="flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                 {label}
                 <EnvLockBadge locked={locked[envKey]} />
               </span>
@@ -1158,11 +1158,11 @@ function TranscodePanel({
 
         <div className="flex flex-col gap-2 pt-2 border-t border-line">
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               yt-dlp Cookies File (YouTube trailers &amp; themes)
               <EnvLockBadge locked={locked.ytDlpCookiesPath} />
             </span>
-            <p className="text-[11px] text-ink-3">
+            <p className="text-[12.5px] text-ink-3">
               Optional Netscape <span className="font-mono">cookies.txt</span> used by <span className="font-mono">yt-dlp</span> to avoid YouTube bot checks and age-gate errors. Copy from a browser extension (e.g. <em>Get cookies.txt LOCALLY</em>) and paste below, or point to a file on the server.
             </p>
             <div className="flex gap-1.5 mt-1">
@@ -1192,10 +1192,10 @@ function TranscodePanel({
                 onChange={(e) => setCookiesText(e.target.value)}
                 placeholder="# Netscape HTTP Cookie File — paste exported YouTube cookies here…"
                 spellCheck={false}
-                className="w-full rounded-md border border-line-strong bg-surface p-2 font-mono text-[11px] text-ink outline-none focus:border-accent resize-y"
+                className="w-full rounded-md border border-line-strong bg-surface p-2 font-mono text-[12.5px] text-ink outline-none focus:border-accent resize-y"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[10px] text-ink-3">
+                <span className="text-[11.5px] text-ink-3">
                   Saved with mode <span className="font-mono">0600</span> and immediately verified against YouTube.
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -1235,7 +1235,7 @@ function TranscodePanel({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-line">
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               Server Log Level (live)
               <EnvLockBadge locked={locked.logLevel} />
             </span>
@@ -1255,19 +1255,19 @@ function TranscodePanel({
       </div>
 
       {/* Bootstrap read-only info */}
-      <div className="rounded-xl border border-line bg-panel p-3.5 text-[11px] text-ink-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <div className="rounded-xl border border-line bg-panel p-3.5 text-[12.5px] text-ink-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-ink-3">Listen Address</div>
+          <div className="text-[11.5px] uppercase tracking-wider text-ink-3">Listen Address</div>
           <div className="font-mono text-ink-2 mt-0.5">{settings.listen}</div>
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-ink-3">SQLite Database</div>
+          <div className="text-[11.5px] uppercase tracking-wider text-ink-3">SQLite Database</div>
           <div className="font-mono text-ink-2 mt-0.5 truncate" title={settings.databasePath}>
             {settings.databasePath}
           </div>
         </div>
         <div>
-          <div className="text-[10px] uppercase tracking-wider text-ink-3">Config File</div>
+          <div className="text-[11.5px] uppercase tracking-wider text-ink-3">Config File</div>
           <div className="font-mono text-ink-2 mt-0.5 truncate" title={settings.configPath || "None"}>
             {settings.configPath || "Environment / defaults only"}
           </div>
@@ -1353,7 +1353,7 @@ function ScannerPanel({
                 Full scan on server startup
                 <EnvLockBadge locked={locked.scanOnStart} />
               </div>
-              <div className="text-[11px] text-ink-3">
+              <div className="text-[12.5px] text-ink-3">
                 Walk all libraries when popcornd boots. Turn off if you use popcorn-watch or Studio Inbox.
               </div>
             </div>
@@ -1372,7 +1372,7 @@ function ScannerPanel({
                 Periodic auto-scan
                 <EnvLockBadge locked={locked.autoScan} />
               </div>
-              <div className="text-[11px] text-ink-3">
+              <div className="text-[12.5px] text-ink-3">
                 Check library folders for modified directories at the interval below.
               </div>
             </div>
@@ -1381,7 +1381,7 @@ function ScannerPanel({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-line">
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               Auto-scan Interval
               <EnvLockBadge locked={locked.autoScanInterval} />
             </span>
@@ -1394,7 +1394,7 @@ function ScannerPanel({
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               Reconciliation Sweep (when auto-scan off)
               <EnvLockBadge locked={locked.reconcileInterval} />
             </span>
@@ -1407,7 +1407,7 @@ function ScannerPanel({
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               Scan Timeout
               <EnvLockBadge locked={locked.scanTimeout} />
             </span>
@@ -1623,7 +1623,7 @@ function UsersPanel({
               )}
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-[11px] font-bold text-ink-2">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-[12.5px] font-bold text-ink-2">
                   {u.avatar ? (
                     <img
                       src={`/api/users/${u.id}/avatar?v=${encodeURIComponent(u.avatar)}`}
@@ -1636,14 +1636,14 @@ function UsersPanel({
                 </span>
                 <div className="min-w-0">
                   <div className="text-xs font-semibold truncate">{u.displayName || u.username}</div>
-                  <div className="text-[10px] text-ink-3 truncate">
+                  <div className="text-[11.5px] text-ink-3 truncate">
                     {u.username} · {u.isAdmin ? "Admin" : u.restrictLibraries ? `${u.allowedLibraries?.length || 0} libs` : "All libs"}
                     {u.disabled ? " · Disabled" : ""}
                   </div>
                 </div>
               </div>
               {u.id === me.id && (
-                <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[9px] font-semibold text-ink-2">You</span>
+                <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold text-ink-2">You</span>
               )}
             </button>
           ))}
@@ -1670,15 +1670,15 @@ function UsersPanel({
               <div className="text-sm font-semibold text-ink">Create New User</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Username</span>
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Username</span>
                   <input value={newUsername} onChange={(e) => setNewUsername(e.target.value)} className={inputCls} />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
                   <input value={newDisplay} onChange={(e) => setNewDisplay(e.target.value)} className={inputCls} />
                 </label>
                 <label className="sm:col-span-2 flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Password (min 6 chars)</span>
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Password (min 6 chars)</span>
                   <input
                     type="password"
                     value={newPassword}
@@ -1751,7 +1751,7 @@ function UsersPanel({
                   </span>
                   <div>
                     <div className="text-sm font-semibold text-ink">{current.displayName || current.username}</div>
-                    <div className="text-[11px] text-ink-3 font-mono">@{current.username}</div>
+                    <div className="text-[12.5px] text-ink-3 font-mono">@{current.username}</div>
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1783,11 +1783,11 @@ function UsersPanel({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
                   <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} className={inputCls} />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">New Password</span>
+                  <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">New Password</span>
                   <input
                     type="password"
                     value={password}
@@ -1824,7 +1824,7 @@ function UsersPanel({
               <div className="rounded-lg border border-line bg-panel p-3.5 flex flex-col gap-2.5">
                 <div className="text-xs font-semibold text-ink">Library Access</div>
                 {isAdmin ? (
-                  <div className="text-[11px] text-ink-3">
+                  <div className="text-[12.5px] text-ink-3">
                     Administrators always have unrestricted access to every library.
                   </div>
                 ) : (
@@ -1852,17 +1852,17 @@ function UsersPanel({
                               className="accent-accent"
                             />
                             <span>{lib.name}</span>
-                            <span className="text-[10px] text-ink-3">({lib.type})</span>
+                            <span className="text-[11.5px] text-ink-3">({lib.type})</span>
                           </label>
                         ))}
                         {allowedLibs.length === 0 && (
-                          <div className="w-full text-[11px] text-warn">
+                          <div className="w-full text-[12.5px] text-warn">
                             No libraries selected — this user will see an empty library until you enable at least one.
                           </div>
                         )}
                       </div>
                     ) : (
-                      <div className="pl-5 text-[11px] text-ink-3">
+                      <div className="pl-5 text-[12.5px] text-ink-3">
                         This user can browse and watch all configured libraries.
                       </div>
                     )}
@@ -1874,7 +1874,7 @@ function UsersPanel({
               <div className="rounded-lg border border-line bg-panel p-3 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-ink">Trakt</div>
-                  <div className="text-[11px] text-ink-3">
+                  <div className="text-[12.5px] text-ink-3">
                     {!traktStatus
                       ? "Checking…"
                       : !traktStatus.configured
@@ -1998,7 +1998,7 @@ function AppBuildCard({
               ? `v${info.versionName || "?"} (code ${info.versionCode || "?"})${info.sizeBytes ? ` · ${formatBytes(info.sizeBytes)}` : ""}`
               : "No build uploaded yet"}
           </div>
-          {info?.error && <div className="text-[11px] text-danger mt-0.5">{info.error}</div>}
+          {info?.error && <div className="text-[12.5px] text-danger mt-0.5">{info.error}</div>}
         </div>
         {info?.configured && info.source === "upload" && (
           <Button size="xs" variant="danger" loading={uploading} onClick={() => void remove()}>
@@ -2020,7 +2020,7 @@ function AppBuildCard({
           placeholder="Release notes (optional)"
           className={inputCls}
         />
-        <details className="text-[11px] text-ink-3">
+        <details className="text-[12.5px] text-ink-3">
           <summary className="cursor-pointer hover:text-ink-2">Version override (optional)</summary>
           <div className="mt-2 grid grid-cols-2 gap-2">
             <input

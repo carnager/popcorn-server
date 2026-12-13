@@ -427,7 +427,7 @@ export function TitleInspector({
             ) : (
               <Film className="h-5 w-5 text-ink-3" />
             )}
-            <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity text-[10px] font-medium text-white">
+            <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity text-[11.5px] font-medium text-white">
               Swap
             </span>
           </button>
@@ -435,20 +435,20 @@ export function TitleInspector({
           <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="truncate font-display text-[15px] font-bold text-ink leading-snug">
+                <h2 className="truncate font-display text-[17px] font-bold text-ink leading-snug">
                   {t.title}
                 </h2>
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-ink-2 tabular-nums">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-ink-2 tabular-nums">
                   <span>{t.kind === "tv" ? "TV Show" : "Movie"}</span>
                   {t.year ? <span className="text-ink-3">·</span> : null}
                   {t.year ? <span>{t.year}</span> : null}
                   {detail.nfo.officialRating && (
-                    <span className="rounded border border-line-strong bg-surface px-1 py-0 text-[10px] text-ink-2">
+                    <span className="rounded border border-line-strong bg-surface px-1 py-0 text-[11.5px] text-ink-2">
                       {detail.nfo.officialRating}
                     </span>
                   )}
                   {resolutionTag(t.width, t.height) && (
-                    <span className="rounded bg-surface-2 px-1.5 py-0 text-[10px] font-medium text-ink-2">
+                    <span className="rounded bg-surface-2 px-1.5 py-0 text-[11.5px] font-medium text-ink-2">
                       {resolutionTag(t.width, t.height)} {t.videoCodec?.toUpperCase()}
                     </span>
                   )}
@@ -500,7 +500,7 @@ export function TitleInspector({
                 Rename
               </Button>
               {(tmdbLink || imdbLink) && (
-                <div className="ml-auto flex items-center gap-2 text-[11px] text-ink-3">
+                <div className="ml-auto flex items-center gap-2 text-[12.5px] text-ink-3">
                   {tmdbLink && (
                     <a
                       href={tmdbLink}
@@ -590,9 +590,9 @@ export function TitleInspector({
                       <div className="truncate text-xs font-medium text-ink">
                         {c.title} {c.year ? <span className="text-ink-3">({c.year})</span> : null}
                       </div>
-                      <div className="truncate text-[11px] text-ink-3">{c.overview || `TMDb #${c.id}`}</div>
+                      <div className="truncate text-[12.5px] text-ink-3">{c.overview || `TMDb #${c.id}`}</div>
                     </div>
-                    <span className="text-[10px] font-mono text-ink-3 shrink-0">#{c.id}</span>
+                    <span className="text-[11.5px] font-mono text-ink-3 shrink-0">#{c.id}</span>
                   </button>
                 ))}
               </div>
@@ -644,10 +644,10 @@ export function TitleInspector({
             {/* Artwork previews: Backdrop & Clearlogo (Poster is already in the header) */}
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+                <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                   Artwork
                 </span>
-                <span className="font-mono text-[10px] text-ink-3 truncate max-w-[260px]" title={t.dir}>
+                <span className="font-mono text-[11.5px] text-ink-3 truncate max-w-[260px]" title={t.dir}>
                   {t.relDir}
                 </span>
               </div>
@@ -666,8 +666,8 @@ export function TitleInspector({
                     )}
                   </div>
                   <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-line">
-                    <span className="text-[11px] font-medium text-ink">Backdrop</span>
-                    <span className="truncate font-mono text-[10px] text-ink-3">
+                    <span className="text-[12.5px] font-medium text-ink">Backdrop</span>
+                    <span className="truncate font-mono text-[11.5px] text-ink-3">
                       {detail.assets.fanart?.present
                         ? formatBytes(detail.assets.fanart.size)
                         : detail.unavailable.fanart ? "Unavailable" : "Missing"}
@@ -689,8 +689,8 @@ export function TitleInspector({
                     )}
                   </div>
                   <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-t border-line">
-                    <span className="text-[11px] font-medium text-ink">Clearlogo</span>
-                    <span className="truncate font-mono text-[10px] text-ink-3">
+                    <span className="text-[12.5px] font-medium text-ink">Clearlogo</span>
+                    <span className="truncate font-mono text-[11.5px] text-ink-3">
                       {t.flat
                         ? "N/A"
                         : detail.assets.logo?.present
@@ -704,7 +704,7 @@ export function TitleInspector({
 
             {/* Unified Assets & Metadata Status List */}
             <section className="flex flex-col gap-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+              <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                 Local Assets
               </span>
               <div className="rounded-lg border border-line bg-surface divide-y divide-line text-xs">
@@ -717,7 +717,7 @@ export function TitleInspector({
                     <span className={cx("h-2 w-2 shrink-0 rounded-full", detail.assets.poster?.present ? "bg-ok" : "bg-warn")} />
                     <span className="font-medium text-ink">Poster</span>
                   </span>
-                  <span className="truncate font-mono text-[11px] text-ink-3">
+                  <span className="truncate font-mono text-[12.5px] text-ink-3">
                     {detail.assets.poster?.present
                       ? `${detail.assets.poster.file} · ${formatBytes(detail.assets.poster.size)}`
                       : detail.unavailable.poster ? "Unavailable online" : "Missing"}
@@ -733,7 +733,7 @@ export function TitleInspector({
                     <span className={cx("h-2 w-2 shrink-0 rounded-full", detail.hasNfo ? "bg-ok" : "bg-warn")} />
                     <span className="font-medium text-ink">NFO Metadata</span>
                   </span>
-                  <span className="truncate text-[11px] text-ink-3">
+                  <span className="truncate text-[12.5px] text-ink-3">
                     {detail.hasNfo ? "Present · Edit →" : "Missing"}
                   </span>
                 </button>
@@ -749,7 +749,7 @@ export function TitleInspector({
                       const local = list.filter((a) => a.hasLocal).length;
                       return (
                         <>
-                          <span className="font-mono text-[11px] text-ink-3 tabular-nums">
+                          <span className="font-mono text-[12.5px] text-ink-3 tabular-nums">
                             {list.length > 0 ? `${local}/${list.length}` : "None"}
                           </span>
                           {list.length > local && (
@@ -782,7 +782,7 @@ export function TitleInspector({
                       <span className="font-medium text-ink">Trailer</span>
                     </span>
                     <span className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono text-[11px] text-ink-3">
+                      <span className="font-mono text-[12.5px] text-ink-3">
                         {detail.assets.trailer?.present
                           ? `${detail.assets.trailer.file} · ${formatBytes(detail.assets.trailer.size)}`
                           : detail.unavailable.trailer ? "Unavailable" : "Missing"}
@@ -792,7 +792,7 @@ export function TitleInspector({
                           href={`/watch/${encodeURIComponent(t.itemId)}/trailer`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex items-center gap-1 rounded border border-line-strong bg-panel px-2 py-0.5 text-[11px] font-medium text-ink hover:border-accent"
+                          className="inline-flex items-center gap-1 rounded border border-line-strong bg-panel px-2 py-0.5 text-[12.5px] font-medium text-ink hover:border-accent"
                         >
                           <Play className="h-2.5 w-2.5 text-accent" />
                           Watch
@@ -821,7 +821,7 @@ export function TitleInspector({
                       </span>
                     </span>
                     <span className="flex items-center gap-2 shrink-0">
-                      <span className="font-mono text-[11px] text-ink-3">
+                      <span className="font-mono text-[12.5px] text-ink-3">
                         {detail.assets.theme?.present
                           ? formatBytes(detail.assets.theme.size)
                           : detail.unavailable.theme ? "Unavailable" : "Missing"}
@@ -860,7 +860,7 @@ export function TitleInspector({
                       />
                       <span className="font-medium text-ink">Seasons &amp; Episodes</span>
                     </span>
-                    <span className="font-mono text-[11px] text-ink-3 tabular-nums">
+                    <span className="font-mono text-[12.5px] text-ink-3 tabular-nums">
                       {(() => {
                         const ss = detail.seasons || [];
                         const sp = ss.filter((s) => s.hasPoster).length;
@@ -877,7 +877,7 @@ export function TitleInspector({
             {/* Unified Details card: Ratings, Synopsis, Genres */}
             {((detail.nfo.ratings?.length || 0) > 0 || detail.nfo.tagline || detail.nfo.plot || (detail.nfo.genres?.length || 0) > 0) && (
               <section className="flex flex-col gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+                <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                   Details
                 </span>
                 <div className="rounded-lg border border-line bg-surface divide-y divide-line">
@@ -885,12 +885,12 @@ export function TitleInspector({
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 tabular-nums">
                       {detail.nfo.ratings!.map((r, i) => (
                         <div key={`${r.name}-${i}`} className="flex items-baseline gap-1.5">
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-ink-3">{r.name}</span>
+                          <span className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-3">{r.name}</span>
                           <span className="text-xs font-semibold text-ink">
                             {r.max === 100 ? `${Math.round(r.value)}%` : r.value.toFixed(1)}
                           </span>
                           {r.votes > 0 && (
-                            <span className="text-[10px] text-ink-3">({r.votes.toLocaleString()})</span>
+                            <span className="text-[11.5px] text-ink-3">({r.votes.toLocaleString()})</span>
                           )}
                         </div>
                       ))}
@@ -909,7 +909,7 @@ export function TitleInspector({
                           {detail.nfo.genres.map((g) => (
                             <span
                               key={g}
-                              className="rounded border border-line bg-panel px-1.5 py-0.5 text-[10px] text-ink-2"
+                              className="rounded border border-line bg-panel px-1.5 py-0.5 text-[11.5px] text-ink-2"
                             >
                               {g}
                             </span>
@@ -926,11 +926,11 @@ export function TitleInspector({
             {(detail.nfo.actors?.length || 0) > 0 && (
               <section className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                  <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                     <Users className="h-3 w-3" />
                     Cast ({detail.nfo.actors!.length})
                   </span>
-                  <span className="text-[10px] text-ink-3">Click Set to upload or paste a portrait</span>
+                  <span className="text-[11.5px] text-ink-3">Click Set to upload or paste a portrait</span>
                 </div>
                 <input
                   ref={actorFileRef}
@@ -966,14 +966,14 @@ export function TitleInspector({
                             ) : (
                               <span
                                 title={a.thumb ? "Portrait URL in NFO (not downloaded)" : "No portrait"}
-                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[10px] font-medium text-ink-3 border border-line"
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[11.5px] font-medium text-ink-3 border border-line"
                               >
                                 {a.name.slice(0, 1).toUpperCase()}
                               </span>
                             )}
                             <span className="min-w-0">
                               <span className="block truncate font-medium text-ink leading-tight">{a.name}</span>
-                              {a.role && <span className="block truncate text-[10px] text-ink-3 leading-tight">{a.role}</span>}
+                              {a.role && <span className="block truncate text-[11.5px] text-ink-3 leading-tight">{a.role}</span>}
                             </span>
                           </span>
                           <button
@@ -983,7 +983,7 @@ export function TitleInspector({
                               setActorUrlInput("");
                             }}
                             className={cx(
-                              "shrink-0 rounded border px-1.5 py-0.5 text-[10px] transition-colors cursor-pointer",
+                              "shrink-0 rounded border px-1.5 py-0.5 text-[11.5px] transition-colors cursor-pointer",
                               isEditing
                                 ? "border-accent bg-accent-soft text-accent"
                                 : "border-line text-ink-3 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:border-line-strong hover:text-ink",
@@ -1005,7 +1005,7 @@ export function TitleInspector({
                                 }
                               }}
                               placeholder="Paste image URL (https://…)"
-                              className="h-6 flex-1 min-w-[160px] rounded border border-line-strong bg-surface px-2 text-[11px] text-ink outline-none focus:border-accent"
+                              className="h-6 flex-1 min-w-[160px] rounded border border-line-strong bg-surface px-2 text-[12.5px] text-ink outline-none focus:border-accent"
                             />
                             <Button
                               size="xs"
@@ -1044,7 +1044,7 @@ export function TitleInspector({
                   <FileCode2 className="h-3.5 w-3.5 text-accent" />
                   {detail.hasNfo ? "Surgical NFO Editor" : "Create New NFO"}
                 </div>
-                <div className="truncate font-mono text-[10px] text-ink-3" title={detail.nfoPath}>
+                <div className="truncate font-mono text-[11.5px] text-ink-3" title={detail.nfoPath}>
                   {detail.nfoPath}
                 </div>
               </div>
@@ -1254,7 +1254,7 @@ export function TitleInspector({
           <div className="flex flex-col gap-4">
             {t.kind === "tv" && (detail.seasons?.length || 0) > 0 && (
               <div className="flex flex-col gap-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+                <div className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                   Seasons & Episodes
                 </div>
                 {detail.seasons!.map((sec) => {
@@ -1275,14 +1275,14 @@ export function TitleInspector({
                           <span className="text-xs font-semibold text-ink">
                             {sec.number === 0 ? "Specials" : `Season ${sec.number}`}
                           </span>
-                          <span className="text-[11px] text-ink-3 tabular-nums">
+                          <span className="text-[12.5px] text-ink-3 tabular-nums">
                             {sec.episodes.length} ep · {sec.folder || "root"}
                           </span>
                         </button>
                         <button
                           type="button"
                           onClick={() => openArt("season", sec.number)}
-                          className="inline-flex items-center gap-1 rounded border border-line-strong bg-panel px-2 py-0.5 text-[10px] text-ink-2 hover:text-ink cursor-pointer"
+                          className="inline-flex items-center gap-1 rounded border border-line-strong bg-panel px-2 py-0.5 text-[11.5px] text-ink-2 hover:text-ink cursor-pointer"
                         >
                           <ImageIcon className="h-2.5 w-2.5" />
                           {sec.hasPoster ? "Change poster" : "Pick poster"}
@@ -1292,17 +1292,17 @@ export function TitleInspector({
                         <div className="divide-y divide-line border-t border-line bg-panel">
                           {sec.episodes.map((ep) => (
                             <div key={ep.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
-                              <span className="w-14 shrink-0 font-mono text-[11px] text-ink-3">
+                              <span className="w-14 shrink-0 font-mono text-[12.5px] text-ink-3">
                                 S{String(ep.season).padStart(2, "0")}E{String(ep.episode).padStart(2, "0")}
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-ink">{ep.title || ep.file}</div>
-                                <div className="truncate font-mono text-[10px] text-ink-3">{ep.file}</div>
+                                <div className="truncate font-mono text-[11.5px] text-ink-3">{ep.file}</div>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
                                 <AssetChip label="NFO" present={ep.hasNfo} title="Episode NFO" />
                                 <AssetChip label="IMG" present={ep.hasThumb} title="Episode still" />
-                                <span className="ml-1 w-14 text-right text-[10px] text-ink-3 tabular-nums">
+                                <span className="ml-1 w-14 text-right text-[11.5px] text-ink-3 tabular-nums">
                                   {formatBytes(ep.sizeBytes)}
                                 </span>
                               </div>
@@ -1318,24 +1318,24 @@ export function TitleInspector({
 
             <div>
               <div className="mb-2 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                   <FolderOpen className="h-3 w-3" />
                   Folder Files ({detail.files.length})
                 </span>
-                <span className="font-mono text-[10px] text-ink-3 truncate max-w-[260px]" title={t.dir}>
+                <span className="font-mono text-[11.5px] text-ink-3 truncate max-w-[260px]" title={t.dir}>
                   {t.dir}
                 </span>
               </div>
               <div className="divide-y divide-line rounded-lg border border-line bg-surface">
                 {detail.files.map((f) => (
                   <div key={f.relPath} className="flex items-center gap-2 px-3 py-1.5 text-xs">
-                    <span className="w-12 shrink-0 rounded bg-panel px-1.5 py-0.5 text-center font-mono text-[9px] uppercase text-ink-3">
+                    <span className="w-12 shrink-0 rounded bg-panel px-1.5 py-0.5 text-center font-mono text-[11px] uppercase text-ink-3">
                       {f.kind}
                     </span>
-                    <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-2">
+                    <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink-2">
                       {f.name}
                     </span>
-                    <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">
+                    <span className="shrink-0 text-[12.5px] text-ink-3 tabular-nums">
                       {formatBytes(f.size)}
                     </span>
                   </div>
@@ -1358,7 +1358,7 @@ const textareaCls =
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{label}</span>
+      <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">{label}</span>
       {children}
     </label>
   );

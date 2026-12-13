@@ -203,18 +203,18 @@ export function RenamerView({
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="flex flex-col gap-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">{label}</span>
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">{label}</span>
               <input
                 value={templates[key]}
                 onChange={(e) => setTemplates((p) => ({ ...p, [key]: e.target.value }))}
-                className="h-7 rounded-md border border-line-strong bg-panel px-2.5 font-mono text-[11px] text-ink outline-none focus:border-accent"
+                className="h-7 rounded-md border border-line-strong bg-panel px-2.5 font-mono text-[12.5px] text-ink outline-none focus:border-accent"
               />
             </label>
           ))}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line">
-          <div className="text-[11px] text-ink-3 font-mono">
+          <div className="text-[12.5px] text-ink-3 font-mono">
             Tokens: {"{title}"} {"{originalTitle}"} {"{year}"} {"{season}"} {"{season:02d}"} {"{episode:02d}"} {"{epTitle}"} {"{resolution}"} {"{codec}"} {"{tmdbId}"}
           </div>
           <div className="flex items-center gap-2">
@@ -251,7 +251,7 @@ export function RenamerView({
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-line/60 font-mono text-[11px]">
+        <div className="flex-1 overflow-y-auto divide-y divide-line/60 font-mono text-[12.5px]">
           {!preview ? (
             <EmptyBox
               icon={<FolderEdit className="h-7 w-7" />}
@@ -275,17 +275,17 @@ export function RenamerView({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="rounded bg-panel border border-line px-1.5 py-0 text-[9px] uppercase text-ink-3 shrink-0">
+                    <span className="rounded bg-panel border border-line px-1.5 py-0 text-[11px] uppercase text-ink-3 shrink-0">
                       {op.opType}
                     </span>
                     <span className="truncate text-ink-3">{op.oldRel}</span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {op.companions ? (
-                      <span className="text-[10px] text-ink-3">+{op.companions} companion{op.companions === 1 ? "" : "s"}</span>
+                      <span className="text-[11.5px] text-ink-3">+{op.companions} companion{op.companions === 1 ? "" : "s"}</span>
                     ) : null}
                     {op.conflict && (
-                      <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[10px] text-warn font-sans">
+                      <span className="rounded bg-warn/15 px-1.5 py-0.5 text-[11.5px] text-warn font-sans">
                         {op.conflict}
                       </span>
                     )}

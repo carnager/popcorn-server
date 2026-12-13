@@ -58,7 +58,7 @@ function MatrixDot({
 }) {
   if (state === "na") {
     return (
-      <span title={title} className="inline-flex h-5 w-6 items-center justify-center text-ink-3/25 text-[10px]">
+      <span title={title} className="inline-flex h-5 w-6 items-center justify-center text-ink-3/25 text-[11.5px]">
         ·
       </span>
     );
@@ -86,7 +86,7 @@ function MatrixDot({
   return (
     <span
       title={title}
-      className="inline-flex h-5 w-6 items-center justify-center rounded bg-warn/18 text-warn font-semibold text-[10px] tabular-nums"
+      className="inline-flex h-5 w-6 items-center justify-center rounded bg-warn/18 text-warn font-semibold text-[11.5px] tabular-nums"
     >
       {count && count > 1 ? (count > 99 ? "99+" : count) : <X className="h-3 w-3 stroke-[2.5]" />}
     </span>
@@ -108,7 +108,7 @@ function slotStateOf(
 const EMPTY_TITLES: StudioTitle[] = [];
 const CORE_ROW_MODEL = getCoreRowModel<StudioTitle>();
 const SORTED_ROW_MODEL = getSortedRowModel<StudioTitle>();
-const ESTIMATE_ROW_SIZE = () => 30;
+const ESTIMATE_ROW_SIZE = () => 36;
 
 export function LibraryView({
   catalog,
@@ -293,9 +293,9 @@ export function LibraryView({
               ) : (
                 <Film className="h-3.5 w-3.5 shrink-0 text-ink-3" />
               )}
-              <span className="truncate font-medium text-ink text-[12px]">{t.title}</span>
+              <span className="truncate font-medium text-ink text-[13.5px]">{t.title}</span>
               {t.kind === "tv" && t.episodeCount ? (
-                <span className="shrink-0 text-[10px] text-ink-3 tabular-nums">
+                <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">
                   {t.seasonCount}S·{t.episodeCount}E
                 </span>
               ) : null}
@@ -308,7 +308,7 @@ export function LibraryView({
         header: "Year",
         size: 50,
         cell: ({ row }) => (
-          <span className="tabular-nums text-[11px] text-ink-2">{row.original.year || "—"}</span>
+          <span className="tabular-nums text-[12.5px] text-ink-2">{row.original.year || "—"}</span>
         ),
       },
       {
@@ -317,9 +317,9 @@ export function LibraryView({
         size: 50,
         cell: ({ row }) =>
           row.original.rating ? (
-            <span className="tabular-nums text-[11px] text-ink-2">★{row.original.rating.toFixed(1)}</span>
+            <span className="tabular-nums text-[12.5px] text-ink-2">★{row.original.rating.toFixed(1)}</span>
           ) : (
-            <span className="text-ink-3 text-[11px]">—</span>
+            <span className="text-ink-3 text-[12.5px]">—</span>
           ),
       },
       {
@@ -331,12 +331,12 @@ export function LibraryView({
           const res = resolutionTag(row.original.width, row.original.height);
           const codec = row.original.videoCodec?.toUpperCase();
           return res ? (
-            <span className="tabular-nums text-[11px] text-ink-2 truncate">
+            <span className="tabular-nums text-[12.5px] text-ink-2 truncate">
               <strong className={cx(res === "4K" ? "text-accent" : "text-ink-2")}>{res}</strong>
               {codec ? <span className="text-ink-3 ml-1">{codec}</span> : null}
             </span>
           ) : (
-            <span className="text-ink-3 text-[11px]">—</span>
+            <span className="text-ink-3 text-[12.5px]">—</span>
           );
         },
       },
@@ -345,7 +345,7 @@ export function LibraryView({
         header: "Size",
         size: 68,
         cell: ({ row }) => (
-          <span className="block text-right tabular-nums text-[11px] text-ink-3">
+          <span className="block text-right tabular-nums text-[12.5px] text-ink-3">
             {formatBytes(row.original.sizeBytes)}
           </span>
         ),
@@ -354,7 +354,7 @@ export function LibraryView({
         id: "assets",
         accessorFn: (t) => countMissing(t.missing),
         header: () => (
-          <div className="grid grid-cols-9 gap-1 text-center text-[9px] tracking-normal font-semibold text-ink-3" title="NFO · Poster · Backdrop · Logo · Actors · Trailer · Theme · Seasons · Stills">
+          <div className="grid grid-cols-9 gap-1 text-center text-[11px] tracking-normal font-semibold text-ink-3" title="NFO · Poster · Backdrop · Logo · Actors · Trailer · Theme · Seasons · Stills">
             <span title="NFO file(s)">NFO</span>
             <span title="Poster">P</span>
             <span title="Backdrop / Fanart">B</span>
@@ -531,7 +531,7 @@ export function LibraryView({
                 type="button"
                 onClick={() => setKindFilter(k)}
                 className={cx(
-                  "h-6 rounded px-2.5 text-[11px] font-medium transition-colors cursor-pointer tabular-nums",
+                  "h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer tabular-nums",
                   kindFilter === k ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
                 )}
               >
@@ -559,7 +559,7 @@ export function LibraryView({
                 <X className="h-3.5 w-3.5" />
               </button>
             ) : (
-              <kbd className="pointer-events-none absolute right-2 rounded border border-line-strong px-1 text-[10px] text-ink-3">
+              <kbd className="pointer-events-none absolute right-2 rounded border border-line-strong px-1 text-[11.5px] text-ink-3">
                 /
               </kbd>
             )}
@@ -697,9 +697,9 @@ export function LibraryView({
             {table.getHeaderGroups().map((hg) => (
               <div
                 key={hg.id}
-                className="grid items-center gap-2 py-2 text-[10px] font-semibold uppercase tracking-wider text-ink-3 select-none"
+                className="grid items-center gap-2 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
                 style={{
-                  gridTemplateColumns: "26px minmax(170px,1fr) 44px 48px 76px 64px 244px",
+                  gridTemplateColumns: "28px minmax(180px,1fr) 52px 54px 92px 74px 264px",
                 }}
               >
                 {hg.headers.map((h) => {
@@ -771,7 +771,7 @@ export function LibraryView({
                         width: "100%",
                         height: `${vRow.size}px`,
                         transform: `translateY(${vRow.start}px)`,
-                        gridTemplateColumns: "26px minmax(170px,1fr) 44px 48px 76px 64px 244px",
+                        gridTemplateColumns: "28px minmax(180px,1fr) 52px 54px 92px 74px 264px",
                       }}
                       className={cx(
                         "grid items-center gap-2 border-b border-line/60 px-3 cursor-pointer transition-colors",
@@ -796,7 +796,7 @@ export function LibraryView({
         </div>
 
         {/* Right: Title Inspector */}
-        <div className="w-[460px] xl:w-[540px] shrink-0 overflow-hidden">
+        <div className="w-[480px] xl:w-[560px] shrink-0 overflow-hidden">
           {selectedId ? (
             <TitleInspector
               titleId={selectedId}

@@ -125,8 +125,8 @@ export function HealthView({
         <div className="rounded-xl border border-line bg-surface p-4 flex flex-col justify-between gap-3">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">Missing Extras</span>
-              {audit?.at && <span className="text-[10px] text-ink-3">Audited {formatRelTime(audit.at)}</span>}
+              <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">Missing Extras</span>
+              {audit?.at && <span className="text-[11.5px] text-ink-3">Audited {formatRelTime(audit.at)}</span>}
             </div>
             <div className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">
               {audit?.auditing && !audit.at
@@ -175,11 +175,11 @@ export function HealthView({
         <div className="rounded-xl border border-line bg-surface p-4 flex flex-col justify-between gap-3">
           <div>
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                 <Wrench className="h-3 w-3 text-accent" />
                 NFO Hygiene
               </span>
-              {hygiene && <span className="text-[10px] text-ink-3">{hygiene.scannedNfos.toLocaleString()} NFOs</span>}
+              {hygiene && <span className="text-[11.5px] text-ink-3">{hygiene.scannedNfos.toLocaleString()} NFOs</span>}
             </div>
             <div className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">
               {!hygiene
@@ -223,7 +223,7 @@ export function HealthView({
         {/* Ratings */}
         <div className="rounded-xl border border-line bg-surface p-4 flex flex-col justify-between gap-3">
           <div>
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               <Star className="h-3 w-3 text-accent" />
               IMDb & TMDb Ratings
             </span>
@@ -298,7 +298,7 @@ export function HealthView({
                   </div>
                   {task.error && <div className="mt-0.5 text-xs text-ink">{task.error}</div>}
                   {task.kind === "extras" && (
-                    <div className="mt-0.5 text-[11px] text-ink-2">
+                    <div className="mt-0.5 text-[12.5px] text-ink-2">
                       {(task.added || 0).toLocaleString()} added
                       {(task.unavailable || 0) > 0 ? ` · ${(task.unavailable || 0).toLocaleString()} unavailable` : ""}
                       {(task.failed || 0) > 0 ? ` · ${(task.failed || 0).toLocaleString()} failed` : ""}
@@ -330,7 +330,7 @@ export function HealthView({
                 {task.issues.map((iss, idx) => (
                   <div key={idx} className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2 px-3 py-1.5">
                     <span className="font-medium text-ink shrink-0">{iss.title}</span>
-                    <span className="text-[11px] text-ink-2 break-words">{iss.message}</span>
+                    <span className="text-[12.5px] text-ink-2 break-words">{iss.message}</span>
                   </div>
                 ))}
               </div>
@@ -407,7 +407,7 @@ export function HealthView({
                 ` · ${hygieneResult.actorsConsolidated.toLocaleString()} portraits consolidated, ${hygieneResult.actorDirsRemoved.toLocaleString()} legacy .actors/ folders removed`}
               {hygieneResult.bytesReclaimed > 0 && ` (${formatBytes(hygieneResult.bytesReclaimed)} reclaimed)`}.
               {hygieneResult.backupPath && (
-                <div className="mt-0.5 font-mono text-[10px] text-ink-2">Backup: {hygieneResult.backupPath}</div>
+                <div className="mt-0.5 font-mono text-[11.5px] text-ink-2">Backup: {hygieneResult.backupPath}</div>
               )}
             </div>
           )}
@@ -417,13 +417,13 @@ export function HealthView({
                 <div key={i} className="flex items-center justify-between gap-2 px-3 py-1.5">
                   <div className="min-w-0">
                     <span className="font-medium text-ink">{it.title}</span>
-                    <span className="ml-2 font-mono text-[10px] text-ink-3">{it.relPath}</span>
+                    <span className="ml-2 font-mono text-[11.5px] text-ink-3">{it.relPath}</span>
                   </div>
-                  <span className="shrink-0 text-[11px] text-ink-2">{it.detail}</span>
+                  <span className="shrink-0 text-[12.5px] text-ink-2">{it.detail}</span>
                 </div>
               ))}
               {hygiene.items.length > 100 && (
-                <div className="px-3 py-2 text-center text-[11px] text-ink-3">
+                <div className="px-3 py-2 text-center text-[12.5px] text-ink-3">
                   Showing first 100 of {hygiene.items.length.toLocaleString()} items — cleanup applies to all matching items.
                 </div>
               )}
@@ -504,9 +504,9 @@ export function HealthView({
                 >
                   <div className="flex items-center gap-2">
                     <span className="truncate text-xs font-medium text-ink hover:text-accent">{t.title}</span>
-                    {t.year ? <span className="text-[11px] text-ink-3 tabular-nums">({t.year})</span> : null}
+                    {t.year ? <span className="text-[12.5px] text-ink-3 tabular-nums">({t.year})</span> : null}
                   </div>
-                  <div className="truncate text-[11px] text-ink-3">
+                  <div className="truncate text-[12.5px] text-ink-3">
                     {showUnavail ? formatMissingSummary(t.unavailable) : formatMissingSummary(t.missing)}
                   </div>
                 </button>

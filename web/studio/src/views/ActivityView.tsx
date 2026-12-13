@@ -66,7 +66,7 @@ export function ActivityView({
       {/* Running section */}
       {(activeJobs.length > 0 || activeUpkeep) && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+          <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
             Running Now
           </h2>
           {activeUpkeep && (
@@ -110,7 +110,7 @@ export function ActivityView({
 
       {/* Completed history */}
       <section className="flex flex-col gap-2">
-        <h2 className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+        <h2 className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
           Recent Activity
         </h2>
 
@@ -137,11 +137,11 @@ export function ActivityView({
                       {t.kind === "ratings" ? "Ratings update" : "Library upkeep fill"}
                     </span>
                   </div>
-                  <span className="text-[11px] text-ink-3">{formatRelTime(t.finishedAt)}</span>
+                  <span className="text-[12.5px] text-ink-3">{formatRelTime(t.finishedAt)}</span>
                 </div>
                 <div className="pl-6 text-xs text-ink-2">{formatUpkeepResult(t)}</div>
                 {(t.issues?.length || 0) > 0 && (
-                  <div className="ml-6 mt-1 rounded-md border border-line bg-panel px-2.5 py-1.5 text-[11px] text-ink-3 space-y-0.5">
+                  <div className="ml-6 mt-1 rounded-md border border-line bg-panel px-2.5 py-1.5 text-[12.5px] text-ink-3 space-y-0.5">
                     {t.issues!.map((iss, idx) => (
                       <div key={idx}>
                         <span className="text-ink-2 font-medium">{iss.title}:</span> {iss.message}
@@ -168,12 +168,12 @@ export function ActivityView({
                         {failed ? j.error || "Import failed" : `Imported (${j.filesDone} files)`}
                       </div>
                       {(j.warnings?.length || 0) > 0 && (
-                        <div className="mt-1 text-[11px] text-warn">{j.warnings!.join(" · ")}</div>
+                        <div className="mt-1 text-[12.5px] text-warn">{j.warnings!.join(" · ")}</div>
                       )}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-[11px] text-ink-3">{formatRelTime(j.finishedAt)}</span>
+                    <span className="text-[12.5px] text-ink-3">{formatRelTime(j.finishedAt)}</span>
                     {failed && (
                       <Button size="xs" variant="secondary" onClick={() => retryJob(j.releaseId)}>
                         <RotateCcw className="h-3 w-3" />

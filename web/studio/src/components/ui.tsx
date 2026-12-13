@@ -21,9 +21,9 @@ export function Button({
       disabled={disabled || loading}
       className={cx(
         "inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-colors select-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed",
-        size === "xs" && "h-6 px-2 text-[11px]",
-        size === "sm" && "h-7 px-2.5 text-xs",
-        size === "md" && "h-8 px-3.5 text-xs",
+        size === "xs" && "h-7 px-2.5 text-[12.5px]",
+        size === "sm" && "h-8 px-3 text-xs",
+        size === "md" && "h-9 px-4 text-sm",
         variant === "primary" && "bg-accent text-accent-ink hover:bg-accent-hover font-semibold",
         variant === "secondary" && "bg-surface text-ink border border-line-strong hover:bg-surface-2",
         variant === "ghost" && "bg-transparent text-ink-2 hover:text-ink hover:bg-surface-2",
@@ -56,7 +56,7 @@ export function Pill({
       type="button"
       onClick={onClick}
       className={cx(
-        "inline-flex items-center gap-1.5 h-6 px-2 rounded-md text-[11px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
+        "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12.5px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
         active
           ? "bg-accent-soft text-accent border-accent/40"
           : tone === "muted"
@@ -68,7 +68,7 @@ export function Pill({
       {count !== undefined && (
         <span
           className={cx(
-            "tabular-nums text-[10px]",
+            "tabular-nums text-[11.5px]",
             active ? "text-accent" : tone === "warn" ? "text-warn" : tone === "ok" ? "text-ok" : "text-ink-3",
           )}
         >
@@ -94,7 +94,7 @@ export function AssetChip({
     <span
       title={title}
       className={cx(
-        "inline-flex items-center justify-center h-4 min-w-[20px] px-1 rounded text-[9px] font-semibold tracking-wide border tabular-nums",
+        "inline-flex items-center justify-center h-4 min-w-[20px] px-1 rounded text-[11px] font-semibold tracking-wide border tabular-nums",
         warn
           ? "border-warn/40 bg-warn/12 text-warn"
           : present
@@ -121,7 +121,7 @@ export function ProgressBar({
   const pct = !indeterminate && total && total > 0 ? Math.min(100, Math.round(((done || 0) / total) * 100)) : null;
   return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between text-[11px] text-ink-2">
+      <div className="flex items-center justify-between text-[12.5px] text-ink-2">
         <span className="truncate">{label}</span>
         {pct !== null && (
           <span className="tabular-nums text-ink-3 ml-2 shrink-0">
