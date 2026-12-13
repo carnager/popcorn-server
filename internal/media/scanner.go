@@ -115,7 +115,7 @@ func (s *Scanner) ScanPaths(ctx context.Context, lib config.Library, paths []str
 	return s.scanPaths(ctx, lib, paths)
 }
 
-func (s *Scanner) scanPaths(ctx context.Context, lib config.Library, paths []string) error {
+func (s *Scanner) scanPaths(ctx context.Context, lib config.Library, paths []string) (retErr error) {
 	s.clearScanCaches()
 	if len(paths) == 0 {
 		return nil
@@ -123,6 +123,30 @@ func (s *Scanner) scanPaths(ctx context.Context, lib config.Library, paths []str
 	started := time.Now().UTC().Format(time.RFC3339)
 	stats := &scanStats{}
 	_ = s.store.SetScanStatus(ctx, ScanStatus{LibraryID: lib.ID, StartedAt: started, Status: "running", Message: "incremental"})
+	finalWritten := false
+	defer func() {
+		if finalWritten {
+			return
+		}
+		msg := "interrupted"
+		if retErr != nil {
+			msg = retErr.Error()
+		}
+		filesSeen := stats.filesSeen.Load()
+		mediaFound := stats.mediaFound.Load()
+		_ = s.store.SetScanStatus(context.Background(), ScanStatus{
+			LibraryID:     lib.ID,
+			StartedAt:     started,
+			FinishedAt:    time.Now().UTC().Format(time.RFC3339),
+			Status:        "failed",
+			Message:       msg,
+			FilesSeen:     filesSeen,
+			MediaFound:    mediaFound,
+			ItemsImported: stats.itemsImported.Load(),
+			FilesSkipped:  filesSeen - mediaFound,
+			Errors:        stats.errors.Load(),
+		})
+	}()
 	s.log.Info("incremental scan started", "library", lib.ID, "paths", len(paths))
 	snapshot, err := s.store.LibrarySnapshot(ctx, lib.ID)
 	if err != nil {
@@ -215,6 +239,7 @@ func (s *Scanner) scanPaths(ctx context.Context, lib config.Library, paths []str
 		Errors:        stats.errors.Load(),
 	}
 	_ = s.store.SetScanStatus(context.Background(), finalStatus)
+	finalWritten = true
 	s.log.Info("incremental scan finished",
 		"library", lib.ID,
 		"paths", len(paths),
@@ -397,7 +422,7 @@ func (s *Scanner) scanFileChanged(lib config.Library, path string, info os.FileI
 		!existing.StreamsKnown
 }
 
-func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
+func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) (retErr error) {
 	if s.cfg.ScanTimeout > 0 {
 		var libCancel context.CancelFunc
 		ctx, libCancel = context.WithTimeout(ctx, s.cfg.ScanTimeout)
@@ -422,6 +447,19 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 		}
 	}
 	_ = s.store.SetScanStatus(ctx, status("running", ""))
+	finalWritten := false
+	defer func() {
+		if finalWritten {
+			return
+		}
+		msg := "interrupted"
+		if retErr != nil {
+			msg = retErr.Error()
+		}
+		failed := status("failed", msg)
+		failed.FinishedAt = time.Now().UTC().Format(time.RFC3339)
+		_ = s.store.SetScanStatus(context.Background(), failed)
+	}()
 	s.log.Info("scan library started", "library", lib.ID, "type", lib.Type, "path", lib.Path)
 	snapshot, err := s.store.LibrarySnapshot(ctx, lib.ID)
 	if err != nil {
@@ -614,6 +652,7 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 		finalStatus.Message = err.Error()
 	}
 	_ = s.store.SetScanStatus(context.Background(), finalStatus)
+	finalWritten = true
 	s.log.Info("scan library finished",
 		"library", lib.ID,
 		"status", finalStatus.Status,

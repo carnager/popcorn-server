@@ -784,3 +784,50 @@ func TestScanContinuesAfterLibraryFailure(t *testing.T) {
 		t.Fatalf("items = %#v, want 1 item from second library despite first library failing", items)
 	}
 }
+
+func TestResetStaleRunningScans(t *testing.T) {
+	store, ctx := newTestStore(t)
+	if err := store.SetScanStatus(ctx, ScanStatus{
+		LibraryID: "alma-movies",
+		StartedAt: "2026-12-13T17:00:00Z",
+		FinishedAt: "2026-12-13T17:01:00Z",
+		Status:    "finished",
+	}); err != nil {
+		t.Fatalf("SetScanStatus finished: %v", err)
+	}
+	if err := store.SetScanStatus(ctx, ScanStatus{
+		LibraryID: "alma-shows",
+		StartedAt: "2026-12-13T17:01:00Z",
+		Status:    "running",
+		FilesSeen: 960,
+	}); err != nil {
+		t.Fatalf("SetScanStatus running: %v", err)
+	}
+
+	n, err := store.ResetStaleRunningScans(ctx, "interrupted by server restart")
+	if err != nil {
+		t.Fatalf("ResetStaleRunningScans: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("rows affected = %d, want 1", n)
+	}
+
+	statuses, err := store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatalf("ScanStatus: %v", err)
+	}
+	byLib := map[string]ScanStatus{}
+	for _, st := range statuses {
+		byLib[st.LibraryID] = st
+	}
+	if byLib["alma-movies"].Status != "finished" {
+		t.Fatalf("finished row altered: %+v", byLib["alma-movies"])
+	}
+	shows := byLib["alma-shows"]
+	if shows.Status != "failed" || shows.Message != "interrupted by server restart" || shows.FinishedAt == "" {
+		t.Fatalf("stale running row not reset properly: %+v", shows)
+	}
+	if shows.FilesSeen != 960 {
+		t.Fatalf("FilesSeen = %d, want 960 preserved", shows.FilesSeen)
+	}
+}

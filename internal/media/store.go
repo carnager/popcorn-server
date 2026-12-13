@@ -2117,6 +2117,23 @@ ON CONFLICT(library_id) DO UPDATE SET
 	return err
 }
 
+func (s *Store) ResetStaleRunningScans(ctx context.Context, message string) (int64, error) {
+	if strings.TrimSpace(message) == "" {
+		message = "interrupted by server restart"
+	}
+	res, err := s.db.ExecContext(ctx, `
+UPDATE scan_state
+SET status = 'failed',
+    message = ?,
+    finished_at = ?
+WHERE status = 'running'`,
+		message, time.Now().UTC().Format(time.RFC3339))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 func (s *Store) ScanStatus(ctx context.Context) ([]ScanStatus, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT library_id, COALESCE(started_at, ''), COALESCE(finished_at, ''), status, message, files_seen, media_found, items_imported, files_skipped, errors FROM scan_state ORDER BY library_id`)
 	if err != nil {

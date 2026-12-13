@@ -118,6 +118,13 @@ func New(opts Options) *App {
 		scopedRunning: map[string]bool{},
 	}
 	app.loadRuntimeSettings(ctx)
+	if !media.ScanInProgress() {
+		if n, err := app.store.ResetStaleRunningScans(ctx, "interrupted by server restart"); err != nil {
+			app.log.Warn("reset stale scan state failed", "error", err)
+		} else if n > 0 {
+			app.log.Warn("marked interrupted scans as failed after restart", "count", n)
+		}
+	}
 	app.startOrganizer()
 	app.cleanHLSScratch()
 	app.cleanThumbCache()
@@ -423,10 +430,30 @@ func (a *App) scan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) scanStatus(w http.ResponseWriter, r *http.Request) {
+	before := media.ScanInProgress()
 	status, err := a.store.ScanStatus(r.Context())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if !before && !media.ScanInProgress() {
+		stale := false
+		now := time.Now().UTC().Format(time.RFC3339)
+		for i := range status {
+			if status[i].Status == "running" {
+				stale = true
+				status[i].Status = "failed"
+				if status[i].Message == "" || status[i].Message == "incremental" {
+					status[i].Message = "interrupted"
+				}
+				if status[i].FinishedAt == "" {
+					status[i].FinishedAt = now
+				}
+			}
+		}
+		if stale {
+			_, _ = a.store.ResetStaleRunningScans(r.Context(), "interrupted")
+		}
 	}
 	writeJSON(w, http.StatusOK, status)
 }
