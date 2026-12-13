@@ -1,4 +1,3 @@
-import React from "react";
 import { Activity, AlertCircle, CheckCircle2, RotateCcw, XCircle } from "lucide-react";
 import { api } from "../lib/api";
 import { cx, formatRelTime } from "../lib/format";

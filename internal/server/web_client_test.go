@@ -45,14 +45,17 @@ func TestWebClientAssetsAreStampedAndImmutable(t *testing.T) {
 	}
 }
 
-func TestWebClientFixedFilesAndRemote(t *testing.T) {
-	for _, path := range []string{"/hls.min.js", "/remote.js", "/fonts/inter-var-latin.woff2", "/jassub/jassub.js", "/jassub/jassub-worker.wasm"} {
+func TestWebClientFixedFiles(t *testing.T) {
+	for _, path := range []string{"/hls.min.js", "/fonts/inter-var-latin.woff2", "/jassub/jassub.js", "/jassub/jassub-worker.wasm"} {
 		if rec := webGet(t, path); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `id="app"`) {
 			t.Errorf("%s: code=%d", path, rec.Code)
 		}
 	}
-	if rec := webGet(t, "/remote"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/remote.js?v=") {
-		t.Errorf("/remote: code=%d", rec.Code)
+	if rec := webGet(t, "/remote.js"); strings.Contains(rec.Body.String(), "pairing") {
+		t.Errorf("/remote.js should no longer be served")
+	}
+	if rec := webGet(t, "/remote"); strings.Contains(rec.Body.String(), "/remote.js") {
+		t.Errorf("/remote should no longer serve the retired web remote page")
 	}
 }
 

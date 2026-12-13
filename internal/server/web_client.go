@@ -6,11 +6,9 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 
-	"popcorn/internal/version"
 	"popcorn/web"
 )
 
@@ -28,10 +26,6 @@ var (
 	clientStampOnce sync.Once
 	clientStamp     string
 )
-
-// htmlAssetRef matches local css/js references in remote.html so they can be
-// stamped with the build for cache busting.
-var htmlAssetRef = regexp.MustCompile(`(href|src)="(/[^"?]+\.(?:css|js))"`)
 
 func clientAssetStamp() string {
 	clientStampOnce.Do(func() {
@@ -70,7 +64,7 @@ func legacyMount(path string) (string, bool) {
 
 // isStaticFile reports the fixed-URL files served as they are.
 func isStaticFile(path string) bool {
-	return path == "hls.min.js" || path == "remote.js" ||
+	return path == "hls.min.js" ||
 		strings.HasPrefix(path, "fonts/") || strings.HasPrefix(path, "jassub/")
 }
 
@@ -99,8 +93,6 @@ func webClient() http.Handler {
 			serveStudio(w, r, strings.TrimPrefix(path, "studio"))
 		case strings.HasPrefix(path, "@"):
 			serveClientAsset(w, r, strings.TrimPrefix(path, "@"))
-		case path == "remote":
-			serveRemotePage(w)
 		case isStaticFile(path):
 			if f, err := web.Files.Open(path); err != nil {
 				http.NotFound(w, r)
@@ -176,16 +168,4 @@ func serveStudio(w http.ResponseWriter, r *http.Request, rest string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(data)
-}
-
-func serveRemotePage(w http.ResponseWriter) {
-	data, err := web.Files.ReadFile("remote.html")
-	if err != nil {
-		http.Error(w, "remote page missing", http.StatusInternalServerError)
-		return
-	}
-	ver := url.QueryEscape(version.Version + "-" + version.BuildTime)
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(htmlAssetRef.ReplaceAll(data, []byte(`${1}="${2}?v=`+ver+`"`)))
 }

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -10,7 +10,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { api } from "../lib/api";
-import { countMissing, cx, EXTRA_KINDS, formatBytes, formatMissingSummary, formatRelTime } from "../lib/format";
+import { countMissing, EXTRA_KINDS, formatBytes, formatMissingSummary, formatRelTime } from "../lib/format";
 import type {
   MissingCounts,
   StudioHygieneReport,

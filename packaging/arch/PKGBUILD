@@ -11,6 +11,7 @@ makedepends=('go' 'git')
 optdepends=(
   'intel-media-driver: Intel Quick Sync transcoding'
   'libva-mesa-driver: VAAPI transcoding on Mesa drivers'
+  'yt-dlp: download missing movie trailers and TV theme songs'
   'fzf: terminal selector for popcorn-mpv -selector fzf'
 )
 backup=('etc/popcorn/config.toml')

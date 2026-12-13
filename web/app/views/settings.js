@@ -143,11 +143,6 @@ function AccountSection({ user }) {
         <div><strong>${user.displayName || user.username}</strong><span>${user.username} · ${user.isAdmin ? "Admin" : "User"}</span></div>
         <button type="button" class="btn btn-ghost" onClick=${logout}><${Icon} name="logout" size=${18} /> Sign out</button>
       </div>
-    <//>
-    <${Group} title="Other clients">
-      <${Row} title="Remote control" description="Control a paired TV from this device.">
-        <a class="btn btn-ghost" href="/remote">Open</a>
-      <//>
     <//>`;
 }
 
@@ -494,7 +489,7 @@ function LibraryRow({ library, status: s }) {
   return html`<${Row} title=${library.name} description=${[size, scan].filter(Boolean).join(" · ")} />`;
 }
 
-// Extra places the Add page looks. These are only ever read.
+// Extra places Popcorn Studio's Inbox looks. These are only ever read.
 function DownloadFolders() {
   const [folders, setFolders] = useState(null);
   const [saved, setSaved] = useState("");
@@ -513,9 +508,9 @@ function DownloadFolders() {
     const list = res.folders?.length ? res.folders : [""];
     setFolders(list);
     setSaved(JSON.stringify(list));
-    return "Saved. The Add page is scanning them now.";
+    return "Saved. Popcorn Studio Inbox is scanning them now.";
   });
-  return html`<${Group} title="Download folders" description="Optional extra folders for the Add page. Files here are only read and copied. Files in _incoming, next to your libraries, are moved instead.">
+  return html`<${Group} title="Download folders" description="Optional extra folders for Popcorn Studio's Inbox. Files here are only read and copied. Files in _incoming, next to your libraries, are moved instead.">
     <div class="folder-list">
       ${folders.map((f, i) => html`<div class="folder-row" key=${i}>
         <input type="text" aria-label="Download folder" placeholder="/path/on/the/server" value=${f} onInput=${(e) => update(i, e.currentTarget.value)} />

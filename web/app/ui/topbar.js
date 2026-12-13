@@ -107,7 +107,7 @@ export function TopBar({ user, overlay = false }) {
   }, []);
   const section = loc.parts[0] === "library"
     ? `library:${loc.parts[1]}`
-    : (loc.parts[0] === "add" ? "manage" : loc.parts[0] || "home");
+    : (loc.parts[0] || "home");
   const links = [
     { key: "home", label: "Home", href: "/" },
     ...(libraries || []).map((l) => ({ key: `library:${l.id}`, label: l.name, href: paths.library(l.id) })),

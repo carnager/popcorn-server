@@ -11,10 +11,16 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          react: ["react", "react-dom"],
-          table: ["@tanstack/react-table", "@tanstack/react-virtual"],
-          icons: ["lucide-react"],
+        manualChunks(id) {
+          if (id.includes("/node_modules/react/") || id.includes("/node_modules/react-dom/") || id.includes("/node_modules/scheduler/")) {
+            return "react";
+          }
+          if (id.includes("/node_modules/@tanstack/")) {
+            return "table";
+          }
+          if (id.includes("/node_modules/lucide-react/")) {
+            return "icons";
+          }
         },
       },
     },

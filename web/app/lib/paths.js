@@ -11,8 +11,6 @@ export const paths = {
   search: (term) => `/search${term ? `?q=${enc(term)}` : ""}`,
   watchlist: () => "/watchlist",
   history: () => "/history",
-  add: () => "/manage",
-  manage: (section) => (section ? `/manage?view=${enc(section)}` : "/manage"),
   actor: (name) => `/actor/${enc(name)}`,
   settings: (section) => (section ? `/settings/${enc(section)}` : "/settings"),
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Check, Image as ImageIcon, Loader2, RefreshCw, Sparkles } from "lucide-react";
 import { api, itemImageUrl, q } from "../lib/api";
 import { cx, formatBytes } from "../lib/format";
