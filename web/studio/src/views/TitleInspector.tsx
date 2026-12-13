@@ -42,6 +42,7 @@ function toCsvList(val: string): string[] {
 
 export function TitleInspector({
   titleId,
+  libraryName,
   onMutated,
   onClose,
   onFillOne,
@@ -49,6 +50,7 @@ export function TitleInspector({
   onDirtyChange,
 }: {
   titleId: string;
+  libraryName?: string;
   onMutated: () => void;
   onClose?: () => void;
   onFillOne: (id: string, kinds?: string[]) => void;
@@ -440,6 +442,11 @@ export function TitleInspector({
                 </h2>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-ink-2 tabular-nums">
                   <span>{t.kind === "tv" ? "TV Show" : "Movie"}</span>
+                  {(libraryName || t.libraryId) && (
+                    <span className="rounded border border-line bg-surface px-1.5 py-0 text-[11.5px] font-medium text-ink-2">
+                      {libraryName || t.libraryId}
+                    </span>
+                  )}
                   {t.year ? <span className="text-ink-3">·</span> : null}
                   {t.year ? <span>{t.year}</span> : null}
                   {detail.nfo.officialRating && (

@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { countMissing, cx, formatBytes, resolutionTag } from "../lib/format";
-import type { StudioCatalog, StudioTitle } from "../lib/types";
+import type { StudioCatalog, StudioLib, StudioTitle } from "../lib/types";
 import { Button, EmptyBox, Pill } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { TitleInspector } from "./TitleInspector";
@@ -106,6 +106,7 @@ function slotStateOf(
 }
 
 const EMPTY_TITLES: StudioTitle[] = [];
+const EMPTY_LIBRARIES: StudioLib[] = [];
 const CORE_ROW_MODEL = getCoreRowModel<StudioTitle>();
 const SORTED_ROW_MODEL = getSortedRowModel<StudioTitle>();
 const ESTIMATE_ROW_SIZE = () => 36;
@@ -127,6 +128,7 @@ export function LibraryView({
 }) {
   const { toast } = useToast();
   const [kindFilter, setKindFilter] = useState<"all" | "movie" | "tv">("all");
+  const [libFilter, setLibFilter] = useState<string>("all");
   const [facet, setFacet] = useState<Facet>("all");
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([{ id: "title", desc: false }]);
@@ -148,6 +150,23 @@ export function LibraryView({
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const allTitles = catalog?.titles || EMPTY_TITLES;
+  const libraries = catalog?.libraries || EMPTY_LIBRARIES;
+
+  const libraryMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const l of libraries) {
+      map.set(l.id, l.name || l.id);
+    }
+    return map;
+  }, [libraries]);
+
+  const libCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of allTitles) {
+      map.set(t.libraryId, (map.get(t.libraryId) || 0) + 1);
+    }
+    return map;
+  }, [allTitles]);
 
   const kindCounts = useMemo(() => {
     let movies = 0;
@@ -160,8 +179,13 @@ export function LibraryView({
   }, [allTitles]);
 
   const kindScoped = useMemo(
-    () => (kindFilter === "all" ? allTitles : allTitles.filter((t) => t.kind === kindFilter)),
-    [allTitles, kindFilter],
+    () =>
+      allTitles.filter((t) => {
+        if (kindFilter !== "all" && t.kind !== kindFilter) return false;
+        if (libFilter !== "all" && t.libraryId !== libFilter) return false;
+        return true;
+      }),
+    [allTitles, kindFilter, libFilter],
   );
 
   const counts = useMemo(() => {
@@ -231,12 +255,13 @@ export function LibraryView({
       if (facet === "unmatched" && !t.unmatched) return false;
       if (facet === "4k" && !((t.height || 0) >= 2000 || (t.width || 0) >= 3200)) return false;
       if (q) {
-        const hay = `${t.title} ${t.originalTitle || ""} ${t.year || ""} ${t.relDir} ${(t.genres || []).join(" ")} ${t.imdbId || ""} ${t.tmdbId || ""}`.toLowerCase();
+        const libLabel = libraryMap.get(t.libraryId) || t.libraryId;
+        const hay = `${t.title} ${t.originalTitle || ""} ${t.year || ""} ${libLabel} ${t.relDir} ${(t.genres || []).join(" ")} ${t.imdbId || ""} ${t.tmdbId || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [kindScoped, facet, search]);
+  }, [kindScoped, facet, search, libraryMap]);
 
   const toggleCheck = (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
@@ -300,6 +325,23 @@ export function LibraryView({
                 </span>
               ) : null}
             </div>
+          );
+        },
+      },
+      {
+        id: "library",
+        accessorFn: (row) => libraryMap.get(row.libraryId) || row.libraryId,
+        header: "Library",
+        size: 108,
+        cell: ({ row }) => {
+          const name = libraryMap.get(row.original.libraryId) || row.original.libraryId;
+          return (
+            <span
+              title={name}
+              className="inline-block max-w-full truncate rounded border border-line bg-surface px-1.5 py-0.5 text-[11.5px] font-medium text-ink-2 leading-none"
+            >
+              {name}
+            </span>
           );
         },
       },
@@ -410,7 +452,7 @@ export function LibraryView({
         },
       },
     ],
-    [checked, filtered],
+    [checked, filtered, libraryMap],
   );
 
   const table = useReactTable({
@@ -434,13 +476,14 @@ export function LibraryView({
   // Always jump back to top when changing filters/search so narrow result sets are immediately visible
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0 });
-  }, [kindFilter, facet, search]);
+  }, [kindFilter, libFilter, facet, search]);
 
   // Sync external selection when jumping from Health -> Library
   useEffect(() => {
     if (externalSelectedId) {
       setSelectedId(externalSelectedId);
       setKindFilter("all");
+      setLibFilter("all");
       setFacet("all");
       setSearch("");
     }
@@ -539,6 +582,22 @@ export function LibraryView({
               </button>
             ))}
           </div>
+
+          {libraries.length > 1 && (
+            <select
+              value={libFilter}
+              onChange={(e) => setLibFilter(e.target.value)}
+              aria-label="Filter by library"
+              className="h-7 rounded-md border border-line-strong bg-surface px-2 text-[12.5px] text-ink outline-none focus:border-accent cursor-pointer"
+            >
+              <option value="all">All libraries</option>
+              {libraries.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name || l.id} ({(libCounts.get(l.id) || 0).toLocaleString()})
+                </option>
+              ))}
+            </select>
+          )}
 
           <label className="relative flex items-center flex-1 min-w-[200px] max-w-md">
             <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
@@ -699,7 +758,7 @@ export function LibraryView({
                 key={hg.id}
                 className="grid items-center gap-2 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
                 style={{
-                  gridTemplateColumns: "28px minmax(180px,1fr) 52px 54px 92px 74px 264px",
+                  gridTemplateColumns: "28px minmax(170px,1fr) 108px 52px 54px 92px 72px 264px",
                 }}
               >
                 {hg.headers.map((h) => {
@@ -730,14 +789,15 @@ export function LibraryView({
             {rows.length === 0 ? (
               <EmptyBox
                 title={loading ? "Loading library…" : "No matching titles"}
-                subtitle={search || facet !== "all" || kindFilter !== "all" ? "Active filters or search hid all titles." : undefined}
+                subtitle={search || facet !== "all" || kindFilter !== "all" || libFilter !== "all" ? "Active filters or search hid all titles." : undefined}
                 action={
-                  (search || facet !== "all" || kindFilter !== "all") ? (
+                  (search || facet !== "all" || kindFilter !== "all" || libFilter !== "all") ? (
                     <Button
                       size="xs"
                       variant="secondary"
                       onClick={() => {
                         setKindFilter("all");
+                        setLibFilter("all");
                         setFacet("all");
                         setSearch("");
                       }}
@@ -771,7 +831,7 @@ export function LibraryView({
                         width: "100%",
                         height: `${vRow.size}px`,
                         transform: `translateY(${vRow.start}px)`,
-                        gridTemplateColumns: "28px minmax(180px,1fr) 52px 54px 92px 74px 264px",
+                        gridTemplateColumns: "28px minmax(170px,1fr) 108px 52px 54px 92px 72px 264px",
                       }}
                       className={cx(
                         "grid items-center gap-2 border-b border-line/60 px-3 cursor-pointer transition-colors",
@@ -800,6 +860,10 @@ export function LibraryView({
           {selectedId ? (
             <TitleInspector
               titleId={selectedId}
+              libraryName={(() => {
+                const cur = allTitles.find((x) => x.id === selectedId);
+                return cur ? libraryMap.get(cur.libraryId) || cur.libraryId : undefined;
+              })()}
               onMutated={onReload}
               onFillOne={(id, kinds) => onFillTitles([id], kinds)}
               onSendToRenamer={onSendToRenamer}
