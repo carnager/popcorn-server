@@ -22,6 +22,7 @@ type tmdbName struct {
 
 type tmdbCredits struct {
 	Cast []struct {
+		ID        int    `json:"id"`
 		Name      string `json:"name"`
 		Character string `json:"character"`
 		Profile   string `json:"profile_path"`

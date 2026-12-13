@@ -393,7 +393,7 @@ export interface UpkeepState {
 }
 
 export interface StudioHygieneItem {
-  kind: "dead_thumbs" | "missing_tmdb" | "scene_nfo" | "artwork_clutter";
+  kind: "dead_thumbs" | "missing_tmdb" | "scene_nfo" | "artwork_clutter" | "legacy_actors";
   title: string;
   path: string;
   relPath: string;
@@ -410,6 +410,10 @@ export interface StudioHygieneReport {
   sceneNfoCount: number;
   clutterCount: number;
   clutterBytes: number;
+  legacyActorDirs: number;
+  legacyActorFiles: number;
+  legacyActorBytes: number;
+  actorsDir?: string;
   items: StudioHygieneItem[];
   scannedAt: string;
 }
@@ -422,6 +426,8 @@ export interface StudioHygieneResult {
   tmdbIdsAdded: number;
   sceneNfosRemoved: number;
   clutterRemoved: number;
+  actorsConsolidated: number;
+  actorDirsRemoved: number;
   bytesReclaimed: number;
   errors?: string[];
 }
@@ -467,6 +473,8 @@ export interface AdminSettings {
   configPath: string;
   listen: string;
   databasePath: string;
+  actorsDir: string;
+  effectiveActorsDir: string;
   logLevel: string;
   transcode: {
     ffmpegPath: string;

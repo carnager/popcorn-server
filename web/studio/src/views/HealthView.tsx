@@ -48,6 +48,7 @@ export function HealthView({
     fillTmdbIds: true,
     removeSceneNfos: true,
     removeArtworkClutter: false,
+    consolidateActors: false,
   });
   const [hygieneResult, setHygieneResult] = useState<StudioHygieneResult | null>(null);
 
@@ -96,7 +97,7 @@ export function HealthView({
       });
       setHygieneResult(res);
       toast(
-        `Cleaned ${res.filesModified} NFOs · ${res.thumbsReplaced} thumbs fixed, ${res.sceneNfosRemoved} scene NFOs removed${res.clutterRemoved ? `, ${res.clutterRemoved} clutter files (${formatBytes(res.bytesReclaimed)}) removed` : ""}`,
+        `Cleaned ${res.filesModified} NFOs · ${res.thumbsReplaced} thumbs fixed, ${res.sceneNfosRemoved} scene NFOs removed${res.clutterRemoved ? `, ${res.clutterRemoved} clutter files removed` : ""}${res.actorDirsRemoved ? `, ${res.actorsConsolidated} portraits consolidated (${res.actorDirsRemoved} folders removed)` : ""}${res.bytesReclaimed ? ` (${formatBytes(res.bytesReclaimed)} reclaimed)` : ""}`,
         "ok",
       );
       await scanHygiene();
@@ -181,14 +182,14 @@ export function HealthView({
             <div className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">
               {!hygiene
                 ? "Not scanned"
-                : hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount + hygiene.clutterCount === 0
+                : hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount + hygiene.clutterCount + (hygiene.legacyActorDirs || 0) === 0
                   ? "Spotless"
-                  : `${(hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount + hygiene.clutterCount).toLocaleString()} items`}
+                  : `${(hygiene.deadThumbNfos + hygiene.missingTmdbNfos + hygiene.sceneNfoCount + hygiene.clutterCount + (hygiene.legacyActorDirs || 0)).toLocaleString()} items`}
             </div>
             <div className="mt-1 text-xs text-ink-3">
               {!hygiene
-                ? "Scan for dead actor URLs, missing TMDb IDs, scene .nfo files, and unused Kodi/tMM artwork clutter."
-                : `${hygiene.deadThumbCount} dead thumbs · ${hygiene.missingTmdbNfos} missing IDs · ${hygiene.sceneNfoCount} scene NFOs · ${hygiene.clutterCount.toLocaleString()} unused art (${formatBytes(hygiene.clutterBytes)})`}
+                ? "Scan for dead actor URLs, missing TMDb IDs, scene .nfo files, unused artwork, and per-folder .actors/ dirs."
+                : `${hygiene.deadThumbCount} dead thumbs · ${hygiene.missingTmdbNfos} missing IDs · ${hygiene.sceneNfoCount} scene NFOs · ${hygiene.clutterCount.toLocaleString()} unused art${(hygiene.legacyActorDirs || 0) > 0 ? ` · ${hygiene.legacyActorDirs.toLocaleString()} legacy .actors/ dirs` : ""}`}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -205,7 +206,8 @@ export function HealthView({
                   !hygieneOpts.fixDeadThumbs &&
                   !hygieneOpts.fillTmdbIds &&
                   !hygieneOpts.removeSceneNfos &&
-                  !hygieneOpts.removeArtworkClutter
+                  !hygieneOpts.removeArtworkClutter &&
+                  !hygieneOpts.consolidateActors
                 }
                 onClick={applyHygiene}
               >
@@ -379,6 +381,17 @@ export function HealthView({
                     Remove unused Kodi/tMM artwork ({hygiene.clutterCount.toLocaleString()} · {formatBytes(hygiene.clutterBytes)})
                   </label>
                 )}
+                {(hygiene.legacyActorDirs || 0) > 0 && (
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-accent">
+                    <input
+                      type="checkbox"
+                      checked={hygieneOpts.consolidateActors}
+                      onChange={(e) => setHygieneOpts((p) => ({ ...p, consolidateActors: e.target.checked }))}
+                      className="accent-accent"
+                    />
+                    Consolidate {hygiene.legacyActorDirs.toLocaleString()} per-folder .actors/ ({hygiene.legacyActorFiles.toLocaleString()} files · {formatBytes(hygiene.legacyActorBytes)}) into shared folder
+                  </label>
+                )}
               </div>
             )}
           </div>
@@ -387,7 +400,10 @@ export function HealthView({
               Done: {hygieneResult.filesModified} NFOs updated · {hygieneResult.thumbsReplaced} thumbs fixed ·{" "}
               {hygieneResult.thumbsStripped} dead stripped · {hygieneResult.tmdbIdsAdded} TMDb IDs added ·{" "}
               {hygieneResult.sceneNfosRemoved} scene NFOs removed
-              {hygieneResult.clutterRemoved > 0 && ` · ${hygieneResult.clutterRemoved.toLocaleString()} unused artwork files removed (${formatBytes(hygieneResult.bytesReclaimed)} reclaimed)`}.
+              {hygieneResult.clutterRemoved > 0 && ` · ${hygieneResult.clutterRemoved.toLocaleString()} unused artwork files removed`}
+              {(hygieneResult.actorDirsRemoved || 0) > 0 &&
+                ` · ${hygieneResult.actorsConsolidated.toLocaleString()} portraits consolidated, ${hygieneResult.actorDirsRemoved.toLocaleString()} legacy .actors/ folders removed`}
+              {hygieneResult.bytesReclaimed > 0 && ` (${formatBytes(hygieneResult.bytesReclaimed)} reclaimed)`}.
               {hygieneResult.backupPath && (
                 <div className="mt-0.5 font-mono text-[10px] text-ink-2">Backup: {hygieneResult.backupPath}</div>
               )}

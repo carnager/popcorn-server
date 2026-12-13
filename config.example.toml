@@ -6,6 +6,8 @@
 listen = ":8097"
 logLevel = "info"
 databasePath = "./popcorn.db"
+# Optional shared folder for actor portraits (defaults to an "actors" dir next to databasePath).
+# actorsDir = "/media/.actors"
 
 [transcode]
 ffmpegPath = "ffmpeg"

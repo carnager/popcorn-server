@@ -16,6 +16,7 @@ import {
   Search,
   Sparkles,
   Tv,
+  Upload,
   Users,
   X,
 } from "lucide-react";
@@ -116,6 +117,17 @@ export function TitleInspector({
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({ 1: true });
   const [themePlaying, setThemePlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [fetchingActors, setFetchingActors] = useState(false);
+  const [editingActor, setEditingActor] = useState<string | null>(null);
+  const [actorUrlInput, setActorUrlInput] = useState("");
+  const [savingActor, setSavingActor] = useState(false);
+  const [actorBust, setActorBust] = useState(0);
+  const actorFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setEditingActor(null);
+    setActorUrlInput("");
+  }, [titleId]);
 
   useEffect(() => {
     if (audioRef.current) {
@@ -332,6 +344,69 @@ export function TitleInspector({
     setArtKind(k);
     setArtSeason(seasonNum);
     setTab("artwork");
+  };
+
+  const fetchTitleActors = async () => {
+    setFetchingActors(true);
+    try {
+      const res = await api<{ added: number; checked: number }>("/api/studio/title/fetch-actors", {
+        method: "POST",
+        body: { id: t.id },
+      });
+      setActorBust((v) => v + 1);
+      await load(true);
+      onMutated();
+      if (res.added > 0) {
+        toast(`Found ${res.added} actor portrait${res.added === 1 ? "" : "s"} (checked ${res.checked})`, "ok");
+      } else {
+        toast(`Checked ${res.checked} missing cast across TMDb & Wikidata — no new portraits found`, "info");
+      }
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setFetchingActors(false);
+    }
+  };
+
+  const saveActorByUrl = async (actorName: string) => {
+    if (!actorUrlInput.trim()) return;
+    setSavingActor(true);
+    try {
+      await api("/api/studio/actor/portrait", {
+        method: "POST",
+        body: { name: actorName, titleId: t.id, url: actorUrlInput.trim() },
+      });
+      setActorBust((v) => v + 1);
+      setEditingActor(null);
+      setActorUrlInput("");
+      await load(true);
+      toast(`Updated portrait for ${actorName}`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSavingActor(false);
+    }
+  };
+
+  const saveActorByFile = async (actorName: string, file: File) => {
+    setSavingActor(true);
+    try {
+      const form = new FormData();
+      form.append("name", actorName);
+      form.append("titleId", t.id);
+      form.append("file", file);
+      await api("/api/studio/actor/portrait", { method: "POST", body: form });
+      setActorBust((v) => v + 1);
+      setEditingActor(null);
+      setActorUrlInput("");
+      await load(true);
+      toast(`Uploaded portrait for ${actorName}`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSavingActor(false);
+      if (actorFileRef.current) actorFileRef.current.value = "";
+    }
   };
 
   return (
@@ -669,18 +744,29 @@ export function TitleInspector({
                     <span className="font-medium text-ink">Actor Portraits</span>
                   </span>
                   <span className="flex items-center gap-2 shrink-0">
-                    <span className="font-mono text-[11px] text-ink-3 tabular-nums">
-                      {(() => {
-                        const list = detail.nfo.actors || [];
-                        const local = list.filter((a) => a.hasLocal).length;
-                        return list.length > 0 ? `${local}/${list.length}` : "None";
-                      })()}
-                    </span>
-                    {detail.missing.actors ? (
-                      <Button size="xs" variant="secondary" onClick={() => onFillOne(t.id, ["actors"])}>
-                        Fetch {detail.missing.actors}
-                      </Button>
-                    ) : null}
+                    {(() => {
+                      const list = detail.nfo.actors || [];
+                      const local = list.filter((a) => a.hasLocal).length;
+                      return (
+                        <>
+                          <span className="font-mono text-[11px] text-ink-3 tabular-nums">
+                            {list.length > 0 ? `${local}/${list.length}` : "None"}
+                          </span>
+                          {list.length > local && (
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              loading={fetchingActors}
+                              onClick={() => void fetchTitleActors()}
+                              title="Search TMDb credits and Wikidata/Wikimedia Commons for missing portraits"
+                            >
+                              <Download className="h-3 w-3" />
+                              Find photos
+                            </Button>
+                          )}
+                        </>
+                      );
+                    })()}
                   </span>
                 </div>
 
@@ -844,23 +930,106 @@ export function TitleInspector({
                     <Users className="h-3 w-3" />
                     Cast ({detail.nfo.actors!.length})
                   </span>
+                  <span className="text-[10px] text-ink-3">Click Set to upload or paste a portrait</span>
                 </div>
-                <div className="rounded-lg border border-line bg-surface divide-y divide-line max-h-60 overflow-y-auto">
-                  {detail.nfo.actors!.slice(0, 40).map((a, i) => (
-                    <div key={`${a.name}-${i}`} className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          title={a.hasLocal ? "Portrait saved in .actors/" : a.thumb ? "URL in NFO (not downloaded yet)" : "No portrait URL"}
-                          className={cx(
-                            "h-1.5 w-1.5 shrink-0 rounded-full",
-                            a.hasLocal ? "bg-ok" : a.thumb ? "bg-warn" : "bg-ink-3/35",
-                          )}
-                        />
-                        <span className="truncate font-medium text-ink">{a.name}</span>
-                      </span>
-                      {a.role && <span className="truncate text-[11px] text-ink-3 text-right max-w-[50%]">{a.role}</span>}
-                    </div>
-                  ))}
+                <input
+                  ref={actorFileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f && editingActor) void saveActorByFile(editingActor, f);
+                  }}
+                />
+                <div className="rounded-lg border border-line bg-surface divide-y divide-line max-h-72 overflow-y-auto">
+                  {detail.nfo.actors!.slice(0, 40).map((a, i) => {
+                    const isEditing = editingActor === a.name;
+                    const imgSrc = a.hasLocal
+                      ? q("/api/actors/image", {
+                          name: a.name,
+                          itemId: t.itemId || undefined,
+                          v: actorBust || undefined,
+                        })
+                      : "";
+                    return (
+                      <div key={`${a.name}-${i}`} className="flex flex-col">
+                        <div className="group flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
+                          <span className="flex items-center gap-2 min-w-0">
+                            {imgSrc ? (
+                              <img
+                                src={imgSrc}
+                                alt=""
+                                loading="lazy"
+                                className="h-6 w-6 shrink-0 rounded-full object-cover border border-line"
+                              />
+                            ) : (
+                              <span
+                                title={a.thumb ? "Portrait URL in NFO (not downloaded)" : "No portrait"}
+                                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[10px] font-medium text-ink-3 border border-line"
+                              >
+                                {a.name.slice(0, 1).toUpperCase()}
+                              </span>
+                            )}
+                            <span className="min-w-0">
+                              <span className="block truncate font-medium text-ink leading-tight">{a.name}</span>
+                              {a.role && <span className="block truncate text-[10px] text-ink-3 leading-tight">{a.role}</span>}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingActor(isEditing ? null : a.name);
+                              setActorUrlInput("");
+                            }}
+                            className={cx(
+                              "shrink-0 rounded border px-1.5 py-0.5 text-[10px] transition-colors cursor-pointer",
+                              isEditing
+                                ? "border-accent bg-accent-soft text-accent"
+                                : "border-line text-ink-3 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:border-line-strong hover:text-ink",
+                            )}
+                          >
+                            {isEditing ? "Cancel" : a.hasLocal ? "Change" : "Set"}
+                          </button>
+                        </div>
+                        {isEditing && (
+                          <div className="flex flex-wrap items-center gap-1.5 border-t border-line bg-panel px-3 py-2">
+                            <input
+                              type="url"
+                              value={actorUrlInput}
+                              onChange={(e) => setActorUrlInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void saveActorByUrl(a.name);
+                                }
+                              }}
+                              placeholder="Paste image URL (https://…)"
+                              className="h-6 flex-1 min-w-[160px] rounded border border-line-strong bg-surface px-2 text-[11px] text-ink outline-none focus:border-accent"
+                            />
+                            <Button
+                              size="xs"
+                              variant="primary"
+                              loading={savingActor}
+                              disabled={!actorUrlInput.trim()}
+                              onClick={() => void saveActorByUrl(a.name)}
+                            >
+                              Save URL
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="secondary"
+                              disabled={savingActor}
+                              onClick={() => actorFileRef.current?.click()}
+                            >
+                              <Upload className="h-3 w-3" />
+                              Upload
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             )}

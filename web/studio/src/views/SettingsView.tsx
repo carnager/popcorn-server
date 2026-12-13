@@ -146,6 +146,11 @@ export function SettingsView({
           {section === "libraries" && (
             <LibrariesPanel
               data={libsResp}
+              settings={settings}
+              onSettingsUpdated={(next) => {
+                setSettings(next);
+                onLibrariesChanged();
+              }}
               onUpdated={(next) => {
                 setLibsResp(next);
                 onLibrariesChanged();
@@ -191,9 +196,13 @@ export function SettingsView({
 
 function LibrariesPanel({
   data,
+  settings,
+  onSettingsUpdated,
   onUpdated,
 }: {
   data: AdminLibrariesResponse | null;
+  settings: AdminSettings | null;
+  onSettingsUpdated: (next: AdminSettings) => void;
   onUpdated: (next: AdminLibrariesResponse) => void;
 }) {
   const { toast } = useToast();
@@ -204,15 +213,21 @@ function LibrariesPanel({
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
 
+  const [actorsDir, setActorsDir] = useState(settings?.actorsDir || "");
+  const [savingActorsDir, setSavingActorsDir] = useState(false);
+  useEffect(() => {
+    setActorsDir(settings?.actorsDir || "");
+  }, [settings?.actorsDir]);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ name: "", path: "", type: "movies" });
 
   // Folder browser
-  const [browseTarget, setBrowseTarget] = useState<"new" | "edit" | null>(null);
+  const [browseTarget, setBrowseTarget] = useState<"new" | "edit" | "actors" | null>(null);
   const [browseData, setBrowseData] = useState<BrowseResponse | null>(null);
   const [browsing, setBrowsing] = useState(false);
 
-  const openBrowser = async (target: "new" | "edit", startPath = "") => {
+  const openBrowser = async (target: "new" | "edit" | "actors", startPath = "") => {
     setBrowseTarget(target);
     setBrowsing(true);
     try {
@@ -223,6 +238,22 @@ function LibrariesPanel({
       setBrowseTarget(null);
     } finally {
       setBrowsing(false);
+    }
+  };
+
+  const saveActorsDir = async () => {
+    setSavingActorsDir(true);
+    try {
+      const next = await api<AdminSettings>("/api/admin/settings", {
+        method: "PUT",
+        body: { actorsDir: actorsDir.trim() },
+      });
+      onSettingsUpdated(next);
+      toast("Shared actors folder saved", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSavingActorsDir(false);
     }
   };
 
@@ -483,6 +514,53 @@ function LibrariesPanel({
         </div>
       )}
 
+      {/* Shared Actors Folder */}
+      {settings && (
+        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                Shared Actor Portraits Folder
+                <EnvLockBadge locked={settings.lockedByEnv?.actorsDir} />
+              </div>
+              <p className="text-[11px] text-ink-3 mt-0.5">
+                Single shared folder for actor portraits across all Movies &amp; TV Shows (e.g.{" "}
+                <span className="font-mono">/mnt/nas/Videos/.actors</span>). Leave empty to use{" "}
+                <span className="font-mono">{settings.effectiveActorsDir || "actors/"}</span>.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              disabled={settings.lockedByEnv?.actorsDir}
+              value={actorsDir}
+              onChange={(e) => setActorsDir(e.target.value)}
+              placeholder={settings.effectiveActorsDir || "/mnt/nas/Videos/.actors"}
+              className={cx(inputCls, "font-mono flex-1 min-w-[220px]")}
+            />
+            <Button
+              size="xs"
+              variant="secondary"
+              disabled={settings.lockedByEnv?.actorsDir}
+              onClick={() => void openBrowser("actors", actorsDir || settings.effectiveActorsDir)}
+            >
+              <FolderOpen className="h-3.5 w-3.5" />
+              Browse
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={settings.lockedByEnv?.actorsDir}
+              loading={savingActorsDir}
+              onClick={() => void saveActorsDir()}
+            >
+              <Save className="h-3.5 w-3.5" />
+              Save
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Inline Folder Browser modal */}
       {browseTarget && browseData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
@@ -508,6 +586,7 @@ function LibrariesPanel({
                   variant="primary"
                   onClick={() => {
                     if (browseTarget === "new") setPath(browseData.path);
+                    else if (browseTarget === "actors") setActorsDir(browseData.path);
                     else setEditForm((p) => ({ ...p, path: browseData.path }));
                     setBrowseTarget(null);
                   }}

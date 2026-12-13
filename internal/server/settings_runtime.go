@@ -102,6 +102,9 @@ func (a *App) buildRuntimeConfig(db map[string]string) (config.Config, error) {
 	if v, ok := db["server.logLevel"]; ok && !locked("logLevel") {
 		base.LogLevel = v
 	}
+	if v, ok := db["server.actorsDir"]; ok && !locked("actorsDir") {
+		base.ActorsDir = v
+	}
 	if v, ok := db["server.libraries"]; ok && !locked("libraries") {
 		var libs []config.Library
 		if err := json.Unmarshal([]byte(v), &libs); err != nil {
@@ -203,7 +206,7 @@ func (a *App) applyRuntimeConfig(next config.Config) {
 		if strings.TrimSpace(next.TMDbAPIKey) != "" || strings.TrimSpace(next.TMDbReadToken) != "" {
 			tmdb = organizerTMDb{a}
 		}
-		org.UpdateConfig(next.Libraries, tmdb, next.FanartAPIKey, next.FFmpegPath, next.FFprobePath, next.YtDlpPath, next.YtDlpCookiesPath)
+		org.UpdateConfig(next.Libraries, tmdb, next.FanartAPIKey, next.FFmpegPath, next.FFprobePath, next.YtDlpPath, next.YtDlpCookiesPath, next.EffectiveActorsDir())
 	}
 	if hook != nil {
 		hook(next.Clone())
@@ -252,10 +255,12 @@ func formatDurationClean(d time.Duration) string {
 }
 
 type adminSettingsResponse struct {
-	ConfigPath   string                     `json:"configPath"`
-	Listen       string                     `json:"listen"`
-	DatabasePath string                     `json:"databasePath"`
-	LogLevel     string                     `json:"logLevel"`
+	ConfigPath         string                     `json:"configPath"`
+	Listen             string                     `json:"listen"`
+	DatabasePath       string                     `json:"databasePath"`
+	ActorsDir          string                     `json:"actorsDir"`
+	EffectiveActorsDir string                     `json:"effectiveActorsDir"`
+	LogLevel           string                     `json:"logLevel"`
 	Transcode    adminTranscodeSettings     `json:"transcode"`
 	Scanner      adminScannerSettings       `json:"scanner"`
 	Integrations adminIntegrationsSettings  `json:"integrations"`
@@ -302,10 +307,12 @@ func (a *App) buildAdminSettingsResponse(cfg config.Config) adminSettingsRespons
 		}
 	}
 	return adminSettingsResponse{
-		ConfigPath:   cfg.ConfigPath,
-		Listen:       cfg.Listen,
-		DatabasePath: cfg.DatabasePath,
-		LogLevel:     cfg.LogLevel,
+		ConfigPath:         cfg.ConfigPath,
+		Listen:             cfg.Listen,
+		DatabasePath:       cfg.DatabasePath,
+		ActorsDir:          cfg.ActorsDir,
+		EffectiveActorsDir: cfg.EffectiveActorsDir(),
+		LogLevel:           cfg.LogLevel,
 		Transcode: adminTranscodeSettings{
 			FFmpegPath:       cfg.FFmpegPath,
 			FFprobePath:      cfg.FFprobePath,
@@ -352,6 +359,7 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		LogLevel  *string `json:"logLevel"`
+		ActorsDir *string `json:"actorsDir"`
 		Transcode *struct {
 			FFmpegPath       *string `json:"ffmpegPath"`
 			FFprobePath      *string `json:"ffprobePath"`
@@ -420,6 +428,7 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	setStr("logLevel", "server.logLevel", in.LogLevel)
+	setStr("actorsDir", "server.actorsDir", in.ActorsDir)
 	if in.Transcode != nil {
 		setStr("ffmpegPath", "transcode.ffmpegPath", in.Transcode.FFmpegPath)
 		setStr("ffprobePath", "transcode.ffprobePath", in.Transcode.FFprobePath)

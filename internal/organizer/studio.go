@@ -503,7 +503,7 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 						t.nfo = movieNFOPath
 					}
 				}
-				refreshUpkeepTitle(t, s.loadUnavailable(ctx))
+				s.refreshUpkeepTitle(t, s.loadUnavailable(ctx))
 				return t, []media.Item{it}, nil
 			}
 		}
@@ -556,7 +556,7 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 		if t == nil {
 			return nil, nil, os.ErrNotExist
 		}
-		refreshUpkeepTitle(t, s.loadUnavailable(ctx))
+		s.refreshUpkeepTitle(t, s.loadUnavailable(ctx))
 		return t, eps, nil
 	}
 	return nil, nil, os.ErrNotExist
@@ -569,7 +569,7 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 	if err != nil {
 		return StudioTitleDetail{}, err
 	}
-	nfo, hasNFO := readStudioNFO(t.nfo, t.dir, func(name, dir string) string { return media.FindActorThumb(name, dir) })
+	nfo, hasNFO := readStudioNFO(t.nfo, t.dir, func(name, _ string) string { return s.findLocalActorThumb(name, t.dir) })
 	if !hasNFO {
 		nfo = StudioNFO{
 			Title:          t.Title,

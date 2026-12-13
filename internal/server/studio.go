@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strconv"
@@ -178,6 +179,96 @@ func (a *App) studioApplyArtwork(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
+}
+
+func (a *App) studioFetchTitleActors(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	var body struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	if id == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	added, checked, err := a.organizer.FetchTitleActorPortraits(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "title not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"added": added, "checked": checked})
+}
+
+func (a *App) studioSaveActorPortrait(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 11<<20)
+	var name, titleID, imageURL string
+	var data []byte
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "multipart/form-data") {
+		if err := r.ParseMultipartForm(11 << 20); err != nil {
+			http.Error(w, "invalid upload (max 10 MB)", http.StatusBadRequest)
+			return
+		}
+		name = strings.TrimSpace(r.FormValue("name"))
+		titleID = strings.TrimSpace(r.FormValue("titleId"))
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, "missing file", http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		var rerr error
+		data, rerr = io.ReadAll(io.LimitReader(file, 10<<20+1))
+		if rerr != nil {
+			http.Error(w, "could not read upload", http.StatusBadRequest)
+			return
+		}
+		if len(data) > 10<<20 {
+			http.Error(w, "image exceeds 10 MB limit", http.StatusRequestEntityTooLarge)
+			return
+		}
+	} else {
+		var body struct {
+			Name    string `json:"name"`
+			TitleID string `json:"titleId"`
+			URL     string `json:"url"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		name = strings.TrimSpace(body.Name)
+		titleID = strings.TrimSpace(body.TitleID)
+		imageURL = strings.TrimSpace(body.URL)
+	}
+	if name == "" {
+		http.Error(w, "actor name is required", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	dest, err := a.organizer.SaveActorPortrait(r.Context(), name, titleID, data, imageURL)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"imageUrl": a.actorImageURL(name, dest, nil),
+	})
 }
 
 func (a *App) studioSeasonPoster(w http.ResponseWriter, r *http.Request) {

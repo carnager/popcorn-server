@@ -48,11 +48,13 @@ func (s *Service) saveLogo(ctx context.Context, dir string, logos []tmdbImage, o
 	}
 }
 
-// saveActors stores portraits in .actors, named the way the scanner looks them up.
+// saveActors stores portraits in the shared actors directory (or per-title .actors
+// when no shared directory is configured), named the way the scanner looks them up.
 func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, warnings *[]string) {
 	type job struct{ name, profile string }
 	var jobs []job
 	seen := map[string]bool{}
+	shared := s.sharedActorsDir()
 	for _, a := range c.Cast {
 		if len(jobs) >= maxActorImages {
 			break
@@ -62,12 +64,18 @@ func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, war
 			continue
 		}
 		seen[strings.ToLower(name)] = true
-		jobs = append(jobs, job{name, a.Profile})
+		if shared != "" && media.FindActorThumb(a.Name, shared) != "" {
+			continue
+		}
+		jobs = append(jobs, job{a.Name, a.Profile})
 	}
 	if len(jobs) == 0 {
 		return
 	}
-	actors := filepath.Join(dir, ".actors")
+	actors := shared
+	if actors == "" {
+		actors = filepath.Join(dir, ".actors")
+	}
 	if err := os.MkdirAll(actors, 0o755); err != nil {
 		*warnings = append(*warnings, "Could not save actor images: "+err.Error())
 		return
@@ -79,19 +87,23 @@ func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, war
 	for _, j := range jobs {
 		wg.Add(1)
 		limit <- struct{}{}
-		go func() {
+		go func(j job) {
 			defer wg.Done()
 			defer func() { <-limit }()
 			data, err := s.fetchImage(ctx, actorImageSize+j.profile)
 			if err == nil {
-				err = writeNew(filepath.Join(actors, j.name), data)
+				if shared != "" {
+					_, err = writeActorPortrait(actors, j.name, data, false)
+				} else {
+					err = writeNew(filepath.Join(actors, media.ActorImageFile(j.name)), data)
+				}
 			}
 			if err != nil {
 				mu.Lock()
 				failed++
 				mu.Unlock()
 			}
-		}()
+		}(j)
 	}
 	wg.Wait()
 	if failed > 0 && ctx.Err() == nil {

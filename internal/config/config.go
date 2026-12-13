@@ -19,6 +19,7 @@ type Config struct {
 	Listen            string          `json:"listen" toml:"listen"`
 	LogLevel          string          `json:"logLevel" toml:"logLevel"`
 	DatabasePath      string          `json:"databasePath" toml:"databasePath"`
+	ActorsDir         string          `json:"actorsDir" toml:"actorsDir"`
 	Libraries         []Library       `json:"libraries" toml:"libraries"`
 	FFmpegPath        string          `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath       string          `json:"ffprobePath" toml:"ffprobePath"`
@@ -57,6 +58,24 @@ func (c Config) Clone() Config {
 	return out
 }
 
+// EffectiveActorsDir returns the configured shared actor portrait directory
+// (expanding leading ~/), or falls back to an "actors" folder next to the DB.
+func (c Config) EffectiveActorsDir() string {
+	p := strings.TrimSpace(c.ActorsDir)
+	if p != "" {
+		if strings.HasPrefix(p, "~/") {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				p = filepath.Join(home, p[2:])
+			}
+		}
+		return filepath.Clean(p)
+	}
+	if db := strings.TrimSpace(c.DatabasePath); db != "" && db != ":memory:" {
+		return filepath.Join(filepath.Dir(db), "actors")
+	}
+	return ""
+}
+
 type Library struct {
 	ID   string `json:"id" toml:"id"`
 	Name string `json:"name" toml:"name"`
@@ -79,6 +98,7 @@ type serverSection struct {
 	Listen       string `json:"listen" toml:"listen"`
 	LogLevel     string `json:"logLevel" toml:"logLevel"`
 	DatabasePath string `json:"databasePath" toml:"databasePath"`
+	ActorsDir    string `json:"actorsDir" toml:"actorsDir"`
 }
 
 type transcodeSection struct {
@@ -119,6 +139,7 @@ type diskConfig struct {
 	Listen            string    `json:"listen" toml:"listen"`
 	LogLevel          string    `json:"logLevel" toml:"logLevel"`
 	DatabasePath      string    `json:"databasePath" toml:"databasePath"`
+	ActorsDir         string    `json:"actorsDir" toml:"actorsDir"`
 	Libraries         []Library `json:"libraries" toml:"libraries"`
 	FFmpegPath        string    `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath       string    `json:"ffprobePath" toml:"ffprobePath"`
@@ -236,6 +257,12 @@ func merge(cfg *Config, raw diskConfig) error {
 	}
 	if raw.Server.DatabasePath != "" {
 		cfg.DatabasePath = raw.Server.DatabasePath
+	}
+	if raw.ActorsDir != "" {
+		cfg.ActorsDir = raw.ActorsDir
+	}
+	if raw.Server.ActorsDir != "" {
+		cfg.ActorsDir = raw.Server.ActorsDir
 	}
 	if raw.Libraries != nil {
 		cfg.Libraries = raw.Libraries
@@ -411,6 +438,10 @@ func applyEnv(cfg *Config) error {
 		cfg.DatabasePath = v
 		mark("databasePath")
 	}
+	if v := os.Getenv("POPCORN_ACTORS_DIR"); v != "" {
+		cfg.ActorsDir = v
+		mark("actorsDir")
+	}
 	if v := os.Getenv("POPCORN_FFMPEG"); v != "" {
 		cfg.FFmpegPath = v
 		mark("ffmpegPath")
@@ -555,6 +586,7 @@ func Normalize(cfg *Config) {
 	cfg.FFprobePath = strings.TrimSpace(cfg.FFprobePath)
 	cfg.YtDlpPath = strings.TrimSpace(cfg.YtDlpPath)
 	cfg.YtDlpCookiesPath = strings.TrimSpace(cfg.YtDlpCookiesPath)
+	cfg.ActorsDir = strings.TrimSpace(cfg.ActorsDir)
 	cfg.TraktClientID = strings.TrimSpace(cfg.TraktClientID)
 	cfg.TraktClientSecret = strings.TrimSpace(cfg.TraktClientSecret)
 	cfg.TraktAPIURL = strings.TrimSpace(cfg.TraktAPIURL)

@@ -208,7 +208,7 @@ func (s *Service) ensureUpkeepTitle(ctx context.Context, id string) *upkeepTitle
 		return nil
 	}
 	unavail := s.loadUnavailable(ctx)
-	refreshUpkeepTitle(resolved, unavail)
+	s.refreshUpkeepTitle(resolved, unavail)
 	s.upkeep.mu.Lock()
 	if s.upkeep.titles == nil {
 		s.upkeep.titles = map[string]*upkeepTitle{}
@@ -350,17 +350,17 @@ func nfoActors(path string) []actorRef {
 	}
 }
 
-func missingActors(path, dir string) []actorRef {
+func (s *Service) missingActors(path, dir string) []actorRef {
 	var out []actorRef
 	seen := map[string]bool{}
-	actorDir := filepath.Join(dir, ".actors")
+	dirs := s.actorSearchDirs(dir)
 	for _, a := range nfoActors(path) {
 		key := strings.ToLower(a.name)
 		if a.name == "" || a.thumb == "" || seen[key] || actorImageURL(a.thumb) == "" {
 			continue
 		}
 		seen[key] = true
-		if media.ActorImageFile(a.name) != "" && media.FindActorThumb(a.name, actorDir) == "" {
+		if media.ActorImageFile(a.name) != "" && media.FindActorThumb(a.name, dirs...) == "" {
 			out = append(out, a)
 		}
 	}
@@ -488,7 +488,7 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 			go func() {
 				defer wg.Done()
 				for t := range ch {
-					refreshUpkeepTitle(t, unavail)
+					s.refreshUpkeepTitle(t, unavail)
 				}
 			}()
 		}
@@ -685,7 +685,7 @@ func (s *Service) RecheckUnavailable(ctx context.Context, id, kind string) error
 		}
 	}
 	for _, t := range list {
-		refreshUpkeepTitle(t, unavail)
+		s.refreshUpkeepTitle(t, unavail)
 	}
 	s.rebuildAuditLocked()
 	return nil
@@ -759,7 +759,7 @@ func applyUnavailable(t *upkeepTitle, unavail map[string]bool) {
 	move("stills", &t.Missing.Stills, &t.Unavailable.Stills)
 }
 
-func refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
+func (s *Service) refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 	t.Missing = MissingCounts{}
 	t.Unavailable = MissingCounts{}
 	if fileExists(t.nfo) && (t.tmdb == 0 || t.imdb == "" || (t.Kind == "tv" && t.tvdb == 0)) {
@@ -807,7 +807,7 @@ func refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 		if findTrailerPath(t.dir, t.item.Path) == "" {
 			t.Missing.Trailer = 1
 		}
-		t.actors = missingActors(t.nfo, t.dir)
+		t.actors = s.missingActors(t.nfo, t.dir)
 		t.Missing.Actors = len(t.actors)
 		applyUnavailable(t, unavail)
 		return
@@ -828,7 +828,7 @@ func refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 	if !fileExists(filepath.Join(t.dir, "theme.mp3")) {
 		t.Missing.Theme = 1
 	}
-	t.actors = missingActors(t.nfo, t.dir)
+	t.actors = s.missingActors(t.nfo, t.dir)
 	t.Missing.Actors = len(t.actors)
 	t.seasons = nil
 	for season, seasonDir := range t.seasonOf {
@@ -857,7 +857,7 @@ func refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 func (s *Service) refreshAuditTitles(ctx context.Context, updated []*upkeepTitle) {
 	unavail := s.loadUnavailable(ctx)
 	for _, t := range updated {
-		refreshUpkeepTitle(t, unavail)
+		s.refreshUpkeepTitle(t, unavail)
 	}
 	s.rebuildAuditLocked()
 }
@@ -1173,7 +1173,7 @@ func (s *Service) IdentifyUpkeepTitle(id string, tmdbID int) error {
 	s.clearUnavailable(ctx, t.ID, "")
 	t.tmdb = tmdbID
 	t.Unmatched = false
-	refreshUpkeepTitle(t, nil)
+	s.refreshUpkeepTitle(t, nil)
 	s.bump(func(k *UpkeepTask) { k.Total, k.Stage = 1, "Downloading" })
 	go s.runFill(ctx, []*upkeepTitle{t}, nil)
 	return nil
@@ -1249,7 +1249,7 @@ func (s *Service) NotifyItemsAdded(paths []string) {
 					t.nfo = movieNFOPath
 				}
 			}
-			refreshUpkeepTitle(t, unavail)
+			s.refreshUpkeepTitle(t, unavail)
 			added = append(added, t)
 		}
 		shows := map[string]*upkeepTitle{}
@@ -1293,7 +1293,7 @@ func (s *Service) NotifyItemsAdded(paths []string) {
 				}
 			}
 			for _, t := range shows {
-				refreshUpkeepTitle(t, unavail)
+				s.refreshUpkeepTitle(t, unavail)
 				added = append(added, t)
 			}
 		}
@@ -1317,7 +1317,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	// the last audit (e.g. updated actor URLs or added TMDb IDs) are honored
 	// instead of staging stale URLs and marking fresh assets unavailable.
 	cur := *t
-	refreshUpkeepTitle(&cur, nil)
+	s.refreshUpkeepTitle(&cur, nil)
 	m := filterMissing(cur.Missing, kinds)
 	expected := m.total()
 	if expected == 0 {
@@ -1339,8 +1339,9 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	var warnings []string
 	wantActors := len(kinds) == 0 || kinds["actors"]
 	resolvedID := 0
+	actorsAdded := 0
 	if m.Actors > 0 && !cur.flat {
-		s.stageActors(ctx, dir, cur.actors)
+		actorsAdded = s.stageActors(ctx, dir, cur.actors)
 	}
 	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Trailer+m.Seasons+m.Stills > 0 {
 		id, reason := s.resolveTMDb(ctx, &cur)
@@ -1364,11 +1365,12 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 		}
 	}
 	added, err := linkInto(dir, cur.dir)
+	added += actorsAdded
 	// Record cleanly-checked assets that aren't available online so they don't
 	// stay stuck in the actionable queue after Fill in finishes.
 	if err == nil && len(warnings) == 0 && ctx.Err() == nil {
 		probe := cur
-		refreshUpkeepTitle(&probe, nil)
+		s.refreshUpkeepTitle(&probe, nil)
 		if m.Actors > 0 && probe.Missing.Actors > 0 {
 			s.markUnavailable(ctx, cur.ID, "actors")
 		}
@@ -1399,17 +1401,26 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	return added, expected, warnings, err
 }
 
-func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef) {
-	target := filepath.Join(dir, ".actors")
-	if err := os.MkdirAll(target, 0o755); err != nil {
-		return
+func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef) int {
+	shared := s.sharedActorsDir()
+	target := shared
+	if target == "" {
+		target = filepath.Join(dir, ".actors")
 	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return 0
+	}
+	var added int
+	var addMu sync.Mutex
 	var wg sync.WaitGroup
 	limit := make(chan struct{}, 4)
 	for _, a := range actors {
+		if shared != "" && media.FindActorThumb(a.name, shared) != "" {
+			continue
+		}
 		wg.Add(1)
 		limit <- struct{}{}
-		go func() {
+		go func(a actorRef) {
 			defer wg.Done()
 			defer func() { <-limit }()
 			link := actorImageURL(a.thumb)
@@ -1417,14 +1428,23 @@ func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef
 			if err != nil {
 				return
 			}
+			if shared != "" {
+				if written, werr := writeActorPortrait(target, a.name, data, false); werr == nil && written != "" {
+					addMu.Lock()
+					added++
+					addMu.Unlock()
+				}
+				return
+			}
 			name := media.ActorImageFile(a.name)
 			if strings.HasPrefix(string(data), "\x89PNG") {
 				name = strings.TrimSuffix(name, ".jpg") + ".png"
 			}
 			_ = writeNew(filepath.Join(target, name), data)
-		}()
+		}(a)
 	}
 	wg.Wait()
+	return added
 }
 
 func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string) error {

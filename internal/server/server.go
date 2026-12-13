@@ -296,6 +296,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/studio/title/rescrape", a.studioRescrape)
 	mux.HandleFunc("GET /api/studio/title/artwork", a.studioArtworkOptions)
 	mux.HandleFunc("POST /api/studio/title/artwork", a.studioApplyArtwork)
+	mux.HandleFunc("POST /api/studio/title/fetch-actors", a.studioFetchTitleActors)
+	mux.HandleFunc("POST /api/studio/actor/portrait", a.studioSaveActorPortrait)
 	mux.HandleFunc("GET /api/studio/title/season-poster", a.studioSeasonPoster)
 	mux.HandleFunc("POST /api/studio/hygiene/scan", a.studioHygieneScan)
 	mux.HandleFunc("POST /api/studio/hygiene/apply", a.studioHygieneApply)
@@ -930,7 +932,17 @@ func (a *App) actorsForShowResponse(ctx context.Context, libraryID, showTitle st
 	return out
 }
 
+func (a *App) actorsDir() string {
+	return a.config().EffectiveActorsDir()
+}
+
 func (a *App) actorForResponse(actor media.Actor) media.Actor {
+	if dir := a.actorsDir(); dir != "" {
+		if thumb := media.FindActorThumb(actor.Name, dir); thumb != "" {
+			actor.Thumb = a.actorImageURL(actor.Name, thumb, nil)
+			return actor
+		}
+	}
 	if a.localActorThumbPath(actor.Thumb) == "" {
 		return actor
 	}
@@ -953,6 +965,11 @@ func (a *App) actorImageURL(name, thumb string, extra map[string]string) string 
 }
 
 func (a *App) actorProfileURLFromCredits(ctx context.Context, name string, movies []media.Item, shows []media.ShowSummary) string {
+	if dir := a.actorsDir(); dir != "" {
+		if thumb := media.FindActorThumb(name, dir); thumb != "" {
+			return a.actorImageURL(name, thumb, nil)
+		}
+	}
 	for _, item := range movies {
 		if thumb := a.localActorThumbForItem(item, name); thumb != "" {
 			return a.actorImageURL(name, thumb, map[string]string{
@@ -976,6 +993,11 @@ func (a *App) actorProfileURLFromCredits(ctx context.Context, name string, movie
 }
 
 func (a *App) localActorThumbFromRequest(ctx context.Context, r *http.Request, name string) string {
+	if dir := a.actorsDir(); dir != "" {
+		if thumb := media.FindActorThumb(name, dir); thumb != "" {
+			return thumb
+		}
+	}
 	if itemID, err := strconv.ParseInt(r.URL.Query().Get("itemId"), 10, 64); err == nil && itemID > 0 {
 		if item, err := a.store.GetItem(ctx, itemID); err == nil {
 			return a.localActorThumbForItem(item, name)
@@ -996,12 +1018,20 @@ func (a *App) localActorThumbForItem(item media.Item, name string) string {
 	if item.Kind == "episode" {
 		lib.Type = "tv"
 	}
-	return media.FindActorThumb(name, media.ActorDirsForItem(lib, item.Path)...)
+	dirs := media.ActorDirsForItem(lib, item.Path)
+	if dir := a.actorsDir(); dir != "" {
+		dirs = append([]string{dir}, dirs...)
+	}
+	return media.FindActorThumb(name, dirs...)
 }
 
 func (a *App) localActorThumbForShow(item media.Item, name string) string {
 	root := a.libraryRoot(item.LibraryID)
-	return media.FindActorThumb(name, media.ActorDirsForShow(root, item.Path)...)
+	dirs := media.ActorDirsForShow(root, item.Path)
+	if dir := a.actorsDir(); dir != "" {
+		dirs = append([]string{dir}, dirs...)
+	}
+	return media.FindActorThumb(name, dirs...)
 }
 
 func (a *App) localActorThumbPath(thumb string) string {
@@ -1013,6 +1043,9 @@ func (a *App) localActorThumbPath(thumb string) string {
 		return ""
 	}
 	clean := filepath.Clean(thumb)
+	if dir := a.actorsDir(); dir != "" && pathWithinDir(dir, clean) {
+		return clean
+	}
 	for _, lib := range a.config().Libraries {
 		if pathWithinDir(lib.Path, clean) {
 			return clean

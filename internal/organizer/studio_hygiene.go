@@ -31,15 +31,19 @@ type StudioHygieneItem struct {
 
 // StudioHygieneReport summarizes all detected hygiene issues across libraries.
 type StudioHygieneReport struct {
-	ScannedNFOs     int                 `json:"scannedNfos"`
-	DeadThumbNFOs   int                 `json:"deadThumbNfos"`
-	DeadThumbCount  int                 `json:"deadThumbCount"`
-	MissingTMDbNFOs int                 `json:"missingTmdbNfos"`
-	SceneNFOCount   int                 `json:"sceneNfoCount"`
-	ClutterCount    int                 `json:"clutterCount"`
-	ClutterBytes    int64               `json:"clutterBytes"`
-	Items           []StudioHygieneItem `json:"items"`
-	ScannedAt       string              `json:"scannedAt"`
+	ScannedNFOs      int                 `json:"scannedNfos"`
+	DeadThumbNFOs    int                 `json:"deadThumbNfos"`
+	DeadThumbCount   int                 `json:"deadThumbCount"`
+	MissingTMDbNFOs  int                 `json:"missingTmdbNfos"`
+	SceneNFOCount    int                 `json:"sceneNfoCount"`
+	ClutterCount     int                 `json:"clutterCount"`
+	ClutterBytes     int64               `json:"clutterBytes"`
+	LegacyActorDirs  int                 `json:"legacyActorDirs"`
+	LegacyActorFiles int                 `json:"legacyActorFiles"`
+	LegacyActorBytes int64               `json:"legacyActorBytes"`
+	ActorsDir        string              `json:"actorsDir,omitempty"`
+	Items            []StudioHygieneItem `json:"items"`
+	ScannedAt        string              `json:"scannedAt"`
 }
 
 // StudioHygieneApplyRequest chooses which cleanup passes to execute.
@@ -48,19 +52,22 @@ type StudioHygieneApplyRequest struct {
 	FillTMDbIDs          bool `json:"fillTmdbIds"`
 	RemoveSceneNFOs      bool `json:"removeSceneNfos"`
 	RemoveArtworkClutter bool `json:"removeArtworkClutter"`
+	ConsolidateActors    bool `json:"consolidateActors"`
 }
 
 // StudioHygieneResult summarizes what was repaired.
 type StudioHygieneResult struct {
-	BackupPath       string   `json:"backupPath,omitempty"`
-	FilesModified    int      `json:"filesModified"`
-	ThumbsReplaced   int      `json:"thumbsReplaced"`
-	ThumbsStripped   int      `json:"thumbsStripped"`
-	TMDbIDsAdded     int      `json:"tmdbIdsAdded"`
-	SceneNFOsRemoved int      `json:"sceneNfosRemoved"`
-	ClutterRemoved   int      `json:"clutterRemoved"`
-	BytesReclaimed   int64    `json:"bytesReclaimed"`
-	Errors           []string `json:"errors,omitempty"`
+	BackupPath         string   `json:"backupPath,omitempty"`
+	FilesModified      int      `json:"filesModified"`
+	ThumbsReplaced     int      `json:"thumbsReplaced"`
+	ThumbsStripped     int      `json:"thumbsStripped"`
+	TMDbIDsAdded       int      `json:"tmdbIdsAdded"`
+	SceneNFOsRemoved   int      `json:"sceneNfosRemoved"`
+	ClutterRemoved     int      `json:"clutterRemoved"`
+	ActorsConsolidated int      `json:"actorsConsolidated"`
+	ActorDirsRemoved   int      `json:"actorDirsRemoved"`
+	BytesReclaimed     int64    `json:"bytesReclaimed"`
+	Errors             []string `json:"errors,omitempty"`
 }
 
 var (
@@ -166,7 +173,9 @@ func probeIDs(p nfoRootProbe) (tmdbID int, imdbID string, tvdbID int) {
 // StudioHygieneScan inspects top-level NFOs across configured libraries for
 // legacy/dead actor thumb URLs, missing TMDb IDs, and leftover scene NFOs.
 func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, error) {
+	sharedActors := s.sharedActorsDir()
 	rep := StudioHygieneReport{
+		ActorsDir: sharedActors,
 		Items:     []StudioHygieneItem{},
 		ScannedAt: time.Now().Format(time.RFC3339),
 	}
@@ -256,6 +265,45 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 						RelPath: filepath.ToSlash(rel),
 						Detail:  "Non-XML release .nfo beside a valid library NFO",
 					})
+				}
+			}
+
+			// Detect legacy per-folder .actors/ directories when a shared actors folder is active
+			if sharedActors != "" {
+				actorsSub := filepath.Join(dir, ".actors")
+				if filepath.Clean(actorsSub) != filepath.Clean(sharedActors) {
+					if aEntries, aErr := os.ReadDir(actorsSub); aErr == nil {
+						var fCount int
+						var fBytes int64
+						for _, af := range aEntries {
+							if af.IsDir() {
+								continue
+							}
+							ext := strings.ToLower(filepath.Ext(af.Name()))
+							if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
+								continue
+							}
+							if aInfo, iErr := af.Info(); iErr == nil {
+								fCount++
+								fBytes += aInfo.Size()
+							}
+						}
+						if fCount > 0 || len(aEntries) == 0 {
+							rel, _ := filepath.Rel(lib.Path, actorsSub)
+							rep.LegacyActorDirs++
+							rep.LegacyActorFiles += fCount
+							rep.LegacyActorBytes += fBytes
+							rep.Items = append(rep.Items, StudioHygieneItem{
+								Kind:    "legacy_actors",
+								Title:   entry.Name(),
+								Path:    actorsSub,
+								RelPath: filepath.ToSlash(rel),
+								Detail:  fmt.Sprintf("%d actor portrait%s in per-title .actors/", fCount, map[bool]string{true: "", false: "s"}[fCount == 1]),
+								Count:   fCount,
+								Bytes:   fBytes,
+							})
+						}
+					}
 				}
 			}
 
@@ -377,6 +425,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 	var res StudioHygieneResult
 	var toBackup []string
 	hasClutter := false
+	hasLegacyActors := false
 	for _, it := range rep.Items {
 		if (it.Kind == "dead_thumbs" && req.FixDeadThumbs) ||
 			(it.Kind == "missing_tmdb" && req.FillTMDbIDs) ||
@@ -386,8 +435,11 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 		if it.Kind == "artwork_clutter" && req.RemoveArtworkClutter {
 			hasClutter = true
 		}
+		if it.Kind == "legacy_actors" && req.ConsolidateActors {
+			hasLegacyActors = true
+		}
 	}
-	if len(toBackup) == 0 && !hasClutter {
+	if len(toBackup) == 0 && !hasClutter && !hasLegacyActors {
 		return res, nil
 	}
 
@@ -443,6 +495,105 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 				res.ClutterRemoved++
 				res.BytesReclaimed += it.Bytes
 				markChanged(it.Path)
+			}
+		}
+	}
+
+	// 1c. Consolidate per-title .actors/ folders into the shared actors directory
+	if req.ConsolidateActors {
+		sharedActors := s.sharedActorsDir()
+		if sharedActors == "" {
+			res.Errors = append(res.Errors, "shared actors directory is not configured")
+		} else if err := os.MkdirAll(sharedActors, 0o755); err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("create actors dir: %v", err))
+		} else {
+			existingSize := map[string]int64{}
+			if curEntries, err := os.ReadDir(sharedActors); err == nil {
+				for _, e := range curEntries {
+					if e.IsDir() {
+						continue
+					}
+					if info, err := e.Info(); err == nil {
+						existingSize[strings.ToLower(e.Name())] = info.Size()
+					}
+				}
+			}
+			for _, it := range rep.Items {
+				if it.Kind != "legacy_actors" {
+					continue
+				}
+				aEntries, err := os.ReadDir(it.Path)
+				if err != nil {
+					continue
+				}
+				allHandled := true
+				for _, af := range aEntries {
+					if af.IsDir() {
+						allHandled = false
+						continue
+					}
+					ext := strings.ToLower(filepath.Ext(af.Name()))
+					if ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".webp" {
+						allHandled = false
+						continue
+					}
+					src := filepath.Join(it.Path, af.Name())
+					info, err := af.Info()
+					if err != nil {
+						allHandled = false
+						continue
+					}
+					key := strings.ToLower(af.Name())
+					prevSize, exists := existingSize[key]
+					if !exists || info.Size() > prevSize {
+						data, rerr := os.ReadFile(src)
+						if rerr != nil {
+							res.Errors = append(res.Errors, fmt.Sprintf("%s/%s: %v", it.Title, af.Name(), rerr))
+							allHandled = false
+							continue
+						}
+						dest := filepath.Join(sharedActors, af.Name())
+						tmp, terr := os.CreateTemp(sharedActors, ".actor-mig-*.tmp")
+						if terr != nil {
+							res.Errors = append(res.Errors, fmt.Sprintf("%s/%s: %v", it.Title, af.Name(), terr))
+							allHandled = false
+							continue
+						}
+						tmpPath := tmp.Name()
+						_, werr := tmp.Write(data)
+						cerr := tmp.Chmod(0o644)
+						clerr := tmp.Close()
+						if werr != nil || cerr != nil || clerr != nil {
+							_ = os.Remove(tmpPath)
+							res.Errors = append(res.Errors, fmt.Sprintf("%s/%s: write failed", it.Title, af.Name()))
+							allHandled = false
+							continue
+						}
+						if rerr := os.Rename(tmpPath, dest); rerr != nil {
+							_ = os.Remove(tmpPath)
+							res.Errors = append(res.Errors, fmt.Sprintf("%s/%s: %v", it.Title, af.Name(), rerr))
+							allHandled = false
+							continue
+						}
+						if !exists {
+							res.ActorsConsolidated++
+						} else {
+							res.BytesReclaimed += prevSize
+						}
+						existingSize[key] = info.Size()
+					} else {
+						res.BytesReclaimed += info.Size()
+					}
+					if err := os.Remove(src); err != nil {
+						res.Errors = append(res.Errors, fmt.Sprintf("%s/%s: %v", it.Title, af.Name(), err))
+						allHandled = false
+					}
+				}
+				if allHandled {
+					if err := os.Remove(it.Path); err == nil {
+						res.ActorDirsRemoved++
+					}
+				}
 			}
 		}
 	}

@@ -130,6 +130,9 @@ type Options struct {
 	FFprobe      string
 	YtDlp        string
 	YtDlpCookies string
+	// ActorsDir is the optional shared directory for actor portraits.
+	// When empty, portraits fall back to per-title .actors/ folders.
+	ActorsDir string
 	// FetchIMDb returns IMDb's gzipped ratings export.
 	FetchIMDb func(ctx context.Context) (io.ReadCloser, error)
 	// FanartKey enables fanart.tv as the first source for logos.
@@ -160,6 +163,7 @@ type Service struct {
 	ffprobe      string
 	ytdlp        string
 	ytdlpCookies string
+	actorsDir    string
 	themeMu     sync.Mutex
 	lastThemeAt time.Time
 	info        infoCache
@@ -218,6 +222,7 @@ func New(ctx context.Context, opts Options) *Service {
 		s.ytdlp = "yt-dlp"
 	}
 	s.ytdlpCookies = strings.TrimSpace(opts.YtDlpCookies)
+	s.actorsDir = strings.TrimSpace(opts.ActorsDir)
 	if s.probe == nil {
 		s.probe = func(ctx context.Context, path string) (time.Duration, error) {
 			s.mu.RLock()
@@ -250,8 +255,8 @@ func New(ctx context.Context, opts Options) *Service {
 	return s
 }
 
-// UpdateConfig hot-reloads libraries, TMDb, Fanart key, and external tool paths.
-func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmpeg, ffprobe, ytdlp, ytdlpCookies string) {
+// UpdateConfig hot-reloads libraries, TMDb, Fanart key, external tool paths, and actorsDir.
+func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmpeg, ffprobe, ytdlp, ytdlpCookies, actorsDir string) {
 	if ffmpeg == "" {
 		ffmpeg = "ffmpeg"
 	}
@@ -268,6 +273,7 @@ func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmp
 	s.ffprobe = ffprobe
 	s.ytdlp = ytdlp
 	s.ytdlpCookies = strings.TrimSpace(ytdlpCookies)
+	s.actorsDir = strings.TrimSpace(actorsDir)
 	if key := strings.TrimSpace(fanartKey); key != "" {
 		s.fetchFanart = func(ctx context.Context, kind string, id int) (fanartArt, error) {
 			return fetchFanart(ctx, key, kind, id)
@@ -278,6 +284,32 @@ func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmp
 	s.incoming = incomingFolder(s)
 	s.index = nil
 	s.mu.Unlock()
+}
+
+func (s *Service) sharedActorsDir() string {
+	s.mu.RLock()
+	dir := s.actorsDir
+	s.mu.RUnlock()
+	return dir
+}
+
+func (s *Service) actorSearchDirs(titleDir string) []string {
+	var dirs []string
+	if shared := s.sharedActorsDir(); shared != "" {
+		dirs = append(dirs, shared)
+	}
+	if titleDir != "" {
+		dirs = append(dirs, filepath.Join(titleDir, ".actors"))
+	}
+	return dirs
+}
+
+func (s *Service) findLocalActorThumb(name, titleDir string) string {
+	dirs := s.actorSearchDirs(titleDir)
+	if len(dirs) == 0 {
+		return ""
+	}
+	return media.FindActorThumb(name, dirs...)
 }
 
 func (s *Service) ytdlpTools() (ytdlp, ffmpeg, cookies string) {
