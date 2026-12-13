@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
+  Check,
   ChevronDown,
   ChevronRight,
   Download,
   ExternalLink,
+  Eye,
   FileCode2,
   Film,
   FolderOpen,
@@ -24,7 +27,7 @@ import {
 } from "lucide-react";
 import { api, itemImageUrl, q, tmdbPosterUrl } from "../lib/api";
 import { countMissing, cx, formatBytes, formatMissingSummary, resolutionTag } from "../lib/format";
-import type { Candidate, StudioNFO, StudioTitleDetail } from "../lib/types";
+import type { Candidate, StudioNFO, StudioRescrapePreviewResult, StudioTitleDetail } from "../lib/types";
 import { AssetChip, Button } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { ArtworkPicker } from "./ArtworkPicker";
@@ -116,6 +119,9 @@ export function TitleInspector({
     episodes: true,
   });
   const [rescraping, setRescraping] = useState(false);
+  const [rescrapePreview, setRescrapePreview] = useState<StudioRescrapePreviewResult | null>(null);
+  const [previewingRescrape, setPreviewingRescrape] = useState(false);
+  const [previewError, setPreviewError] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [searchResults, setSearchResults] = useState<Candidate[]>([]);
@@ -130,6 +136,8 @@ export function TitleInspector({
   useEffect(() => {
     setDeleteOpen(false);
     setDeletePermanent(false);
+    setRescrapePreview(null);
+    setPreviewError("");
   }, [titleId]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [fetchingActors, setFetchingActors] = useState(false);
@@ -278,6 +286,41 @@ export function TitleInspector({
     }
   };
 
+  const loadRescrapePreview = async (nextSections?: Record<string, boolean>, overrideTmdbId?: number) => {
+    if (!detail) return;
+    const active = nextSections || sections;
+    const picked = Object.entries(active)
+      .filter(([k, on]) => on && (k !== "episodes" || detail.title.kind === "tv"))
+      .map(([k]) => k);
+    if (!picked.length && !overrideTmdbId) {
+      setRescrapePreview(null);
+      setPreviewError("");
+      return;
+    }
+    setPreviewingRescrape(true);
+    setPreviewError("");
+    try {
+      const res = await api<StudioRescrapePreviewResult>("/api/studio/title/rescrape/preview", {
+        method: "POST",
+        body: {
+          id: detail.title.id,
+          tmdbId: overrideTmdbId || 0,
+          sections: overrideTmdbId
+            ? detail.title.kind === "tv"
+              ? ["metadata", "cast", "ratings", "ids", "episodes"]
+              : ["metadata", "cast", "ratings", "ids"]
+            : picked,
+        },
+      });
+      setRescrapePreview(res);
+    } catch (e) {
+      setRescrapePreview(null);
+      setPreviewError((e as Error).message);
+    } finally {
+      setPreviewingRescrape(false);
+    }
+  };
+
   const runRescrape = async (overrideTmdbId?: number) => {
     if (!detail) return;
     const picked = Object.entries(sections)
@@ -304,6 +347,8 @@ export function TitleInspector({
       setDetail(updated);
       syncFormState(updated.nfo);
       setShowRescrape(false);
+      setRescrapePreview(null);
+      setPreviewError("");
       setSearchOpen(false);
       toast(overrideTmdbId ? "Re-identified & updated NFO from TMDb" : `Re-scraped ${picked.join(", ")} from TMDb`, "ok");
       onMutated();
@@ -540,8 +585,15 @@ export function TitleInspector({
                 size="xs"
                 variant="secondary"
                 onClick={() => {
-                  setShowRescrape((v) => !v);
+                  const opening = !showRescrape;
+                  setShowRescrape(opening);
                   setSearchOpen(false);
+                  if (opening) {
+                    void loadRescrapePreview();
+                  } else {
+                    setRescrapePreview(null);
+                    setPreviewError("");
+                  }
                 }}
               >
                 <Sparkles className="h-3 w-3 text-accent" />
@@ -601,33 +653,167 @@ export function TitleInspector({
           </div>
         </div>
 
-        {/* Inline selective re-scrape drawer */}
+        {/* Inline selective re-scrape drawer with live diff preview */}
         {showRescrape && (
-          <div className="border-t border-line bg-surface px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <span className="font-medium text-ink-2">Refresh from TMDb:</span>
-              {(t.kind === "tv"
-                ? (["metadata", "episodes", "cast", "ratings", "ids"] as const)
-                : (["metadata", "cast", "ratings", "ids"] as const)
-              ).map((sec) => (
-                <label key={sec} className="inline-flex items-center gap-1.5 cursor-pointer text-ink">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(sections[sec])}
-                    onChange={(e) => setSections((p) => ({ ...p, [sec]: e.target.checked }))}
-                    className="accent-accent rounded"
-                  />
-                  <span className="capitalize">{sec}</span>
-                </label>
-              ))}
+          <div className="border-t border-line bg-surface flex flex-col">
+            <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-3 text-xs">
+                <span className="font-medium text-ink-2">Refresh from TMDb:</span>
+                {(t.kind === "tv"
+                  ? (["metadata", "episodes", "cast", "ratings", "ids"] as const)
+                  : (["metadata", "cast", "ratings", "ids"] as const)
+                ).map((sec) => (
+                  <label key={sec} className="inline-flex items-center gap-1.5 cursor-pointer text-ink">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(sections[sec])}
+                      onChange={(e) => {
+                        const next = { ...sections, [sec]: e.target.checked };
+                        setSections(next);
+                        void loadRescrapePreview(next);
+                      }}
+                      className="accent-accent rounded"
+                    />
+                    <span className="capitalize">{sec}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  loading={previewingRescrape}
+                  onClick={() => void loadRescrapePreview()}
+                  title="Refresh preview"
+                >
+                  <Eye className="h-3 w-3" />
+                  Preview
+                </Button>
+                <Button
+                  size="xs"
+                  variant="primary"
+                  loading={rescraping}
+                  disabled={previewingRescrape || (rescrapePreview !== null && rescrapePreview.totalChanges === 0)}
+                  onClick={() => void runRescrape()}
+                >
+                  {rescrapePreview
+                    ? rescrapePreview.totalChanges > 0
+                      ? `Apply ${rescrapePreview.totalChanges} change${rescrapePreview.totalChanges === 1 ? "" : "s"}`
+                      : "Up to date"
+                    : "Apply"}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setShowRescrape(false);
+                    setRescrapePreview(null);
+                    setPreviewError("");
+                  }}
+                >
+                  Cancel
+                </Button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <Button size="xs" variant="primary" loading={rescraping} onClick={() => runRescrape()}>
-                Apply
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => setShowRescrape(false)}>
-                Cancel
-              </Button>
+
+            {/* Diff preview panel */}
+            <div className="border-t border-line bg-panel px-3.5 py-2.5 text-xs">
+              {previewingRescrape ? (
+                <div className="flex items-center gap-2 text-ink-3 py-1">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  Comparing local NFO files against TMDb…
+                </div>
+              ) : previewError ? (
+                <div className="flex items-center gap-2 text-danger py-1">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>{previewError}</span>
+                </div>
+              ) : !rescrapePreview ? (
+                <div className="text-ink-3 py-1">Select at least one section above to preview changes.</div>
+              ) : rescrapePreview.totalChanges === 0 ? (
+                <div className="flex items-center gap-2 text-ok py-1">
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Already matches TMDb #{rescrapePreview.tmdbId} ({rescrapePreview.matchedTitle}
+                    {rescrapePreview.matchedYear ? ` · ${rescrapePreview.matchedYear}` : ""}) — no changes needed.
+                  </span>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-ink-3">
+                    <span>
+                      Matched{" "}
+                      <strong className="font-semibold text-ink">
+                        {rescrapePreview.matchedTitle}
+                        {rescrapePreview.matchedYear ? ` (${rescrapePreview.matchedYear})` : ""}
+                      </strong>{" "}
+                      <span className="font-mono">TMDb #{rescrapePreview.tmdbId}</span>
+                    </span>
+                    <span className="tabular-nums">
+                      {rescrapePreview.totalChanges} field{rescrapePreview.totalChanges === 1 ? "" : "s"} will change
+                      {rescrapePreview.unchangedEpisodes
+                        ? ` · ${rescrapePreview.unchangedEpisodes} ep${rescrapePreview.unchangedEpisodes === 1 ? "" : "s"} unchanged`
+                        : ""}
+                    </span>
+                  </div>
+
+                  <div className="max-h-60 overflow-y-auto rounded-md border border-line bg-surface divide-y divide-line/60">
+                    {rescrapePreview.showChanges.map((ch, idx) => (
+                      <div key={`show-${idx}`} className="px-2.5 py-1.5 flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+                          <span>{ch.field}</span>
+                          {ch.action === "add" || ch.action === "create" ? (
+                            <span className="rounded bg-ok/12 px-1 text-[10px] text-ok">{ch.action}</span>
+                          ) : null}
+                        </div>
+                        <div className="flex items-baseline gap-1.5 text-[12px] min-w-0">
+                          {ch.before ? (
+                            <>
+                              <span className="text-ink-3 line-clamp-2 break-words">{ch.before}</span>
+                              <ArrowRight className="h-3 w-3 shrink-0 text-ink-3 self-center" />
+                            </>
+                          ) : null}
+                          <span className="text-ok line-clamp-2 break-words">{ch.after}</span>
+                        </div>
+                      </div>
+                    ))}
+
+                    {(rescrapePreview.episodeChanges || []).map((ep) => (
+                      <div key={`ep-${ep.season}-${ep.episode}`} className="px-2.5 py-1.5 flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11.5px] font-semibold text-ink">
+                            S{String(ep.season).padStart(2, "0")}E{String(ep.episode).padStart(2, "0")}
+                          </span>
+                          <span className="truncate font-mono text-[11px] text-ink-3">{ep.file}</span>
+                          {ep.newNfo && (
+                            <span className="shrink-0 rounded bg-ok/12 px-1.5 py-0 text-[10.5px] font-semibold text-ok">
+                              New NFO
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex flex-col gap-0.5 pl-2 border-l border-line">
+                          {ep.changes.map((ch, cidx) => (
+                            <div key={cidx} className="flex flex-wrap items-baseline gap-1.5 text-[12px]">
+                              <span className="text-[11px] font-medium uppercase text-ink-3 shrink-0">{ch.field}:</span>
+                              {ch.before ? (
+                                <>
+                                  <span className="text-ink-3 truncate max-w-[200px]" title={ch.before}>
+                                    {ch.before}
+                                  </span>
+                                  <ArrowRight className="h-3 w-3 shrink-0 text-ink-3 self-center" />
+                                </>
+                              ) : null}
+                              <span className="text-ok line-clamp-1 break-words" title={ch.after}>
+                                {ch.after}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

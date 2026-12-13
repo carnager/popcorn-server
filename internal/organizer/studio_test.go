@@ -249,6 +249,24 @@ func TestStudioRescrapeTVEpisodesAndEnglishFallback(t *testing.T) {
 		{ID: 302, LibraryID: "tv", Kind: "episode", ShowTitle: "The Head", SeasonNumber: 2, EpisodeNumber: 2, EpisodeTitle: "the head 2020 german web wvf", Path: ep2Vid},
 	}
 
+	// Preview first: must report episode diffs without modifying disk.
+	prev, err := h.s.StudioRescrapePreview(context.Background(), "s:"+showDir, 20, []string{"metadata", "episodes", "ids", "ratings"})
+	if err != nil {
+		t.Fatalf("StudioRescrapePreview: %v", err)
+	}
+	if prev.TotalChanges == 0 || len(prev.EpisodeChanges) != 2 {
+		t.Fatalf("expected 2 episode diffs in preview, got %+v", prev)
+	}
+	if prev.EpisodeChanges[0].Changes[0].Field != "Title" || prev.EpisodeChanges[0].Changes[0].After != "Episode VII" {
+		t.Fatalf("unexpected ep 1 diff: %+v", prev.EpisodeChanges[0])
+	}
+	if !prev.EpisodeChanges[1].NewNFO {
+		t.Fatalf("expected ep 2 preview to flag NewNFO=true: %+v", prev.EpisodeChanges[1])
+	}
+	if fileExists(ep2NFO) {
+		t.Fatalf("preview must not create %s", ep2NFO)
+	}
+
 	detail, err := h.s.StudioRescrape(context.Background(), "s:"+showDir, 20, []string{"metadata", "episodes", "ids", "ratings"})
 	if err != nil {
 		t.Fatalf("StudioRescrape: %v", err)
@@ -274,5 +292,14 @@ func TestStudioRescrapeTVEpisodesAndEnglishFallback(t *testing.T) {
 	}
 	if !fileExists(ep2NFO) {
 		t.Fatalf("expected missing ep2 NFO to be created at %s", ep2NFO)
+	}
+
+	// Second preview after apply should report 0 episode changes.
+	afterPrev, err := h.s.StudioRescrapePreview(context.Background(), "s:"+showDir, 20, []string{"episodes"})
+	if err != nil {
+		t.Fatalf("StudioRescrapePreview after apply: %v", err)
+	}
+	if len(afterPrev.EpisodeChanges) != 0 || afterPrev.UnchangedEpisodes != 2 {
+		t.Fatalf("expected 0 episode diffs after apply, got %+v", afterPrev)
 	}
 }

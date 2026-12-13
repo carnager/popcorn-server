@@ -120,6 +120,40 @@ func (a *App) studioRescrape(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
+func (a *App) studioRescrapePreview(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	var body struct {
+		ID       string   `json:"id"`
+		TMDbID   int      `json:"tmdbId"`
+		Sections []string `json:"sections"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	id := strings.TrimSpace(body.ID)
+	if id == "" {
+		id = strings.TrimSpace(r.URL.Query().Get("id"))
+	}
+	if id == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	res, err := a.organizer.StudioRescrapePreview(r.Context(), id, body.TMDbID, body.Sections)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "title not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (a *App) studioArtworkOptions(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return

@@ -305,6 +305,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/studio/title/delete", a.studioDeleteTitle)
 	mux.HandleFunc("PUT /api/studio/title/nfo", a.studioSaveNFO)
 	mux.HandleFunc("POST /api/studio/title/rescrape", a.studioRescrape)
+	mux.HandleFunc("POST /api/studio/title/rescrape/preview", a.studioRescrapePreview)
 	mux.HandleFunc("GET /api/studio/title/artwork", a.studioArtworkOptions)
 	mux.HandleFunc("POST /api/studio/title/artwork", a.studioApplyArtwork)
 	mux.HandleFunc("POST /api/studio/title/fetch-actors", a.studioFetchTitleActors)

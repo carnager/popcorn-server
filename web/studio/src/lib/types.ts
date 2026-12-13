@@ -157,6 +157,34 @@ export interface MissingCounts {
   stills?: number;
 }
 
+export interface StudioRescrapeFieldDiff {
+  field: string;
+  before?: string;
+  after?: string;
+  action: "add" | "change" | "create";
+}
+
+export interface StudioRescrapeEpisodeDiff {
+  season: number;
+  episode: number;
+  file: string;
+  newNfo?: boolean;
+  changes: StudioRescrapeFieldDiff[];
+}
+
+export interface StudioRescrapePreviewResult {
+  id: string;
+  tmdbId: number;
+  matchedTitle: string;
+  matchedYear?: number;
+  newNfo?: boolean;
+  showChanges: StudioRescrapeFieldDiff[];
+  episodeChanges?: StudioRescrapeEpisodeDiff[];
+  totalChanges: number;
+  unchangedFields: number;
+  unchangedEpisodes?: number;
+}
+
 export interface StudioTitleDetail {
   title: StudioTitle;
   nfoPath: string;
