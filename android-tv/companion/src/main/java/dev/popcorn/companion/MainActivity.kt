@@ -377,13 +377,23 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
     val controlPrefs = remember { context.getSharedPreferences("cinnamon-playback-target", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<Page>(Page.Home) }
-    var discoverChip by remember { mutableStateOf(DiscoverChip.ForYou) }
+    var discoverChip by remember { mutableStateOf(DiscoverChip.Search) }
     var discoverKind by remember { mutableStateOf("movies") }
+    var discoverUpcomingTab by remember { mutableStateOf("recs") }
     var discoverEntries by remember { mutableStateOf<List<TraktEntry>>(emptyList()) }
     var discoverLoading by remember { mutableStateOf(false) }
     var discoverError by remember { mutableStateOf("") }
     var discoverFetchedAt by remember { mutableStateOf("") }
     var wantedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var requestQuery by remember { mutableStateOf("") }
+    var requestKind by remember { mutableStateOf("all") }
+    var requestHits by remember { mutableStateOf<List<RequestSearchHit>>(emptyList()) }
+    var requestSearchLoading by remember { mutableStateOf(false) }
+    var requestSearchError by remember { mutableStateOf("") }
+    var requests by remember { mutableStateOf<List<MediaRequest>>(emptyList()) }
+    var requestsLoading by remember { mutableStateOf(false) }
+    var requestsError by remember { mutableStateOf("") }
+    var submittingRequestKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     // Set only by a watchlist change: home refreshes for that, and otherwise
     // shows what it showed when you opened it.
     var homeStale by remember { mutableStateOf(false) }
@@ -503,25 +513,72 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
         }
     }
 
+    fun loadRequests(silent: Boolean = false) {
+        if (!silent) {
+            requestsLoading = true
+            requestsError = ""
+        }
+        scope.launch {
+            runCatching { api.requestsList() }
+                .onSuccess { list ->
+                    requests = list
+                    requestsError = ""
+                }
+                .onFailure {
+                    if (!silent) {
+                        requestsError = it.message ?: "Could not load requests"
+                    }
+                }
+            if (!silent) requestsLoading = false
+        }
+    }
+
     // One request per chip, read live. An empty answer and a failed one are
     // different states here, which is the entire point of not keeping a copy.
-    fun loadDiscover(chip: DiscoverChip, kind: String, force: Boolean = false) {
+    fun loadDiscover(chip: DiscoverChip, kind: String, upcomingTab: String = discoverUpcomingTab, force: Boolean = false) {
+        if (chip == DiscoverChip.Requests) {
+            loadRequests()
+            return
+        }
+        if (chip == DiscoverChip.Search) {
+            loadRequests(silent = true)
+            if (force && requestQuery.trim().length >= 2) {
+                val q = requestQuery.trim()
+                val k = requestKind
+                requestSearchLoading = true
+                requestSearchError = ""
+                scope.launch {
+                    runCatching { api.requestsSearch(q, k) }
+                        .onSuccess {
+                            requestHits = it
+                            requestSearchError = ""
+                        }
+                        .onFailure { requestSearchError = it.message ?: "Search failed" }
+                    requestSearchLoading = false
+                }
+            }
+            return
+        }
         discoverLoading = true
         discoverError = ""
+        loadRequests(silent = true)
         scope.launch {
             val base = when (chip) {
                 DiscoverChip.ForYou -> "recommendations?kind=$kind"
                 DiscoverChip.Wanted -> "watchlist?"
-                DiscoverChip.AiringSoon -> "upcoming?days=21"
+                DiscoverChip.Upcoming -> if (upcomingTab == "recs") "upcoming-recommendations?" else "upcoming?days=21"
+                DiscoverChip.Search, DiscoverChip.Requests -> return@launch
             }
-            val path = if (force) "$base&refresh=1" else base
+            val path = if (force) {
+                if (base.endsWith("?")) "${base}refresh=1" else "$base&refresh=1"
+            } else {
+                base.trimEnd('?')
+            }
             runCatching { api.traktLive(path) }
                 .onSuccess { list ->
                     discoverFetchedAt = list.fetchedAt
                     val entries = list.entries
                     discoverEntries = when (chip) {
-                        // The library half of the watchlist already has a page
-                        // of its own; this one is what is not on the shelf.
                         DiscoverChip.Wanted -> entries.filterNot { it.inLibrary }
                             .filter { if (kind == "shows") it.kind != "movie" else it.kind == "movie" }
                         else -> entries
@@ -534,6 +591,73 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
                     discoverError = it.message ?: "Request failed"
                 }
             discoverLoading = false
+        }
+    }
+
+    fun submitRequest(
+        kind: String,
+        tmdbId: Int,
+        title: String,
+        year: Int,
+        posterUrl: String,
+        overview: String,
+        imdbId: String,
+        seasons: List<Int>,
+        note: String,
+    ) {
+        val key = "$kind:$tmdbId"
+        if (submittingRequestKeys.contains(key)) return
+        submittingRequestKeys = submittingRequestKeys + key
+        scope.launch {
+            runCatching {
+                api.createRequest(
+                    kind = kind,
+                    tmdbId = tmdbId,
+                    title = title,
+                    year = year,
+                    posterUrl = posterUrl,
+                    overview = overview,
+                    imdbId = imdbId,
+                    seasons = seasons,
+                    note = note,
+                )
+            }.onSuccess { created ->
+                requests = listOf(created) + requests.filterNot { it.id == created.id }
+                val label = if (created.status == "approved") "Request approved: $title" else "Requested: $title"
+                onError(label)
+            }.onFailure { reportError(it, "Could not submit request") }
+            submittingRequestKeys = submittingRequestKeys - key
+        }
+    }
+
+    fun cancelRequest(req: MediaRequest) {
+        scope.launch {
+            runCatching { api.cancelRequest(req.id) }
+                .onSuccess {
+                    requests = requests.filterNot { it.id == req.id }
+                }
+                .onFailure { reportError(it, "Could not cancel request") }
+        }
+    }
+
+    fun approveRequest(req: MediaRequest) {
+        scope.launch {
+            runCatching { api.approveRequest(req.id) }
+                .onSuccess { updated ->
+                    requests = requests.map { if (it.id == updated.id) updated else it }
+                    onError("Request approved: ${updated.title}")
+                }
+                .onFailure { reportError(it, "Could not approve request") }
+        }
+    }
+
+    fun declineRequest(req: MediaRequest) {
+        scope.launch {
+            runCatching { api.declineRequest(req.id) }
+                .onSuccess { updated ->
+                    requests = requests.map { if (it.id == updated.id) updated else it }
+                }
+                .onFailure { reportError(it, "Could not decline request") }
         }
     }
 
@@ -1521,6 +1645,41 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
         searchLoading = false
     }
 
+    LaunchedEffect(requestQuery, requestKind) {
+        val q = requestQuery.trim()
+        val k = requestKind
+        if (q.length < 2) {
+            requestHits = emptyList()
+            requestSearchError = ""
+            requestSearchLoading = false
+            return@LaunchedEffect
+        }
+        requestSearchLoading = true
+        delay(280)
+        if (q == requestQuery.trim() && k == requestKind) {
+            runCatching { api.requestsSearch(q, k) }
+                .onSuccess {
+                    requestHits = it
+                    requestSearchError = ""
+                }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    requestHits = emptyList()
+                    requestSearchError = it.message ?: "Search failed"
+                }
+        }
+        requestSearchLoading = false
+    }
+
+    LaunchedEffect(page, requests.any { it.isInFlight }) {
+        if (page != Page.Discover) return@LaunchedEffect
+        if (requests.none { it.isInFlight }) return@LaunchedEffect
+        while (true) {
+            delay(6_000)
+            loadRequests(silent = true)
+        }
+    }
+
     // Messages are shown for a while and then cleared. They used to sit in a
     // banner that the once-a-second device poll wiped, so an error was gone
     // before it could be read — or, with no TV to poll, stayed up for good.
@@ -1786,24 +1945,54 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
                                 chip = discoverChip,
                                 onChip = { chip ->
                                     discoverChip = chip
-                                    discoverEntries = emptyList()
-                                    loadDiscover(chip, discoverKind)
+                                    if (chip != DiscoverChip.Search && chip != DiscoverChip.Requests) {
+                                        discoverEntries = emptyList()
+                                    }
+                                    loadDiscover(chip, discoverKind, discoverUpcomingTab)
                                 },
                                 kind = discoverKind,
                                 onKind = { kind ->
                                     discoverKind = kind
                                     discoverEntries = emptyList()
-                                    loadDiscover(discoverChip, kind)
+                                    loadDiscover(discoverChip, kind, discoverUpcomingTab)
+                                },
+                                upcomingTab = discoverUpcomingTab,
+                                onUpcomingTab = { tab ->
+                                    discoverUpcomingTab = tab
+                                    discoverEntries = emptyList()
+                                    loadDiscover(DiscoverChip.Upcoming, discoverKind, tab)
                                 },
                                 entries = discoverEntries,
                                 loading = discoverLoading,
                                 error = discoverError,
                                 fetchedAt = discoverFetchedAt,
-                                onRefresh = { loadDiscover(discoverChip, discoverKind, force = true) },
+                                onRefresh = { loadDiscover(discoverChip, discoverKind, discoverUpcomingTab, force = true) },
                                 wantedKeys = wantedKeys,
                                 onWant = ::setWanted,
                                 onHide = ::hideSuggestion,
                                 onArrived = ::openDetail,
+                                requestQuery = requestQuery,
+                                onRequestQuery = { requestQuery = it },
+                                requestKind = requestKind,
+                                onRequestKind = { requestKind = it },
+                                requestHits = requestHits,
+                                requestSearchLoading = requestSearchLoading,
+                                requestSearchError = requestSearchError,
+                                requests = requests,
+                                requestsLoading = requestsLoading,
+                                requestsError = requestsError,
+                                submittingKeys = submittingRequestKeys,
+                                onRequestTitle = ::submitRequest,
+                                onCancelRequest = ::cancelRequest,
+                                onApproveRequest = ::approveRequest,
+                                onDeclineRequest = ::declineRequest,
+                                onOpenLibraryItemId = { itemId ->
+                                    scope.launch {
+                                        runCatching { api.item(itemId) }
+                                            .onSuccess { openDetail(it) }
+                                            .onFailure { reportError(it, "Could not open item") }
+                                    }
+                                },
                             )
                             Page.Search -> SearchPage(
                                 session,
@@ -1823,6 +2012,17 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
                                 error = searchError,
                                 onMovie = ::openDetail,
                                 onShow = ::openShow,
+                                onRequestSearch = { term ->
+                                    requestQuery = term
+                                    requestKind = when (searchScope) {
+                                        "movies" -> "movie"
+                                        "tv" -> "tv"
+                                        else -> "all"
+                                    }
+                                    discoverChip = DiscoverChip.Search
+                                    switchTab(Page.Discover)
+                                    loadRequests(silent = true)
+                                },
                             )
                             Page.History -> HistoryPage(session, onBack = ::goBack, onOpen = ::openDetail)
                             Page.Watchlist -> WatchlistPage(

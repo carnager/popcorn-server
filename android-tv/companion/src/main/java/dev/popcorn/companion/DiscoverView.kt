@@ -3,13 +3,13 @@ package dev.popcorn.companion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,18 +17,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,7 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,13 +54,13 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
-// ── Discover ──
+// ── Discover & Requests ──
 //
-// Everything the library does not have, in one place — so no surface you press
-// play on ever shows something you cannot play. It is built from the same
-// cards, spacing and type as the rest of the app: a different destination, not
-// a different application. The word Trakt appears nowhere; it is plumbing, like
-// TMDb, and lives in settings.
+// One mobile-first surface for everything outside the library:
+// - Request: live TMDb search to request movies or TV shows (with optional season selection)
+// - Requests: live request queue with progress bars, cancel, and admin approve/decline
+// - Upcoming: personalized upcoming movies & shows + airing soon episodes
+// - For you / Watchlist: Trakt-backed suggestions with one-tap Request + Watchlist
 
 @Composable
 fun DiscoverPage(
@@ -64,6 +69,8 @@ fun DiscoverPage(
     onChip: (DiscoverChip) -> Unit,
     kind: String,
     onKind: (String) -> Unit,
+    upcomingTab: String,
+    onUpcomingTab: (String) -> Unit,
     entries: List<TraktEntry>,
     loading: Boolean,
     error: String,
@@ -73,82 +80,719 @@ fun DiscoverPage(
     onWant: (TraktEntry) -> Unit,
     onHide: (TraktEntry) -> Unit,
     onArrived: (PopItem) -> Unit,
+    // Request search
+    requestQuery: String,
+    onRequestQuery: (String) -> Unit,
+    requestKind: String,
+    onRequestKind: (String) -> Unit,
+    requestHits: List<RequestSearchHit>,
+    requestSearchLoading: Boolean,
+    requestSearchError: String,
+    // Requests list & actions
+    requests: List<MediaRequest>,
+    requestsLoading: Boolean,
+    requestsError: String,
+    submittingKeys: Set<String>,
+    onRequestTitle: (
+        kind: String,
+        tmdbId: Int,
+        title: String,
+        year: Int,
+        posterUrl: String,
+        overview: String,
+        imdbId: String,
+        seasons: List<Int>,
+        note: String,
+    ) -> Unit,
+    onCancelRequest: (MediaRequest) -> Unit,
+    onApproveRequest: (MediaRequest) -> Unit,
+    onDeclineRequest: (MediaRequest) -> Unit,
+    onOpenLibraryItemId: (Long) -> Unit,
 ) {
-    var opened by remember { mutableStateOf<TraktEntry?>(null) }
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DiscoverChip.entries.forEach { entry ->
-                DiscoverPill(entry.label, entry == chip) { onChip(entry) }
-            }
-            Spacer(Modifier.weight(1f))
-            DiscoverPill("↻", false, small = true, onClick = onRefresh)
-        }
-        // Say how old the answer is rather than leaving you to wonder why the
-        // same films are still here.
-        freshnessLabel(fetchedAt)?.let { label ->
-            Text(
-                label,
-                color = Muted,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(start = 18.dp, bottom = 6.dp),
-            )
-        }
-        if (chip != DiscoverChip.AiringSoon) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DiscoverPill("Movies", kind == "movies", small = true) { onKind("movies") }
-                DiscoverPill("Shows", kind == "shows", small = true) { onKind("shows") }
-            }
-        }
+    var openedEntry by remember { mutableStateOf<TraktEntry?>(null) }
+    var requestDialogTarget by remember { mutableStateOf<RequestDraft?>(null) }
+    var requestFilter by remember { mutableStateOf("active") }
 
-        when {
-            loading && entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
-            }
-            // An empty list and a failed request are different things, and
-            // saying so is the whole reason this reads live.
-            error.isNotBlank() -> DiscoverNotice("Could not reach the service", error)
-            entries.isEmpty() -> DiscoverNotice(emptyTitle(chip), emptyBody(chip))
-            else -> LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                items(entries, key = { it.key }) { entry ->
-                    DiscoverRow(
-                        session = session,
-                        entry = entry,
-                        wanted = wantedKeys.contains(entry.key),
-                        showHide = chip == DiscoverChip.ForYou,
-                        onWant = { onWant(entry) },
-                        onHide = { onHide(entry) },
-                        onOpen = { opened = it },
-                        onArrived = onArrived,
-                    )
+    val activeRequestCount = remember(requests) { requests.count { it.isActive } }
+    val requestByMediaKey = remember(requests) {
+        buildMap<String, MediaRequest> {
+            requests.forEach { req ->
+                val existing = get(req.mediaKey)
+                if (existing == null || (req.isActive && !existing.isActive)) {
+                    put(req.mediaKey, req)
                 }
             }
         }
     }
 
-    opened?.let { entry ->
+    Column(Modifier.fillMaxSize()) {
+        // Scrollable top chip bar
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DiscoverChip.entries.forEach { entry ->
+                    val label = if (entry == DiscoverChip.Requests && activeRequestCount > 0) {
+                        "${entry.label} · $activeRequestCount"
+                    } else {
+                        entry.label
+                    }
+                    DiscoverPill(label, entry == chip) { onChip(entry) }
+                }
+            }
+            Box(Modifier.padding(end = 16.dp)) {
+                DiscoverPill("↻", false, small = true, onClick = onRefresh)
+            }
+        }
+
+        when (chip) {
+            DiscoverChip.Search -> {
+                RequestSearchContent(
+                    session = session,
+                    query = requestQuery,
+                    onQuery = onRequestQuery,
+                    kind = requestKind,
+                    onKind = onRequestKind,
+                    hits = requestHits,
+                    loading = requestSearchLoading,
+                    error = requestSearchError,
+                    requestByMediaKey = requestByMediaKey,
+                    submittingKeys = submittingKeys,
+                    onRequest = { hit ->
+                        if (hit.kind == "tv") {
+                            requestDialogTarget = RequestDraft(
+                                kind = "tv",
+                                tmdbId = hit.tmdbId,
+                                title = hit.title,
+                                year = hit.year,
+                                posterUrl = hit.posterUrl,
+                                overview = hit.overview,
+                                imdbId = "",
+                                librarySeasons = hit.librarySeasons,
+                            )
+                        } else {
+                            onRequestTitle(hit.kind, hit.tmdbId, hit.title, hit.year, hit.posterUrl, hit.overview, "", emptyList(), "")
+                        }
+                    },
+                    onOpenHit = { hit ->
+                        if (hit.inLibrary && hit.libraryItemId > 0) {
+                            onOpenLibraryItemId(hit.libraryItemId)
+                        } else {
+                            requestDialogTarget = RequestDraft(
+                                kind = hit.kind,
+                                tmdbId = hit.tmdbId,
+                                title = hit.title,
+                                year = hit.year,
+                                posterUrl = hit.posterUrl,
+                                overview = hit.overview,
+                                imdbId = "",
+                                librarySeasons = hit.librarySeasons,
+                            )
+                        }
+                    },
+                )
+            }
+
+            DiscoverChip.Requests -> {
+                RequestsListContent(
+                    session = session,
+                    requests = requests,
+                    filter = requestFilter,
+                    onFilter = { requestFilter = it },
+                    loading = requestsLoading,
+                    error = requestsError,
+                    onCancel = onCancelRequest,
+                    onApprove = onApproveRequest,
+                    onDecline = onDeclineRequest,
+                )
+            }
+
+            else -> {
+                freshnessLabel(fetchedAt)?.let { label ->
+                    Text(
+                        label,
+                        color = Muted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(start = 18.dp, bottom = 6.dp),
+                    )
+                }
+
+                if (chip == DiscoverChip.Upcoming) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DiscoverPill("For you", upcomingTab == "recs", small = true) { onUpcomingTab("recs") }
+                        DiscoverPill("Airing soon", upcomingTab == "airing", small = true) { onUpcomingTab("airing") }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DiscoverPill("Movies", kind == "movies", small = true) { onKind("movies") }
+                        DiscoverPill("Shows", kind == "shows", small = true) { onKind("shows") }
+                    }
+                }
+
+                when {
+                    loading && entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                    }
+                    error.isNotBlank() -> DiscoverNotice("Could not reach the service", error)
+                    entries.isEmpty() -> DiscoverNotice(emptyTitle(chip, upcomingTab), emptyBody(chip, upcomingTab))
+                    else -> LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(entries, key = { it.key }) { entry ->
+                            val liveReq = requestByMediaKey[entry.mediaRequestKey]
+                            val effectiveStatus = liveReq?.status ?: entry.requestStatus
+                            val effectiveProgress = liveReq?.progress ?: 0.0
+                            val canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode"
+                            DiscoverRow(
+                                session = session,
+                                entry = entry,
+                                wanted = wantedKeys.contains(entry.key),
+                                showHide = chip == DiscoverChip.ForYou,
+                                canRequest = canRequest,
+                                requestStatus = effectiveStatus,
+                                requestProgress = effectiveProgress,
+                                submitting = submittingKeys.contains(entry.mediaRequestKey),
+                                onRequest = {
+                                    if (entry.requestKind == "tv") {
+                                        requestDialogTarget = RequestDraft(
+                                            kind = "tv",
+                                            tmdbId = entry.tmdbId,
+                                            title = entry.displayTitle,
+                                            year = entry.year,
+                                            posterUrl = entry.posterUrl,
+                                            overview = entry.overview,
+                                            imdbId = entry.imdbId,
+                                        )
+                                    } else {
+                                        onRequestTitle(
+                                            entry.requestKind,
+                                            entry.tmdbId,
+                                            entry.displayTitle,
+                                            entry.year,
+                                            entry.posterUrl,
+                                            entry.overview,
+                                            entry.imdbId,
+                                            emptyList(),
+                                            "",
+                                        )
+                                    }
+                                },
+                                onWant = { onWant(entry) },
+                                onHide = { onHide(entry) },
+                                onOpen = { openedEntry = it },
+                                onArrived = onArrived,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    openedEntry?.let { entry ->
+        val liveReq = requestByMediaKey[entry.mediaRequestKey]
+        val effectiveStatus = liveReq?.status ?: entry.requestStatus
         DiscoverSheet(
             session = session,
             entry = entry,
             wanted = wantedKeys.contains(entry.key),
+            canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode",
+            requestStatus = effectiveStatus,
+            onRequest = {
+                openedEntry = null
+                if (entry.requestKind == "tv") {
+                    requestDialogTarget = RequestDraft(
+                        kind = "tv",
+                        tmdbId = entry.tmdbId,
+                        title = entry.displayTitle,
+                        year = entry.year,
+                        posterUrl = entry.posterUrl,
+                        overview = entry.overview,
+                        imdbId = entry.imdbId,
+                    )
+                } else {
+                    onRequestTitle(
+                        entry.requestKind,
+                        entry.tmdbId,
+                        entry.displayTitle,
+                        entry.year,
+                        entry.posterUrl,
+                        entry.overview,
+                        entry.imdbId,
+                        emptyList(),
+                        "",
+                    )
+                }
+            },
             onWant = {
                 onWant(entry)
-                opened = null
+                openedEntry = null
             },
             onHide = {
                 onHide(entry)
-                opened = null
+                openedEntry = null
             },
-            onDismiss = { opened = null },
+            onDismiss = { openedEntry = null },
         )
+    }
+
+    requestDialogTarget?.let { draft ->
+        val existingReq = requestByMediaKey["${draft.kind}:${draft.tmdbId}"]
+        RequestConfirmSheet(
+            session = session,
+            draft = draft,
+            existingRequest = existingReq,
+            onSubmit = { seasons, note ->
+                onRequestTitle(
+                    draft.kind,
+                    draft.tmdbId,
+                    draft.title,
+                    draft.year,
+                    draft.posterUrl,
+                    draft.overview,
+                    draft.imdbId,
+                    seasons,
+                    note,
+                )
+                requestDialogTarget = null
+            },
+            onDismiss = { requestDialogTarget = null },
+        )
+    }
+}
+
+private data class RequestDraft(
+    val kind: String,
+    val tmdbId: Int,
+    val title: String,
+    val year: Int,
+    val posterUrl: String,
+    val overview: String,
+    val imdbId: String,
+    val librarySeasons: List<Int> = emptyList(),
+)
+
+@Composable
+private fun RequestSearchContent(
+    session: Session,
+    query: String,
+    onQuery: (String) -> Unit,
+    kind: String,
+    onKind: (String) -> Unit,
+    hits: List<RequestSearchHit>,
+    loading: Boolean,
+    error: String,
+    requestByMediaKey: Map<String, MediaRequest>,
+    submittingKeys: Set<String>,
+    onRequest: (RequestSearchHit) -> Unit,
+    onOpenHit: (RequestSearchHit) -> Unit,
+) {
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PopTextField(query, onQuery, "Search TMDb for movies & TV shows")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DiscoverPill("All", kind == "all", small = true) { onKind("all") }
+                DiscoverPill("Movies", kind == "movie", small = true) { onKind("movie") }
+                DiscoverPill("TV Shows", kind == "tv", small = true) { onKind("tv") }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        when {
+            query.trim().length < 2 -> DiscoverNotice(
+                "Request a movie or show",
+                "Search TMDb by title. Anything already in your library is marked; tap Request to add it to the queue.",
+            )
+            loading && hits.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+            }
+            error.isNotBlank() -> DiscoverNotice("Search failed", error)
+            hits.isEmpty() -> DiscoverNotice("No matches for \"${query.trim()}\"", "Try another spelling or switch between Movies and TV Shows.")
+            else -> LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(hits, key = { "${it.kind}:${it.tmdbId}" }) { hit ->
+                    val liveReq = requestByMediaKey[hit.mediaKey]
+                    val status = liveReq?.status ?: hit.requestStatus
+                    val progress = liveReq?.progress ?: 0.0
+                    val isBusy = submittingKeys.contains(hit.mediaKey)
+                    RequestSearchRow(
+                        session = session,
+                        hit = hit,
+                        status = status,
+                        progress = progress,
+                        submitting = isBusy,
+                        onRequest = { onRequest(hit) },
+                        onOpen = { onOpenHit(hit) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestSearchRow(
+    session: Session,
+    hit: RequestSearchHit,
+    status: String,
+    progress: Double,
+    submitting: Boolean,
+    onRequest: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Surface1.copy(alpha = .55f))
+            .border(1.dp, Line.copy(alpha = .45f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onOpen)
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.width(74.dp)) {
+            PosterImage(session, hit.posterUrl, Modifier.fillMaxWidth())
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                hit.title,
+                color = TextColor,
+                fontSize = 15.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = listOfNotNull(
+                if (hit.kind == "tv") "TV" else "Movie",
+                hit.year.takeIf { it > 0 }?.toString(),
+                hit.rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Text(meta, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (hit.overview.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    hit.overview,
+                    color = TextColor.copy(alpha = .72f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(9.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hit.inLibrary) {
+                    val libLabel = if (hit.kind == "tv" && hit.librarySeasons.isNotEmpty()) {
+                        "In Library (${formatSeasonsCompact(hit.librarySeasons)})"
+                    } else {
+                        "In Library"
+                    }
+                    StatusPill(libLabel, Teal)
+                    if (hit.kind == "tv" && status.isBlank()) {
+                        DiscoverAction(
+                            if (submitting) "Sending…" else "Season",
+                            Icons.Default.Add,
+                            primary = false,
+                            onClick = { if (!submitting) onRequest() },
+                        )
+                    }
+                } else if (status.isNotBlank() && status != "declined" && status != "failed") {
+                    RequestStatusBadge(status, progress)
+                } else {
+                    DiscoverAction(
+                        if (submitting) "Requesting…" else "Request",
+                        Icons.Default.Add,
+                        primary = true,
+                        onClick = { if (!submitting) onRequest() },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestsListContent(
+    session: Session,
+    requests: List<MediaRequest>,
+    filter: String,
+    onFilter: (String) -> Unit,
+    loading: Boolean,
+    error: String,
+    onCancel: (MediaRequest) -> Unit,
+    onApprove: (MediaRequest) -> Unit,
+    onDecline: (MediaRequest) -> Unit,
+) {
+    val visible = remember(requests, filter, session.userId) {
+        when (filter) {
+            "active" -> requests.filter { it.isActive }
+            "mine" -> requests.filter { it.userId == session.userId }
+            else -> requests
+        }
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DiscoverPill("Active", filter == "active", small = true) { onFilter("active") }
+            DiscoverPill("All (${requests.size})", filter == "all", small = true) { onFilter("all") }
+            if (session.isAdmin) {
+                DiscoverPill("Mine", filter == "mine", small = true) { onFilter("mine") }
+            }
+        }
+
+        when {
+            loading && requests.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+            }
+            error.isNotBlank() -> DiscoverNotice("Could not load requests", error)
+            visible.isEmpty() -> DiscoverNotice(
+                if (filter == "active") "No active requests" else "No requests yet",
+                "Use the Request tab to search TMDb and request movies or TV shows.",
+            )
+            else -> LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(visible, key = { it.id }) { req ->
+                    RequestCard(
+                        session = session,
+                        req = req,
+                        onCancel = { onCancel(req) },
+                        onApprove = { onApprove(req) },
+                        onDecline = { onDecline(req) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RequestCard(
+    session: Session,
+    req: MediaRequest,
+    onCancel: () -> Unit,
+    onApprove: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Surface1.copy(alpha = .55f))
+            .border(1.dp, Line.copy(alpha = .45f), RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(Modifier.width(70.dp)) {
+            PosterImage(session, req.posterUrl, Modifier.fillMaxWidth())
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Text(
+                    req.title,
+                    color = TextColor,
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                )
+                RequestStatusBadge(req.status, req.progress)
+            }
+
+            val metaParts = buildList {
+                add(if (req.kind == "tv") "TV" else "Movie")
+                if (req.year > 0) add(req.year.toString())
+                if (req.seasons.isNotEmpty()) add(formatSeasonsCompact(req.seasons))
+                if (req.username.isNotBlank() && session.isAdmin) add("by ${req.username}")
+            }
+            Text(metaParts.joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+            if (req.statusMessage.isNotBlank()) {
+                Text(
+                    req.statusMessage,
+                    color = if (req.status == "failed") ErrorRed else TextColor.copy(alpha = .78f),
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (req.status == "downloading" || req.status == "copying") {
+                val frac = (req.progress / 100.0).toFloat().coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { frac },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(99.dp)),
+                    color = if (req.status == "copying") Teal else Accent,
+                    trackColor = Surface3,
+                )
+            } else if (req.status == "searching" || req.status == "importing") {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(99.dp)),
+                    color = Teal,
+                    trackColor = Surface3,
+                )
+            }
+
+            if (req.note.isNotBlank()) {
+                Text("\"${req.note}\"", color = Muted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+
+            val canModerate = session.isAdmin && req.status == "pending"
+            val canRemove = (session.isAdmin || req.userId == session.userId) && req.status != "available"
+            if (canModerate || canRemove) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (canModerate) {
+                        DiscoverAction("Approve", Icons.Default.Check, primary = true, onClick = onApprove)
+                        DiscoverAction("Decline", Icons.Default.Close, onClick = onDecline)
+                    } else if (canRemove) {
+                        DiscoverAction(
+                            if (req.status == "failed" || req.status == "declined") "Remove" else "Cancel",
+                            Icons.Default.Close,
+                            onClick = onCancel,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RequestConfirmSheet(
+    session: Session,
+    draft: RequestDraft,
+    existingRequest: MediaRequest?,
+    onSubmit: (seasons: List<Int>, note: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var seasonsText by remember(draft) { mutableStateOf("") }
+    var noteText by remember(draft) { mutableStateOf("") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.width(88.dp)) {
+                    PosterImage(session, draft.posterUrl, Modifier.fillMaxWidth())
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        draft.title,
+                        color = TextColor,
+                        fontSize = 18.sp,
+                        lineHeight = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    val meta = listOfNotNull(
+                        if (draft.kind == "tv") "TV Show" else "Movie",
+                        draft.year.takeIf { it > 0 }?.toString(),
+                    ).joinToString(" · ")
+                    Text(meta, color = Muted, fontSize = 13.sp)
+                    if (draft.librarySeasons.isNotEmpty()) {
+                        Text(
+                            "In library: ${formatSeasonsCompact(draft.librarySeasons)}",
+                            color = Teal,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (existingRequest != null && existingRequest.isActive) {
+                        RequestStatusBadge(existingRequest.status, existingRequest.progress)
+                    }
+                }
+            }
+
+            if (draft.overview.isNotBlank()) {
+                Text(
+                    draft.overview,
+                    color = TextColor.copy(alpha = .82f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    maxLines = 5,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (draft.kind == "tv") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Seasons (leave blank for all)", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    PopTextField(seasonsText, { seasonsText = it }, "e.g. 1 or 2, 3")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Note (optional)", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                PopTextField(noteText, { noteText = it }, "Any preference or comment")
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DiscoverAction(
+                    if (existingRequest != null && existingRequest.isActive) "Already requested" else "Send Request",
+                    if (existingRequest != null && existingRequest.isActive) Icons.Default.Check else Icons.Default.Add,
+                    primary = existingRequest == null || !existingRequest.isActive,
+                    onClick = {
+                        if (existingRequest == null || !existingRequest.isActive) {
+                            val parsedSeasons = seasonsText
+                                .split(',', ' ', ';')
+                                .mapNotNull { it.trim().removePrefix("S").removePrefix("s").toIntOrNull() }
+                                .filter { it > 0 }
+                                .distinct()
+                                .sorted()
+                            onSubmit(parsedSeasons, noteText)
+                        }
+                    },
+                )
+                DiscoverAction("Close", Icons.Default.Close, onClick = onDismiss)
+            }
+        }
     }
 }
 
@@ -159,6 +803,9 @@ private fun DiscoverSheet(
     session: Session,
     entry: TraktEntry,
     wanted: Boolean,
+    canRequest: Boolean,
+    requestStatus: String,
+    onRequest: () -> Unit,
     onWant: () -> Unit,
     onHide: () -> Unit,
     onDismiss: () -> Unit,
@@ -189,6 +836,9 @@ private fun DiscoverSheet(
                     if (facts.isNotEmpty()) {
                         Text(facts.joinToString(" · "), color = Muted, fontSize = 13.sp)
                     }
+                    if (entry.reason.isNotBlank()) {
+                        Text(entry.reason, color = Teal, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
                     if (entry.genres.isNotBlank()) {
                         Text(entry.genres, color = Teal.copy(alpha = .86f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
@@ -203,11 +853,22 @@ private fun DiscoverSheet(
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (canRequest) {
+                    if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
+                        RequestStatusBadge(requestStatus, 0.0)
+                    } else {
+                        DiscoverAction("Request", Icons.Default.Add, primary = true, onClick = onRequest)
+                    }
+                }
                 DiscoverAction(
-                    if (wanted) "Wanted" else "Want it",
-                    if (wanted) Icons.Default.Check else Icons.Default.Add,
-                    primary = !wanted,
+                    if (wanted) "On Watchlist" else "Watchlist",
+                    if (wanted) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                    primary = false,
                     onClick = onWant,
                 )
                 DiscoverAction("Not for me", Icons.Default.VisibilityOff, onClick = onHide)
@@ -222,6 +883,11 @@ private fun DiscoverRow(
     entry: TraktEntry,
     wanted: Boolean,
     showHide: Boolean,
+    canRequest: Boolean,
+    requestStatus: String,
+    requestProgress: Double,
+    submitting: Boolean,
+    onRequest: () -> Unit,
     onWant: () -> Unit,
     onHide: () -> Unit,
     onOpen: (TraktEntry) -> Unit,
@@ -260,6 +926,9 @@ private fun DiscoverRow(
             if (detail.isNotBlank()) {
                 Text(detail, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            if (entry.reason.isNotBlank()) {
+                Text(entry.reason, color = Teal.copy(alpha = .9f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             entry.scoreLabel?.let { score ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(score, color = Gold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
@@ -269,24 +938,68 @@ private fun DiscoverRow(
                 }
             }
             Spacer(Modifier.height(9.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (arrived != null) {
-                    // It landed while it was sitting here: the row stops being a
-                    // wish and becomes a thing you can watch.
                     DiscoverAction("Watch", Icons.Default.PlayArrow, primary = true) { onArrived(arrived) }
                 } else {
+                    if (canRequest) {
+                        if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
+                            RequestStatusBadge(requestStatus, requestProgress)
+                        } else {
+                            DiscoverAction(
+                                if (submitting) "Sending…" else "Request",
+                                Icons.Default.Add,
+                                primary = true,
+                                onClick = { if (!submitting) onRequest() },
+                            )
+                        }
+                    }
                     DiscoverAction(
-                        if (wanted) "Wanted" else "Want it",
-                        if (wanted) Icons.Default.Check else Icons.Default.Add,
-                        primary = !wanted,
+                        if (wanted) "Saved" else "Watchlist",
+                        if (wanted) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                        primary = false,
                         onClick = onWant,
                     )
                     if (showHide) {
-                        DiscoverAction("Not for me", Icons.Default.VisibilityOff, onClick = onHide)
+                        DiscoverAction("Hide", Icons.Default.VisibilityOff, onClick = onHide)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RequestStatusBadge(status: String, progress: Double) {
+    val (label, color) = when (status.lowercase()) {
+        "pending" -> "Pending" to Gold
+        "approved" -> "Approved" to Teal
+        "searching" -> "Searching" to Teal
+        "downloading" -> (if (progress > 0) "Downloading ${progress.toInt()}%" else "Downloading") to Accent
+        "copying" -> (if (progress > 0) "Copying ${progress.toInt()}%" else "Copying") to Teal
+        "importing" -> "Importing" to Teal
+        "available" -> "Available" to Teal
+        "declined" -> "Declined" to ErrorRed
+        "failed" -> "Failed" to ErrorRed
+        else -> status.replaceFirstChar { it.uppercase() } to Muted
+    }
+    StatusPill(label, color)
+}
+
+@Composable
+private fun StatusPill(label: String, color: Color) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(color.copy(alpha = .16f))
+            .border(1.dp, color.copy(alpha = .5f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+    ) {
+        Text(label, color = color, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }
 
@@ -305,12 +1018,13 @@ private fun DiscoverPill(label: String, selected: Boolean, small: Boolean = fals
             color = if (selected) TextColor else Muted,
             fontSize = if (small) 12.sp else 13.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
         )
     }
 }
 
 @Composable
-private fun DiscoverAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, primary: Boolean = false, onClick: () -> Unit) {
+private fun DiscoverAction(label: String, icon: ImageVector, primary: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(9.dp))
@@ -319,10 +1033,10 @@ private fun DiscoverAction(label: String, icon: androidx.compose.ui.graphics.vec
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = if (primary) Accent else Muted, modifier = Modifier.size(16.dp))
-        Text(label, color = if (primary) TextColor else Muted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+        Icon(icon, contentDescription = null, tint = if (primary) Accent else Muted, modifier = Modifier.size(15.dp))
+        Text(label, color = if (primary) TextColor else Muted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -337,31 +1051,45 @@ private fun DiscoverNotice(title: String, body: String) {
     }
 }
 
-private fun emptyTitle(chip: DiscoverChip): String = when (chip) {
+private fun emptyTitle(chip: DiscoverChip, upcomingTab: String): String = when (chip) {
     DiscoverChip.ForYou -> "No suggestions right now"
-    DiscoverChip.Wanted -> "Nothing on the list"
-    DiscoverChip.AiringSoon -> "Nothing airing"
+    DiscoverChip.Wanted -> "Nothing on your watchlist"
+    DiscoverChip.Upcoming -> if (upcomingTab == "recs") "No upcoming picks right now" else "Nothing airing soon"
+    DiscoverChip.Search -> "Search TMDb"
+    DiscoverChip.Requests -> "No requests"
 }
 
-private fun emptyBody(chip: DiscoverChip): String = when (chip) {
+private fun emptyBody(chip: DiscoverChip, upcomingTab: String): String = when (chip) {
     DiscoverChip.ForYou -> "Suggestions are built from what you have watched, and skip anything already in the library."
-    DiscoverChip.Wanted -> "Titles you mark as wanted show up here until they turn up in the library."
-    DiscoverChip.AiringSoon -> "New episodes of the shows you have will appear here before they land."
+    DiscoverChip.Wanted -> "Titles on your Trakt watchlist that aren't in the library yet show up here."
+    DiscoverChip.Upcoming -> if (upcomingTab == "recs") {
+        "Upcoming movies and shows tailored to your watch history and Trakt watchlist will appear here."
+    } else {
+        "New episodes of the shows in your library will appear here before they air."
+    }
+    DiscoverChip.Search -> "Search for any movie or TV show to request it."
+    DiscoverChip.Requests -> "Your requested movies and shows will appear here."
 }
 
-// "In 3 days · S03E05" or "2019 · watched in March" — whatever the row is for.
+private fun formatSeasonsCompact(seasons: List<Int>): String {
+    if (seasons.isEmpty()) return ""
+    val sorted = seasons.distinct().sorted()
+    return if (sorted.size == 1) "S${sorted.first()}" else "S${sorted.joinToString(",")}"
+}
+
 private fun discoverDetail(entry: TraktEntry): String {
     val parts = mutableListOf<String>()
     if (entry.kind == "episode" && entry.season > 0) {
         parts.add("S%02dE%02d".format(entry.season, entry.episode))
-    } else if (entry.year > 0) {
-        parts.add(entry.year.toString())
+    } else {
+        if (entry.kind == "show" || entry.kind == "tv") parts.add("TV")
+        else if (entry.kind == "movie") parts.add("Movie")
+        if (entry.year > 0) parts.add(entry.year.toString())
     }
     airsIn(entry.airedAt)?.let { parts.add(it) }
     return parts.joinToString(" · ")
 }
 
-// "updated just now" / "updated 3 hours ago".
 private fun freshnessLabel(fetchedAt: String): String? {
     if (fetchedAt.isBlank()) return null
     val at = runCatching { OffsetDateTime.parse(fetchedAt) }.getOrNull() ?: return null
@@ -376,16 +1104,25 @@ private fun freshnessLabel(fetchedAt: String): String? {
 
 private fun airsIn(airedAt: String): String? {
     if (airedAt.isBlank()) return null
-    val aired = runCatching { OffsetDateTime.parse(airedAt) }.getOrNull() ?: return null
-    val days = Duration.between(OffsetDateTime.now(), aired).toDays()
+    val parsed = runCatching { OffsetDateTime.parse(airedAt) }.getOrNull()
+    if (parsed != null) {
+        val days = Duration.between(OffsetDateTime.now(), parsed).toDays()
+        return when {
+            days < 0 -> "aired ${parsed.format(DateTimeFormatter.ofPattern("d MMM"))}"
+            days == 0L -> "today"
+            days == 1L -> "tomorrow"
+            days < 7 -> "in $days days"
+            else -> parsed.format(DateTimeFormatter.ofPattern("d MMM"))
+        }
+    }
+    // Handle YYYY-MM-DD dates (from upcoming-recommendations / anticipated releases)
+    val date = runCatching { LocalDate.parse(airedAt.take(10)) }.getOrNull() ?: return null
+    val days = java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(), date)
     return when {
-        days < 0 -> "aired ${aired.format(DateTimeFormatter.ofPattern("d MMM"))}"
+        days < 0 -> date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
         days == 0L -> "today"
         days == 1L -> "tomorrow"
-        days < 7 -> "in $days days"
-        else -> aired.format(DateTimeFormatter.ofPattern("d MMM"))
+        days < 14 -> "in $days days"
+        else -> date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
     }
 }
-
-@Suppress("unused")
-private fun today(): LocalDate = LocalDate.now()

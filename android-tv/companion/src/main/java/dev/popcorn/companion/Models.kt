@@ -308,8 +308,14 @@ data class TraktEntry(
     val airedAt: String,
     val inLibrary: Boolean,
     val item: PopItem?,
+    val reason: String = "",
+    val source: String = "",
+    val requestStatus: String = "",
+    val requestId: Long = 0,
 ) {
     val displayTitle: String get() = if (kind == "episode") showTitle.ifBlank { title } else title
+    val requestKind: String get() = if (kind == "movie") "movie" else "tv"
+    val mediaRequestKey: String get() = if (tmdbId > 0) "$requestKind:$tmdbId" else ""
 
     // IMDb is the number people recognise; TMDb stands in when OMDb has not
     // been configured or has nothing on this title.
@@ -329,10 +335,57 @@ data class TraktEntry(
 // is instead of leaving you to guess.
 data class TraktList(val entries: List<TraktEntry>, val fetchedAt: String, val stale: Boolean)
 
+data class MediaRequest(
+    val id: Long,
+    val userId: Long,
+    val username: String,
+    val kind: String, // "movie" or "tv"
+    val tmdbId: Int,
+    val imdbId: String,
+    val tvdbId: Int,
+    val title: String,
+    val year: Int,
+    val posterUrl: String,
+    val overview: String,
+    val seasons: List<Int>,
+    val status: String,
+    val progress: Double,
+    val statusMessage: String,
+    val note: String,
+    val createdAt: String,
+    val updatedAt: String,
+) {
+    val mediaKey: String get() = "$kind:$tmdbId"
+    val isActive: Boolean
+        get() = status in setOf("pending", "approved", "searching", "downloading", "copying", "importing")
+    val isInFlight: Boolean
+        get() = status in setOf("approved", "searching", "downloading", "copying", "importing")
+}
+
+data class RequestSearchHit(
+    val kind: String, // "movie" or "tv"
+    val tmdbId: Int,
+    val title: String,
+    val originalTitle: String,
+    val year: Int,
+    val posterUrl: String,
+    val overview: String,
+    val rating: Double,
+    val inLibrary: Boolean,
+    val libraryItemId: Long,
+    val librarySeasons: List<Int>,
+    val requestStatus: String,
+    val requestId: Long,
+) {
+    val mediaKey: String get() = "$kind:$tmdbId"
+}
+
 enum class DiscoverChip(val label: String) {
+    Search("Request"),
+    Requests("Requests"),
+    Upcoming("Upcoming"),
     ForYou("For you"),
-    Wanted("Wanted"),
-    AiringSoon("Airing soon"),
+    Wanted("Watchlist"),
 }
 
 sealed interface Page {

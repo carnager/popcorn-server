@@ -229,9 +229,104 @@ class Api(private val session: Session) {
                 airedAt = row.optString("airedAt"),
                 inLibrary = row.optBoolean("inLibrary"),
                 item = row.optJSONObject("item")?.let(::jsonToItem),
+                reason = row.optString("reason"),
+                source = row.optString("source"),
+                requestStatus = row.optString("requestStatus"),
+                requestId = row.optLong("requestId"),
             )
         }
         TraktList(entries = entries, fetchedAt = o.optString("fetchedAt"), stale = o.optBoolean("stale"))
+    }
+
+    suspend fun requestsList(mine: Boolean = false): List<MediaRequest> = withContext(Dispatchers.IO) {
+        val path = if (mine) "/api/requests?mine=1" else "/api/requests"
+        val arr = requestArray(path)
+        (0 until arr.length()).map { jsonToMediaRequest(arr.getJSONObject(it)) }
+    }
+
+    suspend fun requestsSearch(query: String, kind: String = "all"): List<RequestSearchHit> = withContext(Dispatchers.IO) {
+        val arr = requestArray("/api/requests/search?q=${enc(query)}&kind=${enc(kind)}")
+        (0 until arr.length()).map { index ->
+            val o = arr.getJSONObject(index)
+            val seasonsArr = o.optJSONArray("librarySeasons")
+            val seasons = if (seasonsArr != null) (0 until seasonsArr.length()).map { seasonsArr.optInt(it) }.filter { it > 0 } else emptyList()
+            RequestSearchHit(
+                kind = o.optString("kind"),
+                tmdbId = o.optInt("tmdbId"),
+                title = o.optString("title"),
+                originalTitle = o.optString("originalTitle"),
+                year = o.optInt("year"),
+                posterUrl = o.optString("posterUrl"),
+                overview = o.optString("overview"),
+                rating = o.optDouble("rating", 0.0),
+                inLibrary = o.optBoolean("inLibrary"),
+                libraryItemId = o.optLong("libraryItemId"),
+                librarySeasons = seasons,
+                requestStatus = o.optString("requestStatus"),
+                requestId = o.optLong("requestId"),
+            )
+        }
+    }
+
+    suspend fun createRequest(
+        kind: String,
+        tmdbId: Int,
+        title: String,
+        year: Int = 0,
+        posterUrl: String = "",
+        overview: String = "",
+        imdbId: String = "",
+        seasons: List<Int> = emptyList(),
+        note: String = "",
+    ): MediaRequest = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("kind", kind)
+            .put("tmdbId", tmdbId)
+            .put("title", title)
+        if (year > 0) body.put("year", year)
+        if (posterUrl.isNotBlank()) body.put("posterUrl", posterUrl)
+        if (overview.isNotBlank()) body.put("overview", overview)
+        if (imdbId.isNotBlank()) body.put("imdbId", imdbId)
+        if (seasons.isNotEmpty()) body.put("seasons", JSONArray(seasons))
+        if (note.isNotBlank()) body.put("note", note.trim())
+        jsonToMediaRequest(request("/api/requests", "POST", body.toString()))
+    }
+
+    suspend fun cancelRequest(id: Long) = withContext(Dispatchers.IO) {
+        requestText("/api/requests/$id", "DELETE", null)
+    }
+
+    suspend fun approveRequest(id: Long): MediaRequest = withContext(Dispatchers.IO) {
+        jsonToMediaRequest(request("/api/requests/$id/approve", "POST", "{}"))
+    }
+
+    suspend fun declineRequest(id: Long): MediaRequest = withContext(Dispatchers.IO) {
+        jsonToMediaRequest(request("/api/requests/$id/decline", "POST", "{}"))
+    }
+
+    private fun jsonToMediaRequest(o: JSONObject): MediaRequest {
+        val seasonsArr = o.optJSONArray("seasons")
+        val seasons = if (seasonsArr != null) (0 until seasonsArr.length()).map { seasonsArr.optInt(it) }.filter { it >= 0 } else emptyList()
+        return MediaRequest(
+            id = o.optLong("id"),
+            userId = o.optLong("userId"),
+            username = o.optString("username"),
+            kind = o.optString("kind"),
+            tmdbId = o.optInt("tmdbId"),
+            imdbId = o.optString("imdbId"),
+            tvdbId = o.optInt("tvdbId"),
+            title = o.optString("title"),
+            year = o.optInt("year"),
+            posterUrl = o.optString("posterUrl"),
+            overview = o.optString("overview"),
+            seasons = seasons,
+            status = o.optString("status"),
+            progress = o.optDouble("progress", 0.0),
+            statusMessage = o.optString("statusMessage"),
+            note = o.optString("note"),
+            createdAt = o.optString("createdAt"),
+            updatedAt = o.optString("updatedAt"),
+        )
     }
 
     suspend fun traktWatchlistAdd(entry: TraktEntry) = withContext(Dispatchers.IO) {

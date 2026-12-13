@@ -47,6 +47,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Bookmark
@@ -1106,6 +1107,7 @@ fun SearchPage(
     error: String,
     onMovie: (PopItem) -> Unit,
     onShow: (ShowSummary) -> Unit,
+    onRequestSearch: (String) -> Unit = {},
 ) {
     val results: List<MobileSearchResult> = shows.map { MobileSearchResult.Show(it) } + movies.map { MobileSearchResult.Movie(it) }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
@@ -1126,9 +1128,52 @@ fun SearchPage(
             query.trim().length < 2 -> SearchState("Search your library", "Titles are searched by default. Add other fields when you need them.")
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp)) }
             error.isNotBlank() -> SearchState("Search failed", error)
-            results.isEmpty() -> SearchState("Nothing found for \"${query.trim()}\"", "Try another phrase or include another search field.")
+            results.isEmpty() -> Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = Teal.copy(alpha = .72f), modifier = Modifier.size(42.dp))
+                Spacer(Modifier.height(12.dp))
+                Text("Nothing in library for \"${query.trim()}\"", color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Spacer(Modifier.height(6.dp))
+                Text("Search TMDb to request it for your library.", color = Muted, fontSize = 12.5.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(horizontal = 24.dp))
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Accent.copy(alpha = .18f))
+                        .border(1.dp, Accent.copy(alpha = .6f), RoundedCornerShape(10.dp))
+                        .clickable { onRequestSearch(query.trim()) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = Accent, modifier = Modifier.size(16.dp))
+                    Text("Request \"${query.trim()}\"", color = TextColor, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             else -> {
-                Text("${results.size} results", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 6.dp))
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("${results.size} results", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Surface2)
+                            .border(1.dp, Accent.copy(alpha = .45f), RoundedCornerShape(99.dp))
+                            .clickable { onRequestSearch(query.trim()) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, tint = Accent, modifier = Modifier.size(13.dp))
+                        Text("Request on TMDb", color = TextColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(PosterColumnWidth),
                     contentPadding = PaddingValues(bottom = 24.dp),
