@@ -185,6 +185,7 @@ type Service struct {
 	mu         sync.RWMutex
 	folders    []string
 	entries    map[string]*entry
+	settled    map[string]time.Time // paths atomically delivered (e.g. via /api/acquisition/arrived)
 	index      *Index
 	scanning   bool
 	again      bool
@@ -451,13 +452,62 @@ func (s *Service) Refresh(context.Context) {
 	go s.run(ctx)
 }
 
-// RefreshIfStale scans when the view is older than maxAge.
-func (s *Service) RefreshIfStale(ctx context.Context, maxAge time.Duration) {
+// MarkSettled records a path as already completely written (for example after
+// an atomic rename from an external grabber) so the next scan does not hold it
+// in "Settling" for settleTime. Partial files (.part, .!qb) still block.
+func (s *Service) MarkSettled(path string) {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	if s.settled == nil {
+		s.settled = map[string]time.Time{}
+	}
+	for k, ts := range s.settled {
+		if now.Sub(ts) > 15*time.Minute {
+			delete(s.settled, k)
+		}
+	}
+	s.settled[clean] = now
+	s.mu.Unlock()
+}
+
+func (s *Service) isSettled(path string) bool {
+	clean := filepath.Clean(path)
 	s.mu.RLock()
-	stale := (len(s.folders) > 0 || s.incoming != "") && !s.scanning && time.Since(s.scannedAt) > maxAge
+	ts, ok := s.settled[clean]
 	s.mu.RUnlock()
-	if stale {
+	return ok && time.Since(ts) <= 15*time.Minute
+}
+
+// RefreshIfStale scans when the view is older than maxAge, or when a previously
+// "busy" (settling) release is due to be rechecked.
+func (s *Service) RefreshIfStale(ctx context.Context, maxAge time.Duration) {
+	s.lastViewed.Store(time.Now().UnixNano())
+	s.mu.RLock()
+	hasFolders := len(s.folders) > 0 || s.incoming != ""
+	scanning := s.scanning
+	scannedAt := s.scannedAt
+	recheck := s.recheck
+	anyBusy := false
+	for _, e := range s.entries {
+		if e.Busy {
+			anyBusy = true
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if !hasFolders || scanning {
+		return
+	}
+	if time.Since(scannedAt) > maxAge || (anyBusy && time.Since(scannedAt) >= settleTime) {
 		s.Refresh(ctx)
+		return
+	}
+	if anyBusy && !recheck {
+		s.scheduleRecheck(ctx)
 	}
 }
 
@@ -553,6 +603,9 @@ func (s *Service) scan(ctx context.Context) error {
 		}
 		for _, r := range releases {
 			r.Incoming = s.incoming != "" && folder == s.incoming
+			if r.Busy && !r.partial && s.isSettled(filepath.Join(r.Folder, r.Entry)) {
+				r.Busy = false
+			}
 			e := &entry{Release: r, choice: choices[r.ID]}
 			applyFileChoices(e)
 			fresh[r.ID] = e
@@ -561,6 +614,9 @@ func (s *Service) scan(ctx context.Context) error {
 	for _, path := range s.manualPaths(ctx) {
 		// A path that is gone (moved, deleted) simply drops out of the view.
 		if r, ok := DetectPath(ctx, path, s.lister, time.Now()); ok {
+			if r.Busy && !r.partial && s.isSettled(path) {
+				r.Busy = false
+			}
 			e := &entry{Release: r, choice: choices[r.ID]}
 			applyFileChoices(e)
 			fresh[r.ID] = e
@@ -1135,6 +1191,9 @@ func (s *Service) AddManual(ctx context.Context, path string) (string, error) {
 	r, ok := DetectPath(ctx, path, s.lister, time.Now())
 	if !ok {
 		return "", fmt.Errorf("nothing to add here")
+	}
+	if r.Busy && !r.partial && s.isSettled(path) {
+		r.Busy = false
 	}
 	if r.Kind == KindIgnored {
 		return "", fmt.Errorf("no video found here")

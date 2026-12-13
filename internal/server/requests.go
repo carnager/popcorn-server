@@ -1525,6 +1525,7 @@ func (a *App) acquisitionArrived(w http.ResponseWriter, r *http.Request) {
 	var releaseID string
 	var jobID int64
 	if p := strings.TrimSpace(body.Path); p != "" {
+		a.organizer.MarkSettled(p)
 		id, err := a.organizer.AddManual(r.Context(), p)
 		if err != nil {
 			// Path might already be inside a watched inbox folder; fall back to refresh.

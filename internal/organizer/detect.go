@@ -28,7 +28,7 @@ const minVideoBytes = 40 << 20
 
 // settleTime is how long a download must be unchanged before it counts as
 // finished. A release inside this window is rechecked automatically.
-var settleTime = time.Minute
+var settleTime = 15 * time.Second
 
 // File is one video of a release, on disk or inside an archive.
 type File struct {
@@ -54,6 +54,7 @@ type Release struct {
 	Files    []File   `json:"files,omitempty"`
 	Archived bool     `json:"archived,omitempty"`
 	Busy     bool     `json:"busy,omitempty"`
+	partial  bool     // true when a .part/.!qb/etc. partial transfer file is present
 	Manual   bool     `json:"manual,omitempty"`   // added by hand from outside the download folders
 	Incoming bool     `json:"incoming,omitempty"` // in _incoming: leaves it when imported
 	Problems []string `json:"problems,omitempty"`
@@ -172,10 +173,11 @@ func describe(ctx context.Context, root, entry string, files []diskFile, lister 
 		}
 		if partialExt[strings.ToLower(filepath.Ext(f.rel))] {
 			r.Busy = true
+			r.partial = true
 		}
 	}
 	r.ModTime = newest.Unix()
-	if now.Sub(newest) < settleTime {
+	if age := now.Sub(newest); age >= 0 && age < settleTime {
 		r.Busy = true
 	}
 	var videos []File

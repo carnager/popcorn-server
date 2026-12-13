@@ -1073,10 +1073,19 @@ export function InboxView({
                                 )}
                               </>
                             ) : currentSummary.status === "busy" ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-md border border-accent/35 bg-accent-soft px-2.5 h-7 text-xs text-accent">
-                                <Clock className="h-3.5 w-3.5" />
-                                Settling (~60s) — will auto-ready
-                              </span>
+                              <>
+                                <span
+                                  className="inline-flex items-center gap-1.5 rounded-md border border-accent/35 bg-accent-soft px-2.5 h-7 text-xs text-accent"
+                                  title="Popcorn waits briefly after a file changes so it doesn't import a half-copied file."
+                                >
+                                  <Clock className="h-3.5 w-3.5" />
+                                  Waiting for file copy to finish…
+                                </span>
+                                <Button size="xs" variant="secondary" onClick={rescan} loading={Boolean(inbox?.scanning)}>
+                                  <RefreshCw className="h-3 w-3" />
+                                  Check now
+                                </Button>
+                              </>
                             ) : canImport ? (
                               <Button size="xs" variant="primary" onClick={() => void importOne(currentSummary.id)}>
                                 <Download className="h-3 w-3" />
