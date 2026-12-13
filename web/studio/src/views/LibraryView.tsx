@@ -854,6 +854,22 @@ export function LibraryView({
                 return cur ? libraryMap.get(cur.libraryId) || cur.libraryId : undefined;
               })()}
               onMutated={onReload}
+              onDeleted={(deletedId) => {
+                setChecked((prev) => {
+                  if (!prev.has(deletedId)) return prev;
+                  const next = new Set(prev);
+                  next.delete(deletedId);
+                  return next;
+                });
+                const idx = rows.findIndex((r) => r.original.id === deletedId);
+                const fallback =
+                  (idx >= 0 && rows[idx + 1]?.original.id) ||
+                  (idx > 0 && rows[idx - 1]?.original.id) ||
+                  "";
+                setInspectorDirty(false);
+                setSelectedId(fallback);
+                onReload(true);
+              }}
               onFillOne={(id, kinds) => onFillTitles([id], kinds)}
               onSendToRenamer={onSendToRenamer}
               onDirtyChange={setInspectorDirty}

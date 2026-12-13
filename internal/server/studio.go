@@ -362,3 +362,59 @@ func (a *App) studioRenameApply(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, res)
 }
+
+func (a *App) studioDeleteTitle(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	var req struct {
+		ID        string `json:"id"`
+		Permanent bool   `json:"permanent"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		http.Error(w, "missing id", http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
+	defer cancel()
+	res, err := a.organizer.StudioDeleteTitle(ctx, id, req.Permanent)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "title not found", http.StatusNotFound)
+			return
+		}
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if res.DBPrefix != "" {
+		if err := a.store.RemovePathPrefix(ctx, res.LibraryID, res.DBPrefix); err != nil {
+			a.log.Warn("studio delete: prune db prefix failed", "library", res.LibraryID, "prefix", res.DBPrefix, "error", err)
+		}
+	} else if len(res.DBPaths) > 0 {
+		if err := a.store.RemovePaths(ctx, res.LibraryID, res.DBPaths); err != nil {
+			a.log.Warn("studio delete: prune db paths failed", "library", res.LibraryID, "error", err)
+		}
+	}
+	if res.Kind == "tv" {
+		if _, err := a.store.PruneOrphanShowRows(ctx, res.LibraryID); err != nil {
+			a.log.Warn("studio delete: prune orphan show rows failed", "library", res.LibraryID, "error", err)
+		}
+	}
+	a.invalidateResponseCache()
+	a.log.Info("studio deleted title",
+		"id", res.ID,
+		"title", res.Title,
+		"library", res.LibraryID,
+		"mode", res.TrashMode,
+		"files", res.RemovedFiles,
+		"bytes", res.Reclaimed,
+		"trashedTo", res.TrashedTo,
+	)
+	writeJSON(w, http.StatusOK, res)
+}

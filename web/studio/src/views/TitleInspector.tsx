@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Download,
@@ -15,6 +16,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Trash2,
   Tv,
   Upload,
   Users,
@@ -44,6 +46,7 @@ export function TitleInspector({
   titleId,
   libraryName,
   onMutated,
+  onDeleted,
   onClose,
   onFillOne,
   onSendToRenamer,
@@ -52,6 +55,7 @@ export function TitleInspector({
   titleId: string;
   libraryName?: string;
   onMutated: () => void;
+  onDeleted?: (id: string) => void;
   onClose?: () => void;
   onFillOne: (id: string, kinds?: string[]) => void;
   onSendToRenamer: (ids: string[]) => void;
@@ -118,6 +122,14 @@ export function TitleInspector({
 
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({ 1: true });
   const [themePlaying, setThemePlaying] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePermanent, setDeletePermanent] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    setDeleteOpen(false);
+    setDeletePermanent(false);
+  }, [titleId]);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [fetchingActors, setFetchingActors] = useState(false);
   const [editingActor, setEditingActor] = useState<string | null>(null);
@@ -411,6 +423,44 @@ export function TitleInspector({
     }
   };
 
+  const deleteTitle = async () => {
+    setDeleting(true);
+    try {
+      const res = await api<{
+        id: string;
+        title: string;
+        trashMode: "system" | "local" | "permanent";
+        trashedTo?: string;
+        reclaimedBytes?: number;
+      }>("/api/studio/title/delete", {
+        method: "POST",
+        body: { id: t.id, permanent: deletePermanent },
+      });
+      setDeleteOpen(false);
+      setDeletePermanent(false);
+      setDirty(false);
+      if (res.trashMode === "permanent") {
+        toast(
+          `Permanently deleted "${res.title}"${res.reclaimedBytes ? ` (${formatBytes(res.reclaimedBytes)} freed)` : ""}`,
+          "ok",
+        );
+      } else if (res.trashMode === "system") {
+        toast(`Moved "${res.title}" to system Trash`, "ok");
+      } else {
+        toast(`Moved "${res.title}" to .popcorn-trash`, "ok");
+      }
+      if (onDeleted) {
+        onDeleted(t.id);
+      } else {
+        onMutated();
+      }
+    } catch (e) {
+      toast(`Delete failed: ${(e as Error).message}`, "error");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-panel">
       {/* Compact inspector header */}
@@ -505,6 +555,18 @@ export function TitleInspector({
               </Button>
               <Button size="xs" variant="secondary" onClick={() => onSendToRenamer([t.id])}>
                 Rename
+              </Button>
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setDeletePermanent(false);
+                  setDeleteOpen(true);
+                }}
+                title="Delete from library…"
+                className="text-ink-3 hover:text-danger hover:bg-danger/10"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
               </Button>
               {(tmdbLink || imdbLink) && (
                 <div className="ml-auto flex items-center gap-2 text-[12.5px] text-ink-3">
@@ -1352,6 +1414,101 @@ export function TitleInspector({
           </div>
         )}
       </div>
+
+      {/* Delete confirmation modal */}
+      {deleteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+          onClick={() => !deleting && setDeleteOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="studio-delete-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-lg border border-line-strong bg-surface shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-line bg-rail px-4 py-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className={cx("h-4 w-4 shrink-0", deletePermanent ? "text-danger" : "text-warn")} />
+                <h3 id="studio-delete-title" className="text-sm font-semibold text-ink">
+                  {deletePermanent ? "Delete permanently?" : "Move to Trash?"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteOpen(false)}
+                className="rounded p-1 text-ink-3 hover:bg-surface-2 hover:text-ink cursor-pointer disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-4 flex flex-col gap-3 text-xs">
+              <div>
+                <div className="font-semibold text-sm text-ink">
+                  {t.title}
+                  {t.year ? <span className="ml-1.5 font-normal text-ink-3 tabular-nums">({t.year})</span> : null}
+                </div>
+                <div className="mt-0.5 text-[12px] text-ink-3 tabular-nums">
+                  {t.kind === "tv" ? "TV Show" : "Movie"}
+                  {libraryName ? ` · ${libraryName}` : ""}
+                  {t.sizeBytes > 0 ? ` · ${formatBytes(t.sizeBytes)}` : ""}
+                  {!t.flat && detail.files.length > 0 ? ` · ${detail.files.length} files` : ""}
+                </div>
+              </div>
+
+              <div className="rounded-md border border-line bg-panel px-3 py-2 flex flex-col gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
+                  {t.flat ? "Video & matching sidecars" : "Folder on disk"}
+                </span>
+                <span className="font-mono text-[12px] text-ink-2 break-all">
+                  {t.flat
+                    ? (() => {
+                        const vid = detail.files.find((f) => f.kind === "video")?.name;
+                        return vid ? `${t.dir}/${vid}` : t.dir;
+                      })()
+                    : t.dir}
+                </span>
+              </div>
+
+              <label className="flex items-start gap-2 rounded-md border border-line bg-panel/60 px-3 py-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={deletePermanent}
+                  disabled={deleting}
+                  onChange={(e) => setDeletePermanent(e.target.checked)}
+                  className="mt-0.5 accent-danger"
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium text-ink">Delete permanently (skip trash)</span>
+                  <span className="text-[12px] text-ink-3">
+                    {deletePermanent
+                      ? "Files will be erased from disk immediately and cannot be recovered."
+                      : "Unchecked: moves to system Trash when on the same disk, or .popcorn-trash/ on the same mount for NAS/external drives."}
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-line bg-panel px-4 py-3">
+              <Button size="sm" variant="ghost" disabled={deleting} onClick={() => setDeleteOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant={deletePermanent ? "danger" : "primary"}
+                loading={deleting}
+                onClick={() => void deleteTitle()}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletePermanent ? "Delete permanently" : "Move to Trash"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
