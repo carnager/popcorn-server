@@ -13,10 +13,11 @@ function formatUpkeepResult(t: UpkeepTask): string {
   if (t.error) return t.error;
   if (t.cancelled) return "Stopped";
   if (t.kind === "ratings") {
-    return `${t.changed.toLocaleString()} ratings updated · ${t.unchanged.toLocaleString()} unchanged`;
+    return `${(t.changed || 0).toLocaleString()} ratings updated · ${(t.unchanged || 0).toLocaleString()} unchanged`;
   }
+  const added = t.added || 0;
   const parts: string[] = [];
-  parts.push(`${t.added.toLocaleString()} file${t.added === 1 ? "" : "s"} added`);
+  parts.push(`${added.toLocaleString()} file${added === 1 ? "" : "s"} added`);
   if (t.unavailable) parts.push(`${t.unavailable.toLocaleString()} unavailable online`);
   if (t.failed) parts.push(`${t.failed.toLocaleString()} failed`);
   return parts.join(" · ");

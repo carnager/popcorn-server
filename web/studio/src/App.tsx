@@ -240,12 +240,15 @@ function StudioShell() {
       if (t && !t.running && !t.cancelled && !t.dry) {
         if (t.error) toast(t.error, "error");
         else if (t.kind === "extras") {
+          const added = t.added || 0;
+          const unavail = t.unavailable || 0;
+          const failed = t.failed || 0;
           toast(
-            `${t.added.toLocaleString()} file${t.added === 1 ? "" : "s"} added${t.unavailable ? ` · ${t.unavailable.toLocaleString()} unavailable` : ""}${t.failed ? ` · ${t.failed} failed` : ""}`,
-            t.failed ? "error" : "ok",
+            `${added.toLocaleString()} file${added === 1 ? "" : "s"} added${unavail ? ` · ${unavail.toLocaleString()} unavailable` : ""}${failed ? ` · ${failed.toLocaleString()} failed` : ""}`,
+            failed ? "error" : "ok",
           );
         } else if (t.kind === "ratings") {
-          toast(`${t.changed.toLocaleString()} ratings updated`, "ok");
+          toast(`${(t.changed || 0).toLocaleString()} ratings updated`, "ok");
         }
       }
     }

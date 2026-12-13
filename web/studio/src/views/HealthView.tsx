@@ -221,14 +221,14 @@ export function HealthView({
             </span>
             <div className="mt-1 font-display text-2xl font-bold text-ink tabular-nums">
               {dryDone
-                ? task!.changed > 0
-                  ? `${task!.changed.toLocaleString()} to update`
+                ? (task!.changed || 0) > 0
+                  ? `${(task!.changed || 0).toLocaleString()} to update`
                   : "Up to date"
                 : "Keep fresh"}
             </div>
             <div className="mt-1 text-xs text-ink-3">
               {dryDone
-                ? `${task!.unchanged.toLocaleString()} unchanged — patches only <ratings> inside existing NFOs.`
+                ? `${(task!.unchanged || 0).toLocaleString()} unchanged — patches only <ratings> inside existing NFOs.`
                 : "Check first to preview how many NFOs would change before writing."}
             </div>
           </div>
@@ -249,12 +249,12 @@ export function HealthView({
           <div className="flex-1 min-w-0">
             <ProgressBar
               label={`${task.stage || "Working"}${task.current ? ` · ${task.current}` : ""}${
-                task.kind === "extras" && (task.added > 0 || task.failed > 0)
-                  ? ` (${task.added} added${task.failed > 0 ? `, ${task.failed} failed` : ""})`
+                task.kind === "extras" && ((task.added || 0) > 0 || (task.failed || 0) > 0)
+                  ? ` (${(task.added || 0).toLocaleString()} added${(task.failed || 0) > 0 ? `, ${(task.failed || 0).toLocaleString()} failed` : ""})`
                   : ""
               }`}
-              done={task.done}
-              total={task.total}
+              done={task.done || 0}
+              total={task.total || 0}
               indeterminate={!task.total}
             />
           </div>
@@ -269,7 +269,7 @@ export function HealthView({
       {!running &&
         task &&
         task.id !== dismissedTaskId &&
-        (task.error || (task.kind === "extras" && (task.failed > 0 || (task.issues && task.issues.length > 0)))) && (
+        (task.error || (task.kind === "extras" && ((task.failed || 0) > 0 || (task.issues && task.issues.length > 0)))) && (
           <div
             className={`rounded-xl border p-3.5 flex flex-col gap-2.5 ${
               task.error ? "border-danger/45 bg-danger/10" : "border-warn/40 bg-warn/10"
@@ -286,14 +286,14 @@ export function HealthView({
                       ? task.error.toLowerCase().includes("cookie") || task.error.toLowerCase().includes("bot")
                         ? "YouTube cookies missing or expired"
                         : "Upkeep stopped with an error"
-                      : `${task.failed.toLocaleString()} item${task.failed === 1 ? "" : "s"} failed during last fill`}
+                      : `${(task.failed || 0).toLocaleString()} item${(task.failed || 0) === 1 ? "" : "s"} failed during last fill`}
                   </div>
                   {task.error && <div className="mt-0.5 text-xs text-ink">{task.error}</div>}
                   {task.kind === "extras" && (
                     <div className="mt-0.5 text-[11px] text-ink-2">
-                      {task.added.toLocaleString()} added
-                      {task.unavailable > 0 ? ` · ${task.unavailable.toLocaleString()} unavailable` : ""}
-                      {task.failed > 0 ? ` · ${task.failed.toLocaleString()} failed` : ""}
+                      {(task.added || 0).toLocaleString()} added
+                      {(task.unavailable || 0) > 0 ? ` · ${(task.unavailable || 0).toLocaleString()} unavailable` : ""}
+                      {(task.failed || 0) > 0 ? ` · ${(task.failed || 0).toLocaleString()} failed` : ""}
                     </div>
                   )}
                 </div>

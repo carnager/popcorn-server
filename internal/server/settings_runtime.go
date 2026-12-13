@@ -468,6 +468,31 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.buildAdminSettingsResponse(next))
 }
 
+func inspectYouTubeCookies(data []byte) (total int, hasAuth bool) {
+	for _, line := range strings.Split(string(data), "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		total++
+		fields := strings.Split(s, "\t")
+		if len(fields) < 7 {
+			continue
+		}
+		domain := strings.ToLower(strings.TrimSpace(fields[0]))
+		name := strings.TrimSpace(fields[5])
+		val := strings.TrimSpace(fields[6])
+		if val == "" || !strings.Contains(domain, "youtube.com") {
+			continue
+		}
+		switch name {
+		case "LOGIN_INFO", "SID", "__Secure-1PSID", "__Secure-3PSID", "SAPISID", "__Secure-1PAPISID", "__Secure-3PAPISID":
+			hasAuth = true
+		}
+	}
+	return total, hasAuth
+}
+
 func (a *App) adminUploadYtDlpCookies(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireAdmin(w, r); !ok {
 		return
@@ -672,16 +697,13 @@ func (a *App) adminTestSetting(w http.ResponseWriter, r *http.Request) {
 			respond(false, fmt.Sprintf("not readable: %v", err))
 			return
 		}
-		cookieLines := 0
-		for _, line := range strings.Split(string(b), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
-				continue
-			}
-			cookieLines++
-		}
+		cookieLines, hasYouTubeAuth := inspectYouTubeCookies(b)
 		if cookieLines == 0 {
 			respond(false, fmt.Sprintf("%s contains no cookie entries", p))
+			return
+		}
+		if !hasYouTubeAuth {
+			respond(false, fmt.Sprintf("Found %d cookies, but no YouTube sign-in session (missing LOGIN_INFO / SID). Sign into YouTube in your browser and export via an extension (e.g. Get cookies.txt LOCALLY).", cookieLines))
 			return
 		}
 		ytBin := cfg.YtDlpPath
@@ -690,7 +712,7 @@ func (a *App) adminTestSetting(w http.ResponseWriter, r *http.Request) {
 		}
 		resolved, err := exec.LookPath(ytBin)
 		if err != nil {
-			respond(true, fmt.Sprintf("%s readable (%d cookies; yt-dlp not in PATH to live-verify)", p, cookieLines))
+			respond(true, fmt.Sprintf("%s readable (%d cookies with YouTube session; yt-dlp not in PATH to live-verify)", p, cookieLines))
 			return
 		}
 		testCtx, testCancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -714,7 +736,7 @@ func (a *App) adminTestSetting(w http.ResponseWriter, r *http.Request) {
 			respond(false, fmt.Sprintf("YouTube check failed: %s", detail))
 			return
 		}
-		respond(true, fmt.Sprintf("Valid (%d cookies, YouTube verified)", cookieLines))
+		respond(true, fmt.Sprintf("Valid (%d cookies, YouTube sign-in verified)", cookieLines))
 
 	case "hwDevice":
 		dev := strings.TrimSpace(in.Value)

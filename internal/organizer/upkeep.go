@@ -96,11 +96,11 @@ type UpkeepTask struct {
 	Done        int           `json:"done"`
 	Total       int           `json:"total"`
 	Current     string        `json:"current,omitempty"`
-	Added       int           `json:"added,omitempty"`
-	Changed     int           `json:"changed,omitempty"`
-	Unchanged   int           `json:"unchanged,omitempty"`
-	Unavailable int           `json:"unavailable,omitempty"`
-	Failed      int           `json:"failed,omitempty"`
+	Added       int           `json:"added"`
+	Changed     int           `json:"changed"`
+	Unchanged   int           `json:"unchanged"`
+	Unavailable int           `json:"unavailable"`
+	Failed      int           `json:"failed"`
 	Cancelled   bool          `json:"cancelled,omitempty"`
 	Error       string        `json:"error,omitempty"`
 	FinishedAt  string        `json:"finishedAt,omitempty"`
