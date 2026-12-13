@@ -183,7 +183,9 @@ export function RequestsView({
             }
             throw e;
           }),
-          api<ClientCalendarResponse>("/api/calendar?days=21").catch(() => null),
+          api<ClientCalendarResponse>(
+            q("/api/calendar", { days: 21, refresh: refresh ? 1 : undefined }),
+          ).catch(() => null),
         ]);
         if (recs) setUpcomingRecs(recs);
         if (cal) setCalendar(cal);

@@ -1060,16 +1060,31 @@ func (a *App) clientCalendar(w http.ResponseWriter, r *http.Request) {
 	if _, err := a.traktAccountForRequest(r.Context(), user.ID); err == nil {
 		resp.TraktLinked = true
 		listName := fmt.Sprintf("upcoming:%d", days)
-		if cached, found, err := a.store.TraktLiveCache(r.Context(), user.ID, listName); err == nil && found {
-			var parsed traktLiveList
-			if json.Unmarshal([]byte(cached.Payload), &parsed) == nil && parsed.Entries != nil {
-				resp.Episodes = parsed.Entries
+		a.rememberTraktLiveBuilder(listName, a.upcomingShowsBuilder(days))
+		force := r.URL.Query().Get("refresh") == "1"
+		if !force {
+			if cached, found, err := a.store.TraktLiveCache(r.Context(), user.ID, listName); err == nil && found {
+				stale := time.Since(cached.FetchedAt) > traktLiveFresh
+				if stale {
+					// If cached calendar is more than 24h old (e.g. from an earlier month),
+					// rebuild synchronously so the user doesn't see months-old episodes.
+					if time.Since(cached.FetchedAt) > 24*time.Hour {
+						force = true
+					} else {
+						go a.refreshTraktLive(user.ID, listName)
+					}
+				}
+				if !force {
+					var parsed traktLiveList
+					if json.Unmarshal([]byte(cached.Payload), &parsed) == nil && parsed.Entries != nil {
+						resp.Episodes = parsed.Entries
+					}
+				}
+			} else {
+				force = true
 			}
-			if time.Since(cached.FetchedAt) > traktLiveFresh {
-				go a.refreshTraktLive(user.ID, listName)
-			}
-		} else {
-			a.rememberTraktLiveBuilder(listName, a.upcomingShowsBuilder(days))
+		}
+		if force {
 			if built, err := a.buildTraktLive(r.Context(), user.ID, listName); err == nil && built.Entries != nil {
 				resp.Episodes = built.Entries
 			}

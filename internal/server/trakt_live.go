@@ -495,7 +495,7 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 	if v, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && v >= 7 && v <= 90 {
 		days = v
 	}
-	listName := fmt.Sprintf("upcoming-recs-v2:%s:%d", kind, days)
+	listName := fmt.Sprintf("upcoming-recs-v3:%s:%d", kind, days)
 	a.serveTraktLive(w, r, listName, func(ctx context.Context, bearer string, scope traktLiveScope) ([]traktLiveEntry, error) {
 		now := time.Now().UTC()
 		curYear := now.Year()
@@ -599,21 +599,27 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			var antMovies []struct {
 				ListCount int `json:"list_count"`
 				Movie     struct {
-					Title string          `json:"title"`
-					Year  int             `json:"year"`
-					IDs   traktIDsPayload `json:"ids"`
+					Title    string          `json:"title"`
+					Year     int             `json:"year"`
+					Released string          `json:"released"`
+					IDs      traktIDsPayload `json:"ids"`
 				} `json:"movie"`
 			}
-			if err := a.traktGetInto(ctx, bearer, "/movies/anticipated?limit=40", &antMovies); err == nil {
+			if err := a.traktGetInto(ctx, bearer, "/movies/anticipated?limit=40&extended=full", &antMovies); err == nil {
 				anyOK = true
 				for _, row := range antMovies {
 					if row.Movie.Year > 0 && row.Movie.Year < curYear {
 						continue
 					}
+					relDate := strings.TrimSpace(row.Movie.Released)
+					if len(relDate) >= 10 {
+						relDate = relDate[:10]
+					}
 					e := traktLiveEntry{
 						Kind:        "movie",
 						Title:       row.Movie.Title,
 						Year:        row.Movie.Year,
+						ReleaseDate: relDate,
 						ReleaseType: "anticipated",
 					}
 					applyTraktIDs(&e, row.Movie.IDs)
@@ -661,21 +667,27 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			var antShows []struct {
 				ListCount int `json:"list_count"`
 				Show      struct {
-					Title string          `json:"title"`
-					Year  int             `json:"year"`
-					IDs   traktIDsPayload `json:"ids"`
+					Title      string          `json:"title"`
+					Year       int             `json:"year"`
+					FirstAired string          `json:"first_aired"`
+					IDs        traktIDsPayload `json:"ids"`
 				} `json:"show"`
 			}
-			if err := a.traktGetInto(ctx, bearer, "/shows/anticipated?limit=40", &antShows); err == nil {
+			if err := a.traktGetInto(ctx, bearer, "/shows/anticipated?limit=40&extended=full", &antShows); err == nil {
 				anyOK = true
 				for _, row := range antShows {
 					if row.Show.Year > 0 && row.Show.Year < curYear {
 						continue
 					}
+					relDate := strings.TrimSpace(row.Show.FirstAired)
+					if len(relDate) >= 10 {
+						relDate = relDate[:10]
+					}
 					e := traktLiveEntry{
 						Kind:        "show",
 						Title:       row.Show.Title,
 						Year:        row.Show.Year,
+						ReleaseDate: relDate,
 						ReleaseType: "anticipated",
 					}
 					applyTraktIDs(&e, row.Show.IDs)
