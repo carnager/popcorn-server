@@ -423,6 +423,9 @@ func (s *Service) buildRenamePlan(ctx context.Context, req StudioRenameRequest) 
 			relInsideShow, _ := filepath.Rel(sg.dir, ep.Path)
 			srcAfterShow := filepath.Join(targetShowDir, relInsideShow)
 			if filepath.Clean(srcAfterShow) == filepath.Clean(targetEpPath) {
+				if !dirMoves {
+					res.Unchanged++
+				}
 				continue
 			}
 
@@ -463,7 +466,7 @@ func (s *Service) buildRenamePlan(ctx context.Context, req StudioRenameRequest) 
 			changedShow = true
 		}
 
-		if !changedShow {
+		if !changedShow && len(sg.eps) == 0 {
 			res.Unchanged++
 		}
 	}

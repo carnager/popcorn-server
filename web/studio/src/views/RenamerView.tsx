@@ -609,7 +609,7 @@ export function RenamerView({
         {preview && visibleOps.length > 0 && (
           <div
             className="shrink-0 grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
-            style={{ gridTemplateColumns: "68px minmax(0,1fr) 16px minmax(0,1fr) 170px" }}
+            style={{ gridTemplateColumns: "68px minmax(0,1fr) 16px minmax(0,1fr) 250px" }}
           >
             <div>Type</div>
             <div>Current Path</div>
@@ -636,7 +636,7 @@ export function RenamerView({
             <EmptyBox
               icon={<Check className="h-7 w-7 text-ok" />}
               title="Everything already matches"
-              subtitle={`${preview.unchanged.toLocaleString()} title${preview.unchanged === 1 ? "" : "s"} already match the active naming template.`}
+              subtitle={`${preview.unchanged.toLocaleString()} item${preview.unchanged === 1 ? "" : "s"} already match the active naming template.`}
             />
           ) : visibleOps.length === 0 ? (
             <EmptyBox
@@ -659,7 +659,7 @@ export function RenamerView({
             visibleOps.map((op, i) => (
               <div
                 key={`${op.oldPath}-${i}`}
-                style={{ gridTemplateColumns: "68px minmax(0,1fr) 16px minmax(0,1fr) 170px" }}
+                style={{ gridTemplateColumns: "68px minmax(0,1fr) 16px minmax(0,1fr) 250px" }}
                 className={cx(
                   "grid items-center gap-3 px-4 py-2 text-[12.5px] transition-colors",
                   op.conflict ? "bg-warn/6" : "hover:bg-surface/70",
