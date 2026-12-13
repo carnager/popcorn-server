@@ -54,8 +54,12 @@ export function SearchView({ query }) {
     ${term.length < 2 ? html`<${Empty} title="Type at least two letters">Press <kbd>/</kbd> anywhere to jump to search.<//>`
       : error ? html`<${ErrorState} error=${error} />`
       : !data ? html`<div class="grid">${Array.from({ length: 12 }, (_, i) => html`<${SkeletonCard} key=${i} />`)}</div>`
-      : !count ? html`<${Empty} title=${`Nothing found for “${term}”`}>Try another phrase or include another search field.<//>`
-      : html`<${Grid} title="Shows" shows=${data.shows} /><${Grid} title="Movies" items=${data.movies} />`}
+      : !count ? html`<${Empty} title=${`Nothing found for “${term}”`}>Try another phrase, or <${Link} href=${paths.discover("request", term)}>request “${term}” on TMDb<//>.<//>`
+      : html`<${Grid} title="Shows" shows=${data.shows} /><${Grid} title="Movies" items=${data.movies} />
+          <div class="search-request-cta">
+            <span>Looking for something not in the library yet?</span>
+            <${Link} href=${paths.discover("request", term)} class="btn">Request “${term}”<//>
+          </div>`}
   </main>`;
 }
 

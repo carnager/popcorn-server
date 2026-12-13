@@ -9,6 +9,13 @@ export const paths = {
   show: (libraryId, title, season) =>
     `/library/${enc(libraryId)}/show/${enc(title)}${season != null ? `?season=${enc(season)}` : ""}`,
   search: (term) => `/search${term ? `?q=${enc(term)}` : ""}`,
+  discover: (tab, term) => {
+    const sp = new URLSearchParams();
+    if (tab) sp.set("tab", tab);
+    if (term) sp.set("q", term);
+    const qs = sp.toString();
+    return qs ? `/discover?${qs}` : "/discover";
+  },
   watchlist: () => "/watchlist",
   history: () => "/history",
   actor: (name) => `/actor/${enc(name)}`,
