@@ -23,6 +23,20 @@ const SECTIONS = [
 
 const LANGUAGES = [["de", "Deutsch"], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["ja", "日本語"]];
 
+const METADATA_LANGUAGES = [
+  ["en-US", "English"],
+  ["de-DE", "Deutsch"],
+  ["fr-FR", "Français"],
+  ["es-ES", "Español"],
+  ["it-IT", "Italiano"],
+  ["nl-NL", "Nederlands"],
+  ["pl-PL", "Polski"],
+  ["pt-BR", "Português"],
+  ["tr-TR", "Türkçe"],
+  ["ja-JP", "日本語"],
+  ["ko-KR", "한국어"],
+];
+
 const formatDate = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? String(value || "") : date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -125,6 +139,23 @@ function AvatarImage({ user, size = 64 }) {
 }
 
 function AccountSection({ user }) {
+  const [metaLang, setMetaLang] = useState(user?.metadataLanguage || "en-US");
+  const [savingLang, setSavingLang] = useState(false);
+
+  const changeMetaLang = async (next) => {
+    setMetaLang(next);
+    setSavingLang(true);
+    try {
+      await api("/api/user/preferences", { method: "PUT", body: { metadataLanguage: next } });
+      if (user) user.metadataLanguage = next;
+      toast("Synopsis language saved");
+    } catch (err) {
+      toast(err.message || "Could not save language");
+    } finally {
+      setSavingLang(false);
+    }
+  };
+
   const logout = async () => {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     setToken("");
@@ -138,6 +169,13 @@ function AccountSection({ user }) {
         <div><strong>${user.displayName || user.username}</strong><span>${user.username} · ${user.isAdmin ? "Admin" : "User"}</span></div>
         <button type="button" class="btn btn-ghost" onClick=${logout}><${Icon} name="logout" size=${18} /> Sign out</button>
       </div>
+    <//>
+    <${Group} title="Language" description="Synced across all your Popcorn clients (web, phone, TV).">
+      <${Row} title="Remote synopsis language" description="Used for Discover, Upcoming recommendations, and TMDb request search.">
+        <${SelectField} label="Remote synopsis language" class="is-bare" value=${metaLang} disabled=${savingLang}
+          options=${METADATA_LANGUAGES}
+          onChange=${(v) => void changeMetaLang(v)} />
+      <//>
     <//>
     ${user?.isAdmin && html`<${Group} title="Server administration">
       <${Row} title="Popcorn Studio" description="Manage libraries, API keys, transcoding, scanner, users, and Android builds.">

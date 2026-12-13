@@ -192,6 +192,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", a.login)
 	mux.HandleFunc("POST /api/auth/logout", a.logout)
 	mux.HandleFunc("GET /api/auth/me", a.me)
+	mux.HandleFunc("GET /api/user/preferences", a.userPreferencesGet)
+	mux.HandleFunc("PUT /api/user/preferences", a.userPreferencesUpdate)
 	mux.HandleFunc("POST /api/auth/qr/start", a.authQRStart)
 	mux.HandleFunc("GET /api/auth/qr/poll", a.authQRPoll)
 	mux.HandleFunc("POST /api/auth/qr/complete", a.authQRComplete)

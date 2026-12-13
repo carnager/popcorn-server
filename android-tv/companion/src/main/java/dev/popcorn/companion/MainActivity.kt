@@ -206,6 +206,7 @@ fun CompanionApp() {
                     prefs.getLong("userId", 0),
                     prefs.getString("avatar", "") ?: "",
                     prefs.getString("displayName", "") ?: "",
+                    prefs.getString("metadataLanguage", "") ?: "",
                 )
             }
         )
@@ -225,6 +226,7 @@ fun CompanionApp() {
             .putLong("userId", active.userId)
             .putString("avatar", active.avatar)
             .putString("displayName", active.displayName)
+            .putString("metadataLanguage", active.metadataLanguage)
             .apply()
     }
 
@@ -348,6 +350,10 @@ fun CompanionApp() {
             session = session!!,
             error = error,
             onError = { error = it },
+            onSessionUpdated = { updated ->
+                persistSession(updated)
+                session = updated
+            },
             onLogout = {
                 val active = session!!
                 scope.launch { runCatching { Api(active).logout() } }
@@ -372,7 +378,14 @@ fun CompanionApp() {
 @androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLogout: () -> Unit, onScan: () -> Unit) {
+fun BrowserView(
+    session: Session,
+    error: String,
+    onError: (String) -> Unit,
+    onSessionUpdated: (Session) -> Unit,
+    onLogout: () -> Unit,
+    onScan: () -> Unit,
+) {
     val context = LocalContext.current
     val controlPrefs = remember { context.getSharedPreferences("cinnamon-playback-target", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
@@ -623,7 +636,11 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
                 )
             }.onSuccess { created ->
                 requests = listOf(created) + requests.filterNot { it.id == created.id }
-                val label = if (created.status == "approved") "Request approved: $title" else "Requested: $title"
+                val label = when (created.status) {
+                    "upcoming" -> "Added to upcoming: $title (${created.releaseDate})"
+                    "approved" -> "Request approved: $title"
+                    else -> "Requested: $title"
+                }
                 onError(label)
             }.onFailure { reportError(it, "Could not submit request") }
             submittingRequestKeys = submittingRequestKeys - key
@@ -1747,6 +1764,19 @@ fun BrowserView(session: Session, error: String, onError: (String) -> Unit, onLo
                     onScan = onScan,
                     showUpdate = companionUpdate?.available == true,
                     onUpdate = { showUpdateDialog = true },
+                    onSetMetadataLanguage = { lang ->
+                        scope.launch {
+                            runCatching { api.updateMetadataLanguage(lang) }
+                                .onSuccess { saved ->
+                                    onSessionUpdated(session.copy(metadataLanguage = saved))
+                                    onError("Synopsis language saved")
+                                    if (page == Page.Discover) {
+                                        loadDiscover(discoverChip, discoverKind, discoverUpcomingTab, force = true)
+                                    }
+                                }
+                                .onFailure { reportError(it, "Could not save synopsis language") }
+                        }
+                    },
                     onLogout = onLogout,
                 )
             },

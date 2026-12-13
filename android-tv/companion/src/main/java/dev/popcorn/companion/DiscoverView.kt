@@ -683,7 +683,7 @@ private fun RequestCard(
             }
 
             val canModerate = session.isAdmin && req.status == "pending"
-            val canRemove = (session.isAdmin || req.userId == session.userId) && req.status != "available"
+            val canRemove = session.isAdmin || req.userId == session.userId
             if (canModerate || canRemove) {
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -692,7 +692,7 @@ private fun RequestCard(
                         DiscoverAction("Decline", Icons.Default.Close, onClick = onDecline)
                     } else if (canRemove) {
                         DiscoverAction(
-                            if (req.status == "failed" || req.status == "declined") "Remove" else "Cancel",
+                            if (req.status == "available" || req.status == "failed" || req.status == "declined") "Remove" else "Cancel",
                             Icons.Default.Close,
                             onClick = onCancel,
                         )
@@ -977,6 +977,7 @@ private fun DiscoverRow(
 private fun RequestStatusBadge(status: String, progress: Double) {
     val (label, color) = when (status.lowercase()) {
         "pending" -> "Pending" to Gold
+        "upcoming" -> "Upcoming" to Gold
         "approved" -> "Approved" to Teal
         "searching" -> "Searching" to Teal
         "downloading" -> (if (progress > 0) "Downloading ${progress.toInt()}%" else "Downloading") to Accent

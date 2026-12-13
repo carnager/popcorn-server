@@ -37,6 +37,8 @@ type RequestsSubTab = "queue" | "upcoming" | "monitored";
 type StatusFilter = "all" | "pending" | "active" | "available" | "declined" | "failed";
 
 const ACTIVE_STATUSES = new Set<MediaRequestStatus>([
+  "pending",
+  "upcoming",
   "approved",
   "searching",
   "downloading",
@@ -49,6 +51,7 @@ function statusBadgeStyle(status: MediaRequestStatus): string {
     case "available":
       return "border-ok/35 bg-ok/12 text-ok";
     case "pending":
+    case "upcoming":
       return "border-warn/35 bg-warn/12 text-warn";
     case "approved":
     case "searching":
@@ -67,6 +70,8 @@ function statusLabel(status: MediaRequestStatus): string {
   switch (status) {
     case "pending":
       return "Pending";
+    case "upcoming":
+      return "Upcoming";
     case "approved":
       return "Approved";
     case "searching":
@@ -118,7 +123,7 @@ export function RequestsView({
   // Queue state
   const [requests, setRequests] = useState<MediaRequest[]>([]);
   const [loadingReqs, setLoadingReqs] = useState(true);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
   const [queueSearch, setQueueSearch] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -216,8 +221,10 @@ export function RequestsView({
     let declined = 0;
     let failed = 0;
     for (const r of requests) {
-      if (r.status === "pending") pending++;
-      else if (ACTIVE_STATUSES.has(r.status)) active++;
+      if (r.status === "pending") {
+        pending++;
+        active++;
+      } else if (ACTIVE_STATUSES.has(r.status)) active++;
       else if (r.status === "available") available++;
       else if (r.status === "declined") declined++;
       else if (r.status === "failed") failed++;

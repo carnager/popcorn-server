@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -773,7 +774,7 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			entries[i] = c.entry
 		}
 		// Enrich with TMDb genres/posters/ratings now so we can personalize by genre affinity.
-		a.fillTMDbDetails(ctx, entries)
+		a.fillTMDbDetails(ctx, entries, a.userMetadataLanguage(ctx, user.ID))
 		taste := a.loadUserTaste(ctx, user.ID)
 
 		for i := range entries {
@@ -965,7 +966,7 @@ func (a *App) buildTraktLive(ctx context.Context, userID int64, name string) (tr
 	if err != nil {
 		return traktLiveList{}, err
 	}
-	a.fillTMDbDetails(ctx, entries)
+	a.fillTMDbDetails(ctx, entries, a.userMetadataLanguage(ctx, userID))
 	a.fillIMDbRatings(ctx, entries)
 	list := traktLiveList{
 		Entries:   entries,
@@ -1269,9 +1270,13 @@ const (
 	tmdbDetailWorker = 6
 )
 
-func (a *App) fillTMDbDetails(ctx context.Context, entries []traktLiveEntry) {
+func (a *App) fillTMDbDetails(ctx context.Context, entries []traktLiveEntry, lang string) {
 	if !a.tmdbConfigured() {
 		return
+	}
+	lang = auth.NormalizeMetadataLanguage(lang)
+	if lang == "" {
+		lang = "en-US"
 	}
 	wanted := map[string][]int{}
 	for _, entry := range entries {
@@ -1327,7 +1332,7 @@ func (a *App) fillTMDbDetails(ctx context.Context, entries []traktLiveEntry) {
 			go func() {
 				defer wg.Done()
 				for job := range work {
-					title, err := a.fetchTMDbTitle(ctx, job.kind, job.id)
+					title, err := a.fetchTMDbTitle(ctx, job.kind, job.id, "")
 					if err != nil {
 						continue
 					}
@@ -1348,13 +1353,86 @@ func (a *App) fillTMDbDetails(ctx context.Context, entries []traktLiveEntry) {
 		wg.Wait()
 	}
 
+	// Fetch localized overview/genres when the user picked a non-English language.
+	translations := map[string]media.TMDbTitleTranslation{}
+	if lang != "en-US" {
+		for kind, ids := range wanted {
+			cached, err := a.store.TMDbTitleTranslations(ctx, kind, lang, ids)
+			if err != nil {
+				continue
+			}
+			for id, tr := range cached {
+				translations[tmdbCacheKey(kind, id)] = tr
+			}
+		}
+		missingTr := []struct {
+			kind string
+			id   int
+		}{}
+		seenTr := map[string]bool{}
+		for kind, ids := range wanted {
+			for _, id := range ids {
+				key := tmdbCacheKey(kind, id)
+				if seenTr[key] {
+					continue
+				}
+				if _, ok := translations[key]; ok {
+					continue
+				}
+				seenTr[key] = true
+				missingTr = append(missingTr, struct {
+					kind string
+					id   int
+				}{kind, id})
+			}
+		}
+		if len(missingTr) > 0 {
+			var mu sync.Mutex
+			var wg sync.WaitGroup
+			work := make(chan struct {
+				kind string
+				id   int
+			})
+			for worker := 0; worker < tmdbDetailWorker; worker++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for job := range work {
+						loc, err := a.fetchTMDbTitle(ctx, job.kind, job.id, lang)
+						if err != nil {
+							continue
+						}
+						tr := media.TMDbTitleTranslation{
+							Title:    loc.Title,
+							Overview: strings.TrimSpace(loc.Overview),
+							Genres:   loc.Genres,
+						}
+						_ = a.store.SaveTMDbTitleTranslation(ctx, job.kind, job.id, lang, tr)
+						mu.Lock()
+						translations[tmdbCacheKey(job.kind, job.id)] = tr
+						mu.Unlock()
+					}
+				}()
+			}
+			for _, job := range missingTr {
+				select {
+				case work <- job:
+				case <-ctx.Done():
+				}
+			}
+			close(work)
+			wg.Wait()
+		}
+	}
+
 	for i := range entries {
 		entry := &entries[i]
 		id := artworkTMDbID(*entry)
 		if entry.InLibrary || id <= 0 {
 			continue
 		}
-		title, ok := known[tmdbCacheKey(tmdbKindFor(entry.Kind), id)]
+		key := tmdbCacheKey(tmdbKindFor(entry.Kind), id)
+		title, ok := known[key]
 		if !ok {
 			continue
 		}
@@ -1365,13 +1443,25 @@ func (a *App) fillTMDbDetails(ctx context.Context, entries []traktLiveEntry) {
 		entry.Rating = title.Rating
 		entry.Runtime = title.Runtime
 		entry.Genres = title.Genres
+		if tr, hasTr := translations[key]; hasTr {
+			if tr.Overview != "" {
+				entry.Overview = tr.Overview
+			}
+			if tr.Genres != "" {
+				entry.Genres = tr.Genres
+			}
+		}
 	}
 }
 
-func (a *App) fetchTMDbTitle(ctx context.Context, kind string, id int) (media.TMDbTitle, error) {
+func (a *App) fetchTMDbTitle(ctx context.Context, kind string, id int, lang string) (media.TMDbTitle, error) {
 	path := "/3/movie/" + strconv.Itoa(id)
 	if kind == "show" {
 		path = "/3/tv/" + strconv.Itoa(id)
+	}
+	var params url.Values
+	if strings.TrimSpace(lang) != "" {
+		params = url.Values{"language": {lang}}
 	}
 	var res struct {
 		Title        string  `json:"title"`
@@ -1386,7 +1476,7 @@ func (a *App) fetchTMDbTitle(ctx context.Context, kind string, id int) (media.TM
 			Name string `json:"name"`
 		} `json:"genres"`
 	}
-	if err := a.tmdbGet(ctx, path, nil, &res); err != nil {
+	if err := a.tmdbGet(ctx, path, params, &res); err != nil {
 		return media.TMDbTitle{}, err
 	}
 	runtime := res.Runtime

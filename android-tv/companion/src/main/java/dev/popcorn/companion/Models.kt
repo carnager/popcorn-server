@@ -8,6 +8,7 @@ data class Session(
     val userId: Long = 0,
     val avatar: String = "",
     val displayName: String = "",
+    val metadataLanguage: String = "",
 )
 data class Library(val id: String, val name: String, val type: String)
 data class Device(val id: String, val name: String, val kind: String)
@@ -345,6 +346,7 @@ data class MediaRequest(
     val tvdbId: Int,
     val title: String,
     val year: Int,
+    val releaseDate: String = "",
     val posterUrl: String,
     val overview: String,
     val seasons: List<Int>,
@@ -357,7 +359,7 @@ data class MediaRequest(
 ) {
     val mediaKey: String get() = "$kind:$tmdbId"
     val isActive: Boolean
-        get() = status in setOf("pending", "approved", "searching", "downloading", "copying", "importing")
+        get() = status in setOf("pending", "upcoming", "approved", "searching", "downloading", "copying", "importing")
     val isInFlight: Boolean
         get() = status in setOf("approved", "searching", "downloading", "copying", "importing")
 }
@@ -368,6 +370,7 @@ data class RequestSearchHit(
     val title: String,
     val originalTitle: String,
     val year: Int,
+    val releaseDate: String = "",
     val posterUrl: String,
     val overview: String,
     val rating: Double,

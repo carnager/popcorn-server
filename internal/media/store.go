@@ -3111,7 +3111,58 @@ ON CONFLICT(kind, tmdb_id) DO UPDATE SET
 	return err
 }
 
-// ShowTitleIndex is every title the library knows a show by — the folder title
+// TMDbTitleTranslation stores localized title/overview/genres per (kind, tmdb_id, lang).
+type TMDbTitleTranslation struct {
+	Title    string
+	Overview string
+	Genres   string
+}
+
+func (s *Store) TMDbTitleTranslations(ctx context.Context, kind, lang string, ids []int) (map[int]TMDbTitleTranslation, error) {
+	out := map[int]TMDbTitleTranslation{}
+	if len(ids) == 0 || strings.TrimSpace(lang) == "" {
+		return out, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, 0, len(ids)+2)
+	args = append(args, kind, lang)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT tmdb_id, COALESCE(title, ''), COALESCE(overview, ''), COALESCE(genres, '')
+FROM tmdb_title_translations
+WHERE kind = ? AND lang = ? AND tmdb_id IN (`+placeholders+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var tr TMDbTitleTranslation
+		if err := rows.Scan(&id, &tr.Title, &tr.Overview, &tr.Genres); err != nil {
+			return nil, err
+		}
+		out[id] = tr
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SaveTMDbTitleTranslation(ctx context.Context, kind string, tmdbID int, lang string, tr TMDbTitleTranslation) error {
+	if strings.TrimSpace(lang) == "" || tmdbID <= 0 {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO tmdb_title_translations(kind, tmdb_id, lang, title, overview, genres)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(kind, tmdb_id, lang) DO UPDATE SET
+	title = excluded.title,
+	overview = excluded.overview,
+	genres = excluded.genres,
+	fetched_at = CURRENT_TIMESTAMP`,
+		kind, tmdbID, lang, tr.Title, tr.Overview, tr.Genres)
+	return err
+}
 // and, where the NFO has one, the original title. A German library files Fringe
 // as "Fringe - Grenzfälle des FBI", so a source that says "Fringe" has to match
 // on more than string equality.

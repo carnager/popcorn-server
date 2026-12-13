@@ -144,7 +144,17 @@ class Api(private val session: Session) {
             userId = user.optLong("id"),
             avatar = user.optString("avatar"),
             displayName = user.optString("displayName"),
+            metadataLanguage = user.optString("metadataLanguage"),
         )
+    }
+
+    suspend fun updateMetadataLanguage(language: String): String = withContext(Dispatchers.IO) {
+        val resp = request(
+            "/api/user/preferences",
+            "PUT",
+            JSONObject().put("metadataLanguage", language).toString(),
+        )
+        resp.optString("metadataLanguage", language)
     }
 
     suspend fun logout() = withContext(Dispatchers.IO) {
@@ -256,6 +266,7 @@ class Api(private val session: Session) {
                 title = o.optString("title"),
                 originalTitle = o.optString("originalTitle"),
                 year = o.optInt("year"),
+                releaseDate = o.optString("releaseDate"),
                 posterUrl = o.optString("posterUrl"),
                 overview = o.optString("overview"),
                 rating = o.optDouble("rating", 0.0),
@@ -273,6 +284,7 @@ class Api(private val session: Session) {
         tmdbId: Int,
         title: String,
         year: Int = 0,
+        releaseDate: String = "",
         posterUrl: String = "",
         overview: String = "",
         imdbId: String = "",
@@ -284,6 +296,7 @@ class Api(private val session: Session) {
             .put("tmdbId", tmdbId)
             .put("title", title)
         if (year > 0) body.put("year", year)
+        if (releaseDate.isNotBlank()) body.put("releaseDate", releaseDate)
         if (posterUrl.isNotBlank()) body.put("posterUrl", posterUrl)
         if (overview.isNotBlank()) body.put("overview", overview)
         if (imdbId.isNotBlank()) body.put("imdbId", imdbId)
@@ -317,6 +330,7 @@ class Api(private val session: Session) {
             tvdbId = o.optInt("tvdbId"),
             title = o.optString("title"),
             year = o.optInt("year"),
+            releaseDate = o.optString("releaseDate"),
             posterUrl = o.optString("posterUrl"),
             overview = o.optString("overview"),
             seasons = seasons,
@@ -744,6 +758,7 @@ class Api(private val session: Session) {
             userId = user?.optLong("id") ?: 0L,
             avatar = user?.optString("avatar").orEmpty(),
             displayName = user?.optString("displayName").orEmpty(),
+            metadataLanguage = user?.optString("metadataLanguage").orEmpty(),
         )
     }
 

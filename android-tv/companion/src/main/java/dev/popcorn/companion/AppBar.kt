@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
@@ -135,6 +136,7 @@ fun CompanionTopAppBar(
     onScan: () -> Unit,
     showUpdate: Boolean,
     onUpdate: () -> Unit,
+    onSetMetadataLanguage: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
     var userMenuOpen by remember { mutableStateOf(false) }
@@ -174,12 +176,30 @@ fun CompanionTopAppBar(
             onScan = { userMenuOpen = false; onScan() },
             onRefreshDevices = { userMenuOpen = false; target.onRefreshDevices() },
             onUpdate = { userMenuOpen = false; onUpdate() },
+            onSetMetadataLanguage = { lang ->
+                onSetMetadataLanguage(lang)
+                userMenuPage = UserMenuPage.Root
+            },
             onLogout = { userMenuOpen = false; onLogout() },
         )
     }
 }
 
-private enum class UserMenuPage { Root, Audio, Subtitles }
+private enum class UserMenuPage { Root, Audio, Subtitles, SynopsisLanguage }
+
+private val synopsisLanguageOptions = listOf(
+    "en-US" to "English",
+    "de-DE" to "Deutsch",
+    "fr-FR" to "Français",
+    "es-ES" to "Español",
+    "it-IT" to "Italiano",
+    "nl-NL" to "Nederlands",
+    "pl-PL" to "Polski",
+    "pt-BR" to "Português",
+    "tr-TR" to "Türkçe",
+    "ja-JP" to "日本語",
+    "ko-KR" to "한국어",
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -195,6 +215,7 @@ private fun UserMenuSheet(
     onScan: () -> Unit,
     onRefreshDevices: () -> Unit,
     onUpdate: () -> Unit,
+    onSetMetadataLanguage: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -203,6 +224,7 @@ private fun UserMenuSheet(
         PlaybackPrefs.SUBS_OFF to "Off",
         PlaybackPrefs.TRACK_DEFAULT to "Track default",
     ) + prefLanguageChoices
+    val currentSynopsisLang = session.metadataLanguage.ifBlank { "en-US" }
     PopcornBottomSheet(onDismiss) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
             Text(
@@ -210,6 +232,7 @@ private fun UserMenuSheet(
                     UserMenuPage.Root -> "USER MENU"
                     UserMenuPage.Audio -> "PREFERRED AUDIO"
                     UserMenuPage.Subtitles -> "PREFERRED SUBTITLES"
+                    UserMenuPage.SynopsisLanguage -> "SYNOPSIS LANGUAGE"
                 },
                 color = Accent,
                 fontSize = 10.sp,
@@ -218,7 +241,11 @@ private fun UserMenuSheet(
             )
             Spacer(Modifier.height(7.dp))
             Text(
-                if (page == UserMenuPage.Root) session.displayName.ifBlank { session.username }.ifBlank { "Cinnamon user" } else "Playback languages",
+                when (page) {
+                    UserMenuPage.Root -> session.displayName.ifBlank { session.username }.ifBlank { "Cinnamon user" }
+                    UserMenuPage.SynopsisLanguage -> "Remote metadata (synced)"
+                    else -> "Playback languages"
+                },
                 color = TextColor,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Black,
@@ -231,6 +258,12 @@ private fun UserMenuSheet(
                     UserMenuAction("Watchlist", Icons.Default.Bookmark, onClick = onWatchlist)
                     UserMenuAction("Watch history", Icons.Default.History, onClick = onHistory)
                     UserMenuAction("Not interested", Icons.Default.Block, onClick = onNotInterested)
+                    UserMenuAction(
+                        "Synopsis language",
+                        Icons.Default.Language,
+                        detail = synopsisLanguageOptions.firstOrNull { it.first.equals(currentSynopsisLang, ignoreCase = true) }?.second ?: currentSynopsisLang,
+                        onClick = { onPage(UserMenuPage.SynopsisLanguage) },
+                    )
                     UserMenuAction(
                         "Preferred audio",
                         Icons.AutoMirrored.Filled.VolumeUp,
@@ -247,6 +280,17 @@ private fun UserMenuSheet(
                     UserMenuAction("Refresh devices", Icons.Default.Refresh, onClick = onRefreshDevices)
                     if (showUpdate) UserMenuAction("Update app", Icons.Default.SystemUpdate, tint = Accent, onClick = onUpdate)
                     UserMenuAction("Logout", Icons.AutoMirrored.Filled.Logout, onClick = onLogout)
+                }
+                UserMenuPage.SynopsisLanguage -> {
+                    UserMenuAction("Back", Icons.AutoMirrored.Filled.ArrowBack, onClick = { onPage(UserMenuPage.Root) })
+                    synopsisLanguageOptions.forEach { option ->
+                        UserMenuAction(
+                            option.second,
+                            Icons.Default.Language,
+                            selected = currentSynopsisLang.equals(option.first, ignoreCase = true),
+                            onClick = { onSetMetadataLanguage(option.first) },
+                        )
+                    }
                 }
                 UserMenuPage.Audio -> {
                     UserMenuAction("Back", Icons.AutoMirrored.Filled.ArrowBack, onClick = { onPage(UserMenuPage.Root) })

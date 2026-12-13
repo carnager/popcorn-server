@@ -579,6 +579,7 @@ export interface AppBuildsResponse {
 
 export type MediaRequestStatus =
   | "pending"
+  | "upcoming"
   | "approved"
   | "searching"
   | "downloading"
@@ -598,6 +599,7 @@ export interface MediaRequest {
   tvdbId?: number;
   title: string;
   year?: number;
+  releaseDate?: string;
   posterUrl?: string;
   overview?: string;
   seasons?: number[];
@@ -631,6 +633,7 @@ export interface RequestSearchHit {
   title: string;
   originalTitle?: string;
   year?: number;
+  releaseDate?: string;
   posterUrl?: string;
   overview?: string;
   rating?: number;

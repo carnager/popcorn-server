@@ -24,6 +24,7 @@ import (
 
 const (
 	reqStatusPending     = "pending"
+	reqStatusUpcoming    = "upcoming"
 	reqStatusApproved    = "approved"
 	reqStatusSearching   = "searching"
 	reqStatusDownloading = "downloading"
@@ -46,6 +47,7 @@ type MediaRequest struct {
 	TVDbID        int     `json:"tvdbId,omitempty"`
 	Title         string  `json:"title"`
 	Year          int     `json:"year,omitempty"`
+	ReleaseDate   string  `json:"releaseDate,omitempty"` // YYYY-MM-DD when known
 	PosterURL     string  `json:"posterUrl,omitempty"`
 	Overview      string  `json:"overview,omitempty"`
 	Seasons       []int   `json:"seasons,omitempty"`
@@ -82,6 +84,7 @@ type RequestSearchHit struct {
 	Title          string  `json:"title"`
 	OriginalTitle  string  `json:"originalTitle,omitempty"`
 	Year           int     `json:"year,omitempty"`
+	ReleaseDate    string  `json:"releaseDate,omitempty"`
 	PosterURL      string  `json:"posterUrl,omitempty"`
 	Overview       string  `json:"overview,omitempty"`
 	Rating         float64 `json:"rating,omitempty"`
@@ -115,7 +118,7 @@ func normalizeRequestKind(raw string) string {
 
 func isActiveRequestStatus(status string) bool {
 	switch status {
-	case reqStatusPending, reqStatusApproved, reqStatusSearching, reqStatusDownloading, reqStatusCopying, reqStatusImporting:
+	case reqStatusPending, reqStatusUpcoming, reqStatusApproved, reqStatusSearching, reqStatusDownloading, reqStatusCopying, reqStatusImporting:
 		return true
 	default:
 		return false
@@ -124,11 +127,38 @@ func isActiveRequestStatus(status string) bool {
 
 func isValidExternalStatus(status string) bool {
 	switch status {
-	case reqStatusApproved, reqStatusSearching, reqStatusDownloading, reqStatusCopying, reqStatusImporting, reqStatusAvailable, reqStatusFailed:
+	case reqStatusUpcoming, reqStatusApproved, reqStatusSearching, reqStatusDownloading, reqStatusCopying, reqStatusImporting, reqStatusAvailable, reqStatusFailed:
 		return true
 	default:
 		return false
 	}
+}
+
+// isUpcomingReleaseDate reports whether a YYYY-MM-DD release date is more than
+// 1 day in the future (so grabbers should wait instead of searching trackers).
+func isUpcomingReleaseDate(dateStr string) bool {
+	dateStr = strings.TrimSpace(dateStr)
+	if len(dateStr) < 10 {
+		return false
+	}
+	d, err := time.Parse("2006-01-02", dateStr[:10])
+	if err != nil {
+		return false
+	}
+	now := time.Now().UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	return d.After(today.AddDate(0, 0, 1))
+}
+
+func (a *App) userMetadataLanguage(ctx context.Context, userID int64) string {
+	if a.auth != nil && userID > 0 {
+		if u, err := a.auth.User(ctx, userID); err == nil {
+			if lang := auth.NormalizeMetadataLanguage(u.MetadataLanguage); lang != "" {
+				return lang
+			}
+		}
+	}
+	return "en-US"
 }
 
 func normalizeSQLiteTimestamp(s string) string {
@@ -253,7 +283,7 @@ func (a *App) listMediaRequests(ctx context.Context, statusFilter string, userID
 	var where []string
 	if s := strings.TrimSpace(statusFilter); s != "" && s != "all" {
 		if s == "active" {
-			where = append(where, `r.status IN ('approved','searching','downloading','copying','importing')`)
+			where = append(where, `r.status IN ('upcoming','approved','searching','downloading','copying','importing')`)
 		} else {
 			where = append(where, `r.status = ?`)
 			args = append(args, s)
@@ -264,7 +294,7 @@ func (a *App) listMediaRequests(ctx context.Context, statusFilter string, userID
 		args = append(args, userID)
 	}
 	q := `SELECT r.id, r.user_id, COALESCE(u.username, ''), r.kind, r.tmdb_id, r.imdb_id, r.tvdb_id,
-		r.title, r.year, r.poster_url, r.overview, r.seasons_json, r.status, r.progress,
+		r.title, r.year, COALESCE(r.release_date, ''), r.poster_url, r.overview, r.seasons_json, r.status, r.progress,
 		r.status_message, r.external_id, r.note, COALESCE(r.approved_by, 0), COALESCE(r.approved_at, ''),
 		r.created_at, r.updated_at
 		FROM media_requests r
@@ -285,7 +315,7 @@ func (a *App) listMediaRequests(ctx context.Context, statusFilter string, userID
 		var seasonsJSON, approvedAt, createdAt, updatedAt string
 		if err := rows.Scan(
 			&mr.ID, &mr.UserID, &mr.Username, &mr.Kind, &mr.TMDbID, &mr.IMDbID, &mr.TVDbID,
-			&mr.Title, &mr.Year, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Status, &mr.Progress,
+			&mr.Title, &mr.Year, &mr.ReleaseDate, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Status, &mr.Progress,
 			&mr.StatusMessage, &mr.ExternalID, &mr.Note, &mr.ApprovedBy, &approvedAt,
 			&createdAt, &updatedAt,
 		); err != nil {
@@ -307,14 +337,14 @@ func (a *App) getMediaRequest(ctx context.Context, id int64) (MediaRequest, erro
 	var seasonsJSON, approvedAt, createdAt, updatedAt string
 	err := a.store.DB().QueryRowContext(ctx, `
 		SELECT r.id, r.user_id, COALESCE(u.username, ''), r.kind, r.tmdb_id, r.imdb_id, r.tvdb_id,
-		       r.title, r.year, r.poster_url, r.overview, r.seasons_json, r.status, r.progress,
+		       r.title, r.year, COALESCE(r.release_date, ''), r.poster_url, r.overview, r.seasons_json, r.status, r.progress,
 		       r.status_message, r.external_id, r.note, COALESCE(r.approved_by, 0), COALESCE(r.approved_at, ''),
 		       r.created_at, r.updated_at
 		FROM media_requests r
 		LEFT JOIN users u ON u.id = r.user_id
 		WHERE r.id = ?`, id).Scan(
 		&mr.ID, &mr.UserID, &mr.Username, &mr.Kind, &mr.TMDbID, &mr.IMDbID, &mr.TVDbID,
-		&mr.Title, &mr.Year, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Status, &mr.Progress,
+		&mr.Title, &mr.Year, &mr.ReleaseDate, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Status, &mr.Progress,
 		&mr.StatusMessage, &mr.ExternalID, &mr.Note, &mr.ApprovedBy, &approvedAt,
 		&createdAt, &updatedAt,
 	)
@@ -421,13 +451,45 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 				UPDATE media_requests
 				SET status = ?, progress = 100, status_message = 'Available in library', updated_at = CURRENT_TIMESTAMP
 				WHERE id = ? AND status != ?`, reqStatusAvailable, r.ID, reqStatusAvailable)
+			continue
+		}
+		// Promote upcoming requests to approved once release day is within 1 day.
+		if r.Status == reqStatusUpcoming && !isUpcomingReleaseDate(r.ReleaseDate) {
+			_, _ = a.store.DB().ExecContext(ctx, `
+				UPDATE media_requests
+				SET status = ?, status_message = '', updated_at = CURRENT_TIMESTAMP
+				WHERE id = ? AND status = ?`, reqStatusApproved, r.ID, reqStatusUpcoming)
+			if updated, err := a.getMediaRequest(ctx, r.ID); err == nil {
+				go a.dispatchAcquisitionWebhook("request.approved", updated)
+			}
+			continue
+		}
+		// Backfill missing release dates on approved/searching requests for current/future years;
+		// if not released yet, park them as upcoming instead of spamming trackers.
+		if (r.Status == reqStatusApproved || r.Status == reqStatusSearching) && r.ReleaseDate == "" && r.Year >= time.Now().UTC().Year() && a.tmdbConfigured() {
+			_, _, _, _, _, _, rd := a.fetchTMDbRequestMeta(ctx, r.Kind, r.TMDbID, a.userMetadataLanguage(ctx, r.UserID))
+			if rd != "" {
+				if isUpcomingReleaseDate(rd) {
+					_, _ = a.store.DB().ExecContext(ctx, `
+						UPDATE media_requests
+						SET release_date = ?, status = ?, status_message = ?, updated_at = CURRENT_TIMESTAMP
+						WHERE id = ?`, rd, reqStatusUpcoming, "Releases "+rd, r.ID)
+				} else {
+					_, _ = a.store.DB().ExecContext(ctx, `
+						UPDATE media_requests SET release_date = ? WHERE id = ?`, rd, r.ID)
+				}
+			}
 		}
 	}
 }
 
-func (a *App) fetchTMDbRequestMeta(ctx context.Context, kind string, tmdbID int) (title string, year int, imdbID string, tvdbID int, posterURL string, overview string) {
+func (a *App) fetchTMDbRequestMeta(ctx context.Context, kind string, tmdbID int, lang string) (title string, year int, imdbID string, tvdbID int, posterURL string, overview string, releaseDate string) {
 	if !a.tmdbConfigured() || tmdbID <= 0 {
 		return
+	}
+	lang = auth.NormalizeMetadataLanguage(lang)
+	if lang == "" {
+		lang = "en-US"
 	}
 	path := fmt.Sprintf("/3/movie/%d", tmdbID)
 	if kind == "tv" {
@@ -446,12 +508,15 @@ func (a *App) fetchTMDbRequestMeta(ctx context.Context, kind string, tmdbID int)
 			TVDbID int    `json:"tvdb_id"`
 		} `json:"external_ids"`
 	}
-	vals := url.Values{"append_to_response": {"external_ids"}, "language": {"de-DE"}}
+	vals := url.Values{"append_to_response": {"external_ids"}, "language": {lang}}
 	if err := a.tmdbGet(ctx, path, vals, &res); err != nil {
 		return
 	}
 	title = firstNonEmpty(res.Title, res.Name)
 	dateStr := firstNonEmpty(res.ReleaseDate, res.FirstAir)
+	if len(dateStr) >= 10 {
+		releaseDate = dateStr[:10]
+	}
 	if len(dateStr) >= 4 {
 		year, _ = strconv.Atoi(dateStr[:4])
 	}
@@ -460,7 +525,15 @@ func (a *App) fetchTMDbRequestMeta(ctx context.Context, kind string, tmdbID int)
 	if res.PosterPath != "" {
 		posterURL = tmdbPosterBase + res.PosterPath
 	}
-	overview = res.Overview
+	overview = strings.TrimSpace(res.Overview)
+	if overview == "" && lang != "en-US" {
+		var enRes struct {
+			Overview string `json:"overview"`
+		}
+		if err := a.tmdbGet(ctx, path, url.Values{"language": {"en-US"}}, &enRes); err == nil {
+			overview = strings.TrimSpace(enRes.Overview)
+		}
+	}
 	return
 }
 
@@ -505,7 +578,8 @@ func (a *App) dispatchAcquisitionWebhook(event string, payload any) {
 // --- Client Request Handlers ---
 
 func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.requireUser(w, r); !ok {
+	user, ok := a.requireUser(w, r)
+	if !ok {
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -562,7 +636,11 @@ func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
 	case "tv", "show", "shows":
 		path = "/3/search/tv"
 	}
-	vals := url.Values{"query": {q}, "language": {"de-DE"}, "include_adult": {"false"}}
+	lang := auth.NormalizeMetadataLanguage(user.MetadataLanguage)
+	if lang == "" {
+		lang = "en-US"
+	}
+	vals := url.Values{"query": {q}, "language": {lang}, "include_adult": {"false"}}
 	if err := a.tmdbGet(r.Context(), path, vals, &raw); err != nil {
 		http.Error(w, "TMDb search failed: "+err.Error(), http.StatusBadGateway)
 		return
@@ -590,12 +668,17 @@ func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
 		if len(dateStr) >= 4 {
 			year, _ = strconv.Atoi(dateStr[:4])
 		}
+		releaseDate := ""
+		if len(dateStr) >= 10 {
+			releaseDate = dateStr[:10]
+		}
 		hit := RequestSearchHit{
 			Kind:          rk,
 			TMDbID:        row.ID,
 			Title:         title,
 			OriginalTitle: firstNonEmpty(row.OriginalTitle, row.OriginalName),
 			Year:          year,
+			ReleaseDate:   releaseDate,
 			Overview:      row.Overview,
 			Rating:        row.VoteAverage,
 		}
@@ -674,16 +757,17 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Kind      string `json:"kind"`
-		TMDbID    int    `json:"tmdbId"`
-		IMDbID    string `json:"imdbId"`
-		TVDbID    int    `json:"tvdbId"`
-		Title     string `json:"title"`
-		Year      int    `json:"year"`
-		PosterURL string `json:"posterUrl"`
-		Overview  string `json:"overview"`
-		Seasons   []int  `json:"seasons"`
-		Note      string `json:"note"`
+		Kind        string `json:"kind"`
+		TMDbID      int    `json:"tmdbId"`
+		IMDbID      string `json:"imdbId"`
+		TVDbID      int    `json:"tvdbId"`
+		Title       string `json:"title"`
+		Year        int    `json:"year"`
+		ReleaseDate string `json:"releaseDate"`
+		PosterURL   string `json:"posterUrl"`
+		Overview    string `json:"overview"`
+		Seasons     []int  `json:"seasons"`
+		Note        string `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
@@ -700,7 +784,7 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 	var existingStatus string
 	err := a.store.DB().QueryRowContext(r.Context(), `
 		SELECT id, status FROM media_requests
-		WHERE kind = ? AND tmdb_id = ? AND status IN ('pending','approved','searching','downloading','copying','importing')
+		WHERE kind = ? AND tmdb_id = ? AND status IN ('pending','upcoming','approved','searching','downloading','copying','importing')
 		ORDER BY id DESC LIMIT 1`, kind, body.TMDbID).Scan(&existingID, &existingStatus)
 	if err == nil && existingID > 0 {
 		existing, gerr := a.getMediaRequest(r.Context(), existingID)
@@ -712,17 +796,24 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 
 	title := strings.TrimSpace(body.Title)
 	year := body.Year
+	releaseDate := strings.TrimSpace(body.ReleaseDate)
+	if len(releaseDate) > 10 {
+		releaseDate = releaseDate[:10]
+	}
 	imdbID := strings.TrimSpace(body.IMDbID)
 	tvdbID := body.TVDbID
 	posterURL := strings.TrimSpace(body.PosterURL)
 	overview := strings.TrimSpace(body.Overview)
-	if title == "" || imdbID == "" || posterURL == "" || (kind == "tv" && tvdbID == 0) {
-		mt, my, mi, mv, mp, mo := a.fetchTMDbRequestMeta(r.Context(), kind, body.TMDbID)
+	if title == "" || imdbID == "" || posterURL == "" || releaseDate == "" || (kind == "tv" && tvdbID == 0) {
+		mt, my, mi, mv, mp, mo, mrd := a.fetchTMDbRequestMeta(r.Context(), kind, body.TMDbID, user.MetadataLanguage)
 		if title == "" {
 			title = mt
 		}
 		if year == 0 {
 			year = my
+		}
+		if releaseDate == "" {
+			releaseDate = mrd
 		}
 		if imdbID == "" {
 			imdbID = mi
@@ -759,21 +850,27 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 
 	autoApprove := a.userCanAutoApprove(r.Context(), user)
 	status := reqStatusPending
+	statusMessage := ""
 	var approvedBy any
 	var approvedAt any
 	if autoApprove {
-		status = reqStatusApproved
+		if isUpcomingReleaseDate(releaseDate) {
+			status = reqStatusUpcoming
+			statusMessage = "Releases " + releaseDate
+		} else {
+			status = reqStatusApproved
+		}
 		approvedBy = user.ID
 		approvedAt = time.Now().UTC().Format("2006-01-02 15:04:05")
 	}
 
 	res, err := a.store.DB().ExecContext(r.Context(), `
 		INSERT INTO media_requests(
-			user_id, kind, tmdb_id, imdb_id, tvdb_id, title, year, poster_url, overview,
-			seasons_json, status, note, approved_by, approved_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		user.ID, kind, body.TMDbID, imdbID, tvdbID, title, year, posterURL, overview,
-		seasonsJSON, status, strings.TrimSpace(body.Note), approvedBy, approvedAt,
+			user_id, kind, tmdb_id, imdb_id, tvdb_id, title, year, release_date, poster_url, overview,
+			seasons_json, status, status_message, note, approved_by, approved_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		user.ID, kind, body.TMDbID, imdbID, tvdbID, title, year, releaseDate, posterURL, overview,
+		seasonsJSON, status, statusMessage, strings.TrimSpace(body.Note), approvedBy, approvedAt,
 	)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -785,7 +882,7 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if autoApprove {
+	if status == reqStatusApproved {
 		go a.dispatchAcquisitionWebhook("request.approved", created)
 	}
 	writeJSON(w, http.StatusCreated, created)
@@ -837,17 +934,28 @@ func (a *App) requestsApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid request id", http.StatusBadRequest)
 		return
 	}
-	now := time.Now().UTC().Format("2006-01-02 15:04:05")
-	res, err := a.store.DB().ExecContext(r.Context(), `
-		UPDATE media_requests
-		SET status = ?, status_message = '', progress = 0, approved_by = ?, approved_at = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?`, reqStatusApproved, admin.ID, now, id)
+	existing, err := a.getMediaRequest(r.Context(), id)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "request not found", http.StatusNotFound)
+			return
+		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		http.Error(w, "request not found", http.StatusNotFound)
+	nextStatus := reqStatusApproved
+	nextMsg := ""
+	if isUpcomingReleaseDate(existing.ReleaseDate) {
+		nextStatus = reqStatusUpcoming
+		nextMsg = "Releases " + existing.ReleaseDate
+	}
+	now := time.Now().UTC().Format("2006-01-02 15:04:05")
+	_, err = a.store.DB().ExecContext(r.Context(), `
+		UPDATE media_requests
+		SET status = ?, status_message = ?, progress = 0, approved_by = ?, approved_at = ?, updated_at = CURRENT_TIMESTAMP
+		WHERE id = ?`, nextStatus, nextMsg, admin.ID, now, id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	updated, err := a.getMediaRequest(r.Context(), id)
@@ -855,7 +963,9 @@ func (a *App) requestsApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	go a.dispatchAcquisitionWebhook("request.approved", updated)
+	if updated.Status == reqStatusApproved {
+		go a.dispatchAcquisitionWebhook("request.approved", updated)
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -959,7 +1069,7 @@ func (a *App) requestsMonitoredUpsert(w http.ResponseWriter, r *http.Request) {
 	imdbID := strings.TrimSpace(body.IMDbID)
 	tvdbID := body.TVDbID
 	if title == "" || imdbID == "" || tvdbID == 0 {
-		mt, my, mi, mv, _, _ := a.fetchTMDbRequestMeta(r.Context(), "tv", body.TMDbID)
+		mt, my, mi, mv, _, _, _ := a.fetchTMDbRequestMeta(r.Context(), "tv", body.TMDbID, "")
 		if title == "" {
 			title = mt
 		}

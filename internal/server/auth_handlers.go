@@ -94,6 +94,47 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, user)
 }
 
+func (a *App) userPreferencesGet(w http.ResponseWriter, r *http.Request) {
+	user, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"metadataLanguage": user.MetadataLanguage,
+	})
+}
+
+func (a *App) userPreferencesUpdate(w http.ResponseWriter, r *http.Request) {
+	user, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		MetadataLanguage *string `json:"metadataLanguage"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if body.MetadataLanguage != nil {
+		lang := auth.NormalizeMetadataLanguage(*body.MetadataLanguage)
+		if err := a.auth.SetMetadataLanguage(r.Context(), user.ID, lang); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		user.MetadataLanguage = lang
+		// Bust this user's cached remote Trakt live views so Discover immediately
+		// re-enriches synopses in their newly chosen language.
+		if a.store != nil {
+			_, _ = a.store.DB().ExecContext(r.Context(), `DELETE FROM trakt_live_cache WHERE user_id = ?`, user.ID)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"metadataLanguage": user.MetadataLanguage,
+		"user":             user,
+	})
+}
+
 func (a *App) users(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireAdmin(w, r); !ok {
 		return

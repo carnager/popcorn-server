@@ -50,6 +50,9 @@ type User struct {
 	// RestrictLibraries limits a non-admin user to AllowedLibraries when true.
 	RestrictLibraries bool     `json:"restrictLibraries,omitempty"`
 	AllowedLibraries  []string `json:"allowedLibraries,omitempty"`
+	// MetadataLanguage is the user's preferred BCP-47 language tag (e.g. "de-DE", "en-US")
+	// for remote synopses and search metadata across all clients.
+	MetadataLanguage string `json:"metadataLanguage,omitempty"`
 }
 
 // CanAccessLibrary reports whether the user may view or play content from libraryID.
@@ -195,7 +198,7 @@ VALUES (?, ?, ?, ?, ?)`, username, displayName, hash, boolInt(in.IsAdmin), boolI
 }
 
 func (s *Store) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar, restrict_libraries FROM users ORDER BY username`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar, restrict_libraries, COALESCE(metadata_language, '') FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +230,7 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 }
 
 func (s *Store) User(ctx context.Context, id int64) (User, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar, restrict_libraries FROM users WHERE id = ?`, id)
+	row := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar, restrict_libraries, COALESCE(metadata_language, '') FROM users WHERE id = ?`, id)
 	user, err := scanUser(row)
 	if err != nil {
 		return User{}, err
@@ -310,6 +313,58 @@ func (s *Store) SetAvatar(ctx context.Context, id int64, version string) error {
 	return err
 }
 
+func (s *Store) SetMetadataLanguage(ctx context.Context, id int64, lang string) error {
+	lang = NormalizeMetadataLanguage(lang)
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET metadata_language = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, lang, id)
+	return err
+}
+
+// NormalizeMetadataLanguage validates and normalizes a BCP-47 tag like "de-DE" or "en-US".
+// Empty string means default (auto / en-US).
+func NormalizeMetadataLanguage(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.EqualFold(s, "auto") || strings.EqualFold(s, "default") {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "_", "-")
+	parts := strings.Split(s, "-")
+	if len(parts) == 1 && len(parts[0]) == 2 {
+		switch strings.ToLower(parts[0]) {
+		case "de":
+			return "de-DE"
+		case "en":
+			return "en-US"
+		case "fr":
+			return "fr-FR"
+		case "es":
+			return "es-ES"
+		case "it":
+			return "it-IT"
+		case "pt":
+			return "pt-BR"
+		case "nl":
+			return "nl-NL"
+		case "pl":
+			return "pl-PL"
+		case "ja":
+			return "ja-JP"
+		case "ko":
+			return "ko-KR"
+		case "tr":
+			return "tr-TR"
+		default:
+			return strings.ToLower(parts[0])
+		}
+	}
+	if len(parts) == 2 && len(parts[0]) == 2 && len(parts[1]) == 2 {
+		return strings.ToLower(parts[0]) + "-" + strings.ToUpper(parts[1])
+	}
+	if len(s) > 16 {
+		return ""
+	}
+	return s
+}
+
 func (s *Store) EnabledAdminCount(ctx context.Context) (int, error) {
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE is_admin = 1 AND disabled = 0`).Scan(&count)
@@ -318,12 +373,12 @@ func (s *Store) EnabledAdminCount(ctx context.Context) (int, error) {
 
 func (s *Store) Authenticate(ctx context.Context, username, password string) (User, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, username, display_name, password_hash, is_admin, disabled, created_at, avatar, restrict_libraries
+SELECT id, username, display_name, password_hash, is_admin, disabled, created_at, avatar, restrict_libraries, COALESCE(metadata_language, '')
 FROM users WHERE username = ?`, normalizeUsername(username))
 	var user User
 	var hash string
 	var isAdmin, disabled, restrictLibs int
-	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &hash, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs); err != nil {
+	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &hash, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs, &user.MetadataLanguage); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrInvalidCredentials
 		}
@@ -366,14 +421,14 @@ func (s *Store) UserByToken(ctx context.Context, token string) (User, error) {
 		return User{}, sql.ErrNoRows
 	}
 	row := s.db.QueryRowContext(ctx, `
-SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.created_at, u.avatar, u.restrict_libraries, s.last_seen_at
+SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.created_at, u.avatar, u.restrict_libraries, COALESCE(u.metadata_language, ''), s.last_seen_at
 FROM auth_sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.token = ? AND s.expires_at > ? AND u.disabled = 0`, token, time.Now().UTC().Format(time.RFC3339))
 	var user User
 	var isAdmin, disabled, restrictLibs int
 	var lastSeen string
-	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs, &lastSeen); err != nil {
+	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs, &user.MetadataLanguage, &lastSeen); err != nil {
 		return User{}, err
 	}
 	user.IsAdmin = isAdmin != 0
@@ -420,7 +475,7 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 func scanUser(row interface{ Scan(dest ...any) error }) (User, error) {
 	var user User
 	var isAdmin, disabled, restrictLibs int
-	err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs)
+	err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs, &user.MetadataLanguage)
 	user.IsAdmin = isAdmin != 0
 	user.Disabled = disabled != 0
 	user.RestrictLibraries = restrictLibs != 0 && !user.IsAdmin

@@ -8,11 +8,12 @@ import { toast } from "../lib/toast.js";
 import { Icon } from "../ui/icons.js";
 import { Empty } from "../ui/controls.js";
 
-const ACTIVE_STATUSES = new Set(["approved", "searching", "downloading", "copying", "importing"]);
+const ACTIVE_STATUSES = new Set(["pending", "upcoming", "approved", "searching", "downloading", "copying", "importing"]);
 
-function statusLabel(status) {
+function statusLabel(status, releaseDate) {
   switch (status) {
     case "pending": return "Pending approval";
+    case "upcoming": return releaseDate ? `Upcoming · ${formatDateShort(releaseDate)}` : "Upcoming";
     case "approved": return "Approved";
     case "searching": return "Searching";
     case "downloading": return "Downloading";
@@ -27,7 +28,7 @@ function statusLabel(status) {
 
 function statusClass(status) {
   if (status === "available") return "is-ok";
-  if (status === "pending") return "is-warn";
+  if (status === "pending" || status === "upcoming") return "is-warn";
   if (ACTIVE_STATUSES.has(status)) return "is-active";
   if (status === "failed") return "is-danger";
   return "is-muted";
@@ -74,6 +75,7 @@ export function DiscoverView({ query, user }) {
   // Requests queue state
   const [requests, setRequests] = useState([]);
   const [loadingReqs, setLoadingReqs] = useState(false);
+  const [reqFilter, setReqFilter] = useState("active");
   const [mineOnly, setMineOnly] = useState(false);
   const [cancellingId, setCancellingId] = useState(0);
 
@@ -156,9 +158,11 @@ export function DiscoverView({ query, user }) {
     try {
       const created = await api("/api/requests", { method: "POST", body: payload });
       toast(
-        created.status === "approved"
-          ? `Requested & approved: ${created.title}`
-          : `Requested: ${created.title} (pending approval)`,
+        created.status === "upcoming"
+          ? `Added to upcoming queue: ${created.title} (${formatDateShort(created.releaseDate)})`
+          : created.status === "approved"
+            ? `Requested & approved: ${created.title}`
+            : `Requested: ${created.title} (pending approval)`,
       );
       setHits((prev) =>
         prev.map((h) =>
@@ -203,6 +207,8 @@ export function DiscoverView({ query, user }) {
 
   const episodes = calendar?.episodes || [];
   const entries = recs?.entries || [];
+  const activeCount = requests.filter((r) => ACTIVE_STATUSES.has(r.status)).length;
+  const visibleRequests = reqFilter === "active" ? requests.filter((r) => ACTIVE_STATUSES.has(r.status)) : requests;
 
   return html`<main class="page list-page discover-page">
     <header class="page-head discover-head">
@@ -218,7 +224,7 @@ export function DiscoverView({ query, user }) {
           <${Icon} name="plus" size=${16} /> Request a title
         </button>
         <button type="button" role="tab" aria-selected=${tab === "requests"} class=${cx("chip-btn", tab === "requests" && "is-on")} onClick=${() => switchTab("requests")}>
-          <${Icon} name="download" size=${16} /> Requests ${requests.length > 0 ? html`<span class="discover-badge">${requests.length}</span>` : ""}
+          <${Icon} name="download" size=${16} /> Requests ${activeCount > 0 ? html`<span class="discover-badge">${activeCount}</span>` : ""}
         </button>
       </div>
     </header>
@@ -303,6 +309,7 @@ export function DiscoverView({ query, user }) {
                                   tvdbId: entry.tvdbId,
                                   title: entry.title,
                                   year: entry.year,
+                                  releaseDate: entry.releaseDate,
                                   posterUrl: entry.posterUrl,
                                   overview: entry.overview,
                                 })}>
@@ -371,6 +378,7 @@ export function DiscoverView({ query, user }) {
                                   tmdbId: hit.tmdbId,
                                   title: hit.title,
                                   year: hit.year,
+                                  releaseDate: hit.releaseDate,
                                   posterUrl: hit.posterUrl,
                                   overview: hit.overview,
                                 })}>
@@ -388,20 +396,21 @@ export function DiscoverView({ query, user }) {
       <div class="discover-body">
         <div class="discover-sec-head">
           <div class="chips" role="group" aria-label="Filter requests">
-            <button type="button" class=${cx("chip-btn", !mineOnly && "is-on")} onClick=${() => setMineOnly(false)}>All requests</button>
-            <button type="button" class=${cx("chip-btn", mineOnly && "is-on")} onClick=${() => setMineOnly(true)}>My requests</button>
+            <button type="button" class=${cx("chip-btn", reqFilter === "active" && "is-on")} onClick=${() => setReqFilter("active")}>Active${activeCount > 0 ? ` (${activeCount})` : ""}</button>
+            <button type="button" class=${cx("chip-btn", reqFilter === "all" && "is-on")} onClick=${() => setReqFilter("all")}>All (${requests.length})</button>
+            <button type="button" class=${cx("chip-btn", mineOnly && "is-on")} onClick=${() => setMineOnly((v) => !v)}>My requests</button>
           </div>
           <button type="button" class="btn discover-refresh" disabled=${loadingReqs} onClick=${() => void loadRequests()}>
             <${Icon} name="restart" size=${16} /> Refresh
           </button>
         </div>
 
-        ${requests.length === 0
-          ? html`<${Empty} title="No requests yet">Use <button type="button" class="btn btn-text" onClick=${() => switchTab("request")}>Request a title</button> or pick something from Upcoming.<//>`
+        ${visibleRequests.length === 0
+          ? html`<${Empty} title=${reqFilter === "active" ? "No active requests" : "No requests yet"}>Use <button type="button" class="btn btn-text" onClick=${() => switchTab("request")}>Request a title</button> or pick something from Upcoming.<//>`
           : html`<ul class="req-list">
-              ${requests.map((req) => {
+              ${visibleRequests.map((req) => {
                 const showBar = (req.status === "downloading" || req.status === "copying") && (req.progress || 0) > 0;
-                const canCancel = req.status === "pending" && (user?.isAdmin || req.userId === user?.id);
+                const canCancel = user?.isAdmin || (req.status === "pending" && req.userId === user?.id);
                 return html`<li key=${req.id} class="req-row">
                   <div class="req-row-art">
                     ${req.posterUrl ? html`<img src=${req.posterUrl} alt="" loading="lazy" />` : html`<${Icon} name="film" size=${20} />`}
@@ -419,8 +428,8 @@ export function DiscoverView({ query, user }) {
                     ${showBar && html`<div class="req-progress"><span style=${`width:${Math.min(100, Math.round(req.progress || 0))}%`}></span></div>`}
                   </div>
                   <div class="req-row-end">
-                    <span class=${cx("req-pill", statusClass(req.status))}>${statusLabel(req.status)}</span>
-                    ${canCancel && html`<button type="button" class="btn req-cancel" disabled=${cancellingId === req.id} onClick=${() => void cancelRequest(req.id)}>Cancel</button>`}
+                    <span class=${cx("req-pill", statusClass(req.status))}>${statusLabel(req.status, req.releaseDate)}</span>
+                    ${canCancel && html`<button type="button" class="btn req-cancel" disabled=${cancellingId === req.id} onClick=${() => void cancelRequest(req.id)}>${req.status === "available" || req.status === "declined" || req.status === "failed" ? "Remove" : "Cancel"}</button>`}
                   </div>
                 </li>`;
               })}

@@ -358,6 +358,16 @@ CREATE TABLE IF NOT EXISTS tmdb_titles (
 	fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	PRIMARY KEY(kind, tmdb_id)
 );
+CREATE TABLE IF NOT EXISTS tmdb_title_translations (
+	kind TEXT NOT NULL,
+	tmdb_id INTEGER NOT NULL,
+	lang TEXT NOT NULL,
+	title TEXT NOT NULL DEFAULT '',
+	overview TEXT NOT NULL DEFAULT '',
+	genres TEXT NOT NULL DEFAULT '',
+	fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY(kind, tmdb_id, lang)
+);
 CREATE TABLE IF NOT EXISTS trakt_collection_entries (
 	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	entry_key TEXT NOT NULL,
@@ -567,6 +577,8 @@ CREATE INDEX IF NOT EXISTS idx_app_updates_updated ON app_updates(updated_at);`)
 		`ALTER TABLE external_ratings_cache ADD COLUMN tmdb_rating REAL`,
 		`ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN restrict_libraries INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE users ADD COLUMN metadata_language TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE media_requests ADD COLUMN release_date TEXT NOT NULL DEFAULT ''`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !isDuplicateColumn(err) {
 			return err
