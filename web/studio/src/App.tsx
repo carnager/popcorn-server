@@ -15,7 +15,7 @@ import {
 import { api, ApiError } from "./lib/api";
 import { countMissing, cx } from "./lib/format";
 import { useStudioTheme } from "./lib/themes";
-import type { InboxState, StudioCatalog, UpkeepState, User } from "./lib/types";
+import type { InboxState, ScanStatus, StudioCatalog, UpkeepState, User } from "./lib/types";
 import { ToastProvider, useToast } from "./components/Toast";
 import { Button } from "./components/ui";
 import { LibraryView } from "./views/LibraryView";
@@ -208,6 +208,7 @@ function StudioShell() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [inbox, setInbox] = useState<InboxState | null>(null);
   const [upkeep, setUpkeep] = useState<UpkeepState | null>(null);
+  const [scans, setScans] = useState<ScanStatus[]>([]);
   const [focusTitleId, setFocusTitleId] = useState<string>("");
   const [renameScope, setRenameScope] = useState<string[]>([]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
@@ -216,6 +217,8 @@ function StudioShell() {
     setTab(next);
     if (next === "library") {
       void loadCatalog();
+    } else if (next === "activity") {
+      void loadScans();
     }
     const target = next === "library" ? "/studio" : `/studio/${next}`;
     if (window.location.pathname !== target) {
@@ -266,6 +269,28 @@ function StudioShell() {
     }
   }, []);
 
+  const loadScans = useCallback(async () => {
+    try {
+      const list = await api<ScanStatus[]>("/api/scan");
+      setScans(Array.isArray(list) ? list : []);
+    } catch {
+      /* ignore transient */
+    }
+  }, []);
+
+  const triggerScan = useCallback(async () => {
+    try {
+      await api("/api/scan", { method: "POST" });
+      toast("Library scan started", "ok");
+      void loadScans();
+      window.setTimeout(() => {
+        void loadScans();
+      }, 400);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  }, [loadScans, toast]);
+
   // Auth + first-time setup boot
   const bootAuth = useCallback(() => {
     setBootError("");
@@ -304,7 +329,8 @@ function StudioShell() {
     void loadCatalog();
     void loadInbox();
     void loadUpkeep();
-  }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep]);
+    void loadScans();
+  }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep, loadScans]);
 
   const postUpkeep = useCallback(
     async (action: string, body: unknown = {}) => {
@@ -329,24 +355,30 @@ function StudioShell() {
     [postUpkeep, toast],
   );
 
-  // Poll while inbox or upkeep is busy (visibility-aware, non-overlapping)
+  // Poll while inbox, upkeep, or library scan is busy (visibility-aware, non-overlapping)
   const upkeepBusy = Boolean(upkeep?.task?.running || upkeep?.audit?.auditing);
   const inboxBusy = Boolean(
     inbox?.scanning ||
       inbox?.matching ||
       (inbox?.jobs || []).some((j) => j.status === "queued" || j.status === "running"),
   );
+  const runningScans = scans.filter((s) => s.status === "running");
+  const scanBusy = runningScans.length > 0;
   const inboxSettling = (inbox?.counts?.busy || 0) > 0;
 
   useVisibilityPoll(upkeepBusy && !showSetup, 1000, loadUpkeep);
   useVisibilityPoll(inboxBusy && !showSetup, 1500, loadInbox);
+  useVisibilityPoll(scanBusy && !showSetup, 1500, loadScans);
   useVisibilityPoll(inboxSettling && !inboxBusy && !showSetup, 5000, loadInbox);
 
-  // Watch /api/inbox/pulse so newly dropped files in _incoming and background updates appear live
+  // Watch /api/inbox/pulse (and /api/scan) so background scans and _incoming drops appear live
   const pulseRev = useRef<number | null>(null);
   useVisibilityPoll(Boolean(user?.isAdmin) && !showSetup, 4000, async () => {
     try {
-      const { revision } = await api<{ revision: number }>("/api/inbox/pulse");
+      const [{ revision }] = await Promise.all([
+        api<{ revision: number }>("/api/inbox/pulse"),
+        scanBusy ? Promise.resolve() : loadScans(),
+      ]);
       if (pulseRev.current !== null && revision !== pulseRev.current) {
         void loadInbox();
         void loadUpkeep();
@@ -357,6 +389,27 @@ function StudioShell() {
       /* ignore transient */
     }
   });
+
+  // Refresh catalog whenever a library scan finishes
+  const prevScanBusy = useRef(false);
+  useEffect(() => {
+    if (prevScanBusy.current && !scanBusy) {
+      void loadCatalog(true);
+      const failed = scans.filter((s) => s.status === "failed");
+      if (failed.length > 0) {
+        toast(`Library scan failed: ${failed[0].message || failed[0].libraryId}`, "error");
+      } else {
+        const imported = scans.reduce((acc, s) => acc + (s.itemsImported || 0), 0);
+        toast(
+          imported > 0
+            ? `Library scan finished · ${imported.toLocaleString()} item${imported === 1 ? "" : "s"} imported`
+            : "Library scan finished",
+          "ok",
+        );
+      }
+    }
+    prevScanBusy.current = scanBusy;
+  }, [scanBusy, scans, loadCatalog, toast]);
 
   // Refresh catalog whenever an inbox import job finishes
   const prevInboxBusy = useRef(false);
@@ -455,7 +508,9 @@ function StudioShell() {
   const healthBadge = (upkeep?.audit?.list || []).filter((t) => countMissing(t.missing) > 0).length;
   const activeJobsCount =
     (inbox?.jobs || []).filter((j) => j.status === "queued" || j.status === "running").length +
-    (upkeep?.task?.running ? 1 : 0);
+    (upkeep?.task?.running ? 1 : 0) +
+    (upkeep?.audit?.auditing ? 1 : 0) +
+    runningScans.length;
 
   const navItems: Array<{
     id: StudioTab;
@@ -534,7 +589,7 @@ function StudioShell() {
 
         {/* Bottom status & Back to Popcorn */}
         <div className="border-t border-line p-2 flex flex-col gap-1.5">
-          {(upkeepBusy || inboxBusy) && (
+          {(upkeepBusy || inboxBusy || scanBusy) && (
             <button
               type="button"
               onClick={() => switchTab("activity")}
@@ -542,11 +597,13 @@ function StudioShell() {
             >
               <Loader2 className="h-3 w-3 animate-spin shrink-0" />
               <span className="truncate">
-                {upkeep?.task?.running
-                  ? `${upkeep.task.stage || "Working"}…`
-                  : upkeep?.audit?.auditing
-                    ? "Auditing library…"
-                    : "Inbox active…"}
+                {scanBusy
+                  ? `Scanning ${catalog?.libraries?.find((l) => l.id === runningScans[0].libraryId)?.name || runningScans[0].libraryId}…`
+                  : upkeep?.task?.running
+                    ? `${upkeep.task.stage || "Working"}…`
+                    : upkeep?.audit?.auditing
+                      ? "Auditing library…"
+                      : "Inbox active…"}
               </span>
             </button>
           )}
@@ -602,7 +659,13 @@ function StudioShell() {
           <ActivityView
             inbox={inbox}
             upkeep={upkeep}
-            onReload={loadInbox}
+            scans={scans}
+            libraries={catalog?.libraries}
+            onReload={() => {
+              void loadInbox();
+              void loadScans();
+            }}
+            onTriggerScan={triggerScan}
             onCancelUpkeep={() => void postUpkeep("cancel", {})}
           />
         )}
@@ -611,9 +674,10 @@ function StudioShell() {
             me={user}
             initialSection={settingsSection}
             onLibrariesChanged={() => {
-              void loadCatalog();
+              void loadCatalog(true);
               void loadInbox();
               void loadUpkeep();
+              void loadScans();
             }}
           />
         )}

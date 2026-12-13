@@ -348,6 +348,19 @@ export interface TitlePreviewData {
   cast?: Array<{ name: string; character?: string; profile?: string }>;
 }
 
+export interface ScanStatus {
+  libraryId: string;
+  startedAt?: string;
+  finishedAt?: string;
+  status: string; // "running" | "finished" | "failed"
+  message?: string;
+  filesSeen: number;
+  mediaFound: number;
+  itemsImported: number;
+  filesSkipped: number;
+  errors: number;
+}
+
 export interface UpkeepTitle {
   id: string;
   kind: "movie" | "tv";
