@@ -113,6 +113,7 @@ export function LibraryView({
   catalog,
   loading,
   externalSelectedId,
+  refreshKey = 0,
   onReload,
   onFillTitles,
   onBatchRescrape,
@@ -121,6 +122,7 @@ export function LibraryView({
   catalog: StudioCatalog | null;
   loading: boolean;
   externalSelectedId?: string;
+  refreshKey?: number;
   onReload: (fresh?: boolean) => void;
   onFillTitles: (ids: string[], kinds?: string[]) => void;
   onBatchRescrape: (ids: string[], sections: string[]) => Promise<void>;
@@ -849,6 +851,7 @@ export function LibraryView({
           {selectedId ? (
             <TitleInspector
               titleId={selectedId}
+              refreshKey={refreshKey}
               libraryName={(() => {
                 const cur = allTitles.find((x) => x.id === selectedId);
                 return cur ? libraryMap.get(cur.libraryId) || cur.libraryId : undefined;

@@ -48,6 +48,7 @@ function toCsvList(val: string): string[] {
 export function TitleInspector({
   titleId,
   libraryName,
+  refreshKey = 0,
   onMutated,
   onDeleted,
   onClose,
@@ -57,6 +58,7 @@ export function TitleInspector({
 }: {
   titleId: string;
   libraryName?: string;
+  refreshKey?: number;
   onMutated: () => void;
   onDeleted?: (id: string) => void;
   onClose?: () => void;
@@ -232,6 +234,12 @@ export function TitleInspector({
       loadAbortRef.current?.abort();
     };
   }, [titleId]);
+
+  useEffect(() => {
+    if (refreshKey > 0) {
+      void load(true);
+    }
+  }, [refreshKey]);
 
   // Ctrl+S / Cmd+S saves NFO when on Edit NFO tab
   useEffect(() => {

@@ -104,10 +104,12 @@ function renderSample(tmpl: string, vars: Record<string, string>, ascii: boolean
 
 export function RenamerView({
   scopedIds,
+  modal = false,
   onClearScope,
   onRenamed,
 }: {
   scopedIds: string[];
+  modal?: boolean;
   onClearScope: () => void;
   onRenamed: () => void;
 }) {
@@ -384,14 +386,16 @@ export function RenamerView({
         {scopedIds.length > 0 ? (
           <div className="inline-flex items-center gap-2 rounded-md border border-accent/35 bg-accent-soft px-2.5 h-7 text-[12.5px] text-accent">
             <span className="font-medium">Scope: {scopeLabel}</span>
-            <button
-              type="button"
-              onClick={onClearScope}
-              className="rounded px-1 text-accent/80 hover:text-ink hover:bg-surface/60 cursor-pointer"
-              title="Clear selection scope and rename across libraries"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            {!modal && (
+              <button
+                type="button"
+                onClick={onClearScope}
+                className="rounded px-1 text-accent/80 hover:text-ink hover:bg-surface/60 cursor-pointer"
+                title="Clear selection scope and rename across libraries"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         ) : (
           <div className="inline-flex rounded-md border border-line bg-surface p-0.5">

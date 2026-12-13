@@ -11,6 +11,7 @@ import {
   Settings,
   ShieldAlert,
   Sparkles,
+  X,
 } from "lucide-react";
 import { api, ApiError } from "./lib/api";
 import { countMissing, cx, formatBytes } from "./lib/format";
@@ -223,7 +224,18 @@ function StudioShell() {
   const [hygieneResult, setHygieneResult] = useState<StudioHygieneResult | null>(null);
   const [focusTitleId, setFocusTitleId] = useState<string>("");
   const [renameScope, setRenameScope] = useState<string[]>([]);
+  const [renameModalIds, setRenameModalIds] = useState<string[] | null>(null);
+  const [inspectorRefreshKey, setInspectorRefreshKey] = useState(0);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
+
+  useEffect(() => {
+    if (!renameModalIds) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setRenameModalIds(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [renameModalIds]);
 
   const switchTab = (next: StudioTab) => {
     setTab(next);
@@ -704,12 +716,12 @@ function StudioShell() {
             catalog={catalog}
             loading={catalogLoading}
             externalSelectedId={focusTitleId}
+            refreshKey={inspectorRefreshKey}
             onReload={loadCatalog}
             onFillTitles={fillTitles}
             onBatchRescrape={batchRescrape}
             onSendToRenamer={(ids) => {
-              setRenameScope(ids);
-              switchTab("renamer");
+              setRenameModalIds(ids);
             }}
           />
         )}
@@ -738,7 +750,7 @@ function StudioShell() {
           <RenamerView
             scopedIds={renameScope}
             onClearScope={() => setRenameScope([])}
-            onRenamed={loadCatalog}
+            onRenamed={() => void loadCatalog(true)}
           />
         )}
         {tab === "activity" && (
@@ -770,6 +782,55 @@ function StudioShell() {
           />
         )}
       </main>
+
+      {/* Scoped Renamer modal overlay so Library stays open underneath */}
+      {renameModalIds && renameModalIds.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+          onClick={() => setRenameModalIds(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Rename files and folders"
+            onClick={(e) => e.stopPropagation()}
+            className="flex h-[84vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-line-strong bg-canvas shadow-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line bg-rail px-4 py-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <FolderEdit className="h-4 w-4 shrink-0 text-accent" />
+                <span className="truncate text-sm font-semibold text-ink">
+                  {renameModalIds.length === 1
+                    ? (() => {
+                        const hit = catalog?.titles.find((t) => t.id === renameModalIds[0]);
+                        return hit ? `Rename · ${hit.title}${hit.year ? ` (${hit.year})` : ""}` : "Rename title";
+                      })()
+                    : `Rename · ${renameModalIds.length.toLocaleString()} selected titles`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenameModalIds(null)}
+                className="rounded p-1 text-ink-3 hover:bg-surface-2 hover:text-ink cursor-pointer"
+                title="Close (Esc)"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <RenamerView
+                scopedIds={renameModalIds}
+                modal
+                onClearScope={() => setRenameModalIds(null)}
+                onRenamed={() => {
+                  void loadCatalog(true);
+                  setInspectorRefreshKey((v) => v + 1);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
