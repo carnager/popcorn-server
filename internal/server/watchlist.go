@@ -15,7 +15,11 @@ func (a *App) watchlistGet(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	a.writeCachedJSON(w, r, cacheKey(r, "watchlist", user.ID), 15*time.Second, func() (any, error) {
-		return a.store.ListWatchlist(r.Context(), user.ID, limit)
+		entries, err := a.store.ListWatchlist(r.Context(), user.ID, limit)
+		if err != nil {
+			return nil, err
+		}
+		return filterWatchlistForUser(user, entries), nil
 	})
 }
 

@@ -111,20 +111,24 @@ func (a *App) createUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"displayName"`
-		Password    string `json:"password"`
-		IsAdmin     bool   `json:"isAdmin"`
+		Username          string   `json:"username"`
+		DisplayName       string   `json:"displayName"`
+		Password          string   `json:"password"`
+		IsAdmin           bool     `json:"isAdmin"`
+		RestrictLibraries bool     `json:"restrictLibraries"`
+		AllowedLibraries  []string `json:"allowedLibraries"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
 	user, err := a.auth.CreateUser(r.Context(), auth.CreateUserInput{
-		Username:    in.Username,
-		DisplayName: in.DisplayName,
-		Password:    in.Password,
-		IsAdmin:     in.IsAdmin,
+		Username:          in.Username,
+		DisplayName:       in.DisplayName,
+		Password:          in.Password,
+		IsAdmin:           in.IsAdmin,
+		RestrictLibraries: in.RestrictLibraries,
+		AllowedLibraries:  in.AllowedLibraries,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -143,10 +147,12 @@ func (a *App) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		DisplayName *string `json:"displayName"`
-		Password    string  `json:"password"`
-		IsAdmin     *bool   `json:"isAdmin"`
-		Disabled    *bool   `json:"disabled"`
+		DisplayName       *string   `json:"displayName"`
+		Password          string    `json:"password"`
+		IsAdmin           *bool     `json:"isAdmin"`
+		Disabled          *bool     `json:"disabled"`
+		RestrictLibraries *bool     `json:"restrictLibraries"`
+		AllowedLibraries  *[]string `json:"allowedLibraries"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
@@ -170,15 +176,18 @@ func (a *App) updateUser(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	user, err := a.auth.UpdateUser(r.Context(), id, auth.UpdateUserInput{
-		DisplayName: in.DisplayName,
-		Password:    strings.TrimSpace(in.Password),
-		IsAdmin:     in.IsAdmin,
-		Disabled:    in.Disabled,
+		DisplayName:       in.DisplayName,
+		Password:          strings.TrimSpace(in.Password),
+		IsAdmin:           in.IsAdmin,
+		Disabled:          in.Disabled,
+		RestrictLibraries: in.RestrictLibraries,
+		AllowedLibraries:  in.AllowedLibraries,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.invalidateResponseCache()
 	writeJSON(w, http.StatusOK, user)
 }
 

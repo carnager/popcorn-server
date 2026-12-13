@@ -46,20 +46,41 @@ type User struct {
 	// Avatar is an opaque version string ("" = no avatar); clients append it
 	// as ?v= so a replaced image busts immutable caches.
 	Avatar string `json:"avatar,omitempty"`
+	// RestrictLibraries limits a non-admin user to AllowedLibraries when true.
+	RestrictLibraries bool     `json:"restrictLibraries,omitempty"`
+	AllowedLibraries  []string `json:"allowedLibraries,omitempty"`
+}
+
+// CanAccessLibrary reports whether the user may view or play content from libraryID.
+// Admins and unrestricted users can access all libraries.
+func (u User) CanAccessLibrary(libraryID string) bool {
+	if u.IsAdmin || !u.RestrictLibraries {
+		return true
+	}
+	for _, id := range u.AllowedLibraries {
+		if id == libraryID {
+			return true
+		}
+	}
+	return false
 }
 
 type CreateUserInput struct {
-	Username    string
-	DisplayName string
-	Password    string
-	IsAdmin     bool
+	Username          string
+	DisplayName       string
+	Password          string
+	IsAdmin           bool
+	RestrictLibraries bool
+	AllowedLibraries  []string
 }
 
 type UpdateUserInput struct {
-	DisplayName *string
-	Password    string
-	IsAdmin     *bool
-	Disabled    *bool
+	DisplayName       *string
+	Password          string
+	IsAdmin           *bool
+	Disabled          *bool
+	RestrictLibraries *bool
+	AllowedLibraries  *[]string
 }
 
 func NewStore(db *sql.DB) *Store {
@@ -99,9 +120,10 @@ func (s *Store) CreateUser(ctx context.Context, in CreateUserInput) (User, error
 	if err != nil {
 		return User{}, err
 	}
+	restrictLibs := in.RestrictLibraries && !in.IsAdmin
 	res, err := s.db.ExecContext(ctx, `
-INSERT INTO users(username, display_name, password_hash, is_admin)
-VALUES (?, ?, ?, ?)`, username, displayName, hash, boolInt(in.IsAdmin))
+INSERT INTO users(username, display_name, password_hash, is_admin, restrict_libraries)
+VALUES (?, ?, ?, ?, ?)`, username, displayName, hash, boolInt(in.IsAdmin), boolInt(restrictLibs))
 	if err != nil {
 		return User{}, err
 	}
@@ -109,11 +131,16 @@ VALUES (?, ?, ?, ?)`, username, displayName, hash, boolInt(in.IsAdmin))
 	if err != nil {
 		return User{}, err
 	}
+	if restrictLibs {
+		if err := s.replaceUserLibraries(ctx, id, in.AllowedLibraries); err != nil {
+			return User{}, err
+		}
+	}
 	return s.User(ctx, id)
 }
 
 func (s *Store) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar FROM users ORDER BY username`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar, restrict_libraries FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -126,12 +153,38 @@ func (s *Store) Users(ctx context.Context) ([]User, error) {
 		}
 		users = append(users, user)
 	}
-	return users, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	allLibs, err := s.loadAllUserLibraries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range users {
+		if users[i].RestrictLibraries {
+			users[i].AllowedLibraries = allLibs[users[i].ID]
+			if users[i].AllowedLibraries == nil {
+				users[i].AllowedLibraries = []string{}
+			}
+		}
+	}
+	return users, nil
 }
 
 func (s *Store) User(ctx context.Context, id int64) (User, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar FROM users WHERE id = ?`, id)
-	return scanUser(row)
+	row := s.db.QueryRowContext(ctx, `SELECT id, username, display_name, is_admin, disabled, created_at, avatar, restrict_libraries FROM users WHERE id = ?`, id)
+	user, err := scanUser(row)
+	if err != nil {
+		return User{}, err
+	}
+	if user.RestrictLibraries {
+		libs, err := s.loadUserLibraries(ctx, user.ID)
+		if err != nil {
+			return User{}, err
+		}
+		user.AllowedLibraries = libs
+	}
+	return user, nil
 }
 
 func (s *Store) UpdateUser(ctx context.Context, id int64, in UpdateUserInput) (User, error) {
@@ -142,6 +195,7 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, in UpdateUserInput) (U
 	displayName := user.DisplayName
 	isAdmin := user.IsAdmin
 	disabled := user.Disabled
+	restrictLibs := user.RestrictLibraries
 	if in.DisplayName != nil {
 		displayName = strings.TrimSpace(*in.DisplayName)
 		if displayName == "" {
@@ -154,6 +208,12 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, in UpdateUserInput) (U
 	if in.Disabled != nil {
 		disabled = *in.Disabled
 	}
+	if in.RestrictLibraries != nil {
+		restrictLibs = *in.RestrictLibraries
+	}
+	if isAdmin {
+		restrictLibs = false
+	}
 	if in.Password != "" && len(in.Password) < 6 {
 		return User{}, fmt.Errorf("password must be at least 6 characters")
 	}
@@ -164,17 +224,26 @@ func (s *Store) UpdateUser(ctx context.Context, id int64, in UpdateUserInput) (U
 		}
 		_, err = s.db.ExecContext(ctx, `
 UPDATE users
-SET display_name = ?, password_hash = ?, is_admin = ?, disabled = ?, updated_at = CURRENT_TIMESTAMP
-WHERE id = ?`, displayName, hash, boolInt(isAdmin), boolInt(disabled), id)
+SET display_name = ?, password_hash = ?, is_admin = ?, disabled = ?, restrict_libraries = ?, updated_at = CURRENT_TIMESTAMP
+WHERE id = ?`, displayName, hash, boolInt(isAdmin), boolInt(disabled), boolInt(restrictLibs), id)
 		if err != nil {
 			return User{}, err
 		}
 	} else {
 		_, err = s.db.ExecContext(ctx, `
 UPDATE users
-SET display_name = ?, is_admin = ?, disabled = ?, updated_at = CURRENT_TIMESTAMP
-WHERE id = ?`, displayName, boolInt(isAdmin), boolInt(disabled), id)
+SET display_name = ?, is_admin = ?, disabled = ?, restrict_libraries = ?, updated_at = CURRENT_TIMESTAMP
+WHERE id = ?`, displayName, boolInt(isAdmin), boolInt(disabled), boolInt(restrictLibs), id)
 		if err != nil {
+			return User{}, err
+		}
+	}
+	if !restrictLibs {
+		if err := s.replaceUserLibraries(ctx, id, nil); err != nil {
+			return User{}, err
+		}
+	} else if in.AllowedLibraries != nil {
+		if err := s.replaceUserLibraries(ctx, id, *in.AllowedLibraries); err != nil {
 			return User{}, err
 		}
 	}
@@ -194,12 +263,12 @@ func (s *Store) EnabledAdminCount(ctx context.Context) (int, error) {
 
 func (s *Store) Authenticate(ctx context.Context, username, password string) (User, error) {
 	row := s.db.QueryRowContext(ctx, `
-SELECT id, username, display_name, password_hash, is_admin, disabled, created_at, avatar
+SELECT id, username, display_name, password_hash, is_admin, disabled, created_at, avatar, restrict_libraries
 FROM users WHERE username = ?`, normalizeUsername(username))
 	var user User
 	var hash string
-	var isAdmin, disabled int
-	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &hash, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar); err != nil {
+	var isAdmin, disabled, restrictLibs int
+	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &hash, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return User{}, ErrInvalidCredentials
 		}
@@ -213,6 +282,14 @@ FROM users WHERE username = ?`, normalizeUsername(username))
 	}
 	user.IsAdmin = isAdmin != 0
 	user.Disabled = false
+	user.RestrictLibraries = restrictLibs != 0 && !user.IsAdmin
+	if user.RestrictLibraries {
+		libs, err := s.loadUserLibraries(ctx, user.ID)
+		if err != nil {
+			return User{}, err
+		}
+		user.AllowedLibraries = libs
+	}
 	return user, nil
 }
 
@@ -234,18 +311,26 @@ func (s *Store) UserByToken(ctx context.Context, token string) (User, error) {
 		return User{}, sql.ErrNoRows
 	}
 	row := s.db.QueryRowContext(ctx, `
-SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.created_at, u.avatar, s.last_seen_at
+SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.created_at, u.avatar, u.restrict_libraries, s.last_seen_at
 FROM auth_sessions s
 JOIN users u ON u.id = s.user_id
 WHERE s.token = ? AND s.expires_at > ? AND u.disabled = 0`, token, time.Now().UTC().Format(time.RFC3339))
 	var user User
-	var isAdmin, disabled int
+	var isAdmin, disabled, restrictLibs int
 	var lastSeen string
-	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &lastSeen); err != nil {
+	if err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs, &lastSeen); err != nil {
 		return User{}, err
 	}
 	user.IsAdmin = isAdmin != 0
 	user.Disabled = disabled != 0
+	user.RestrictLibraries = restrictLibs != 0 && !user.IsAdmin
+	if user.RestrictLibraries {
+		libs, err := s.loadUserLibraries(ctx, user.ID)
+		if err != nil {
+			return User{}, err
+		}
+		user.AllowedLibraries = libs
+	}
 	if now := time.Now().UTC(); shouldTouchSession(lastSeen, now) {
 		_, _ = s.db.ExecContext(ctx, `UPDATE auth_sessions SET last_seen_at = CURRENT_TIMESTAMP, expires_at = ? WHERE token = ?`,
 			now.Add(SessionTTL).Format(time.RFC3339), token)
@@ -279,11 +364,70 @@ func (s *Store) DeleteSession(ctx context.Context, token string) error {
 
 func scanUser(row interface{ Scan(dest ...any) error }) (User, error) {
 	var user User
-	var isAdmin, disabled int
-	err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar)
+	var isAdmin, disabled, restrictLibs int
+	err := row.Scan(&user.ID, &user.Username, &user.DisplayName, &isAdmin, &disabled, &user.CreatedAt, &user.Avatar, &restrictLibs)
 	user.IsAdmin = isAdmin != 0
 	user.Disabled = disabled != 0
+	user.RestrictLibraries = restrictLibs != 0 && !user.IsAdmin
 	return user, err
+}
+
+func (s *Store) loadUserLibraries(ctx context.Context, userID int64) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT library_id FROM user_libraries WHERE user_id = ? ORDER BY library_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	libs := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		libs = append(libs, id)
+	}
+	return libs, rows.Err()
+}
+
+func (s *Store) loadAllUserLibraries(ctx context.Context) (map[int64][]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id, library_id FROM user_libraries ORDER BY user_id, library_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var userID int64
+		var libID string
+		if err := rows.Scan(&userID, &libID); err != nil {
+			return nil, err
+		}
+		out[userID] = append(out[userID], libID)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) replaceUserLibraries(ctx context.Context, userID int64, libIDs []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM user_libraries WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, raw := range libIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, err := tx.ExecContext(ctx, `INSERT INTO user_libraries(user_id, library_id) VALUES (?, ?)`, userID, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func hashPassword(password string) (string, error) {

@@ -43,7 +43,7 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) buildHomePayload(ctx context.Context, user auth.User) (homePayload, error) {
-	libs := a.config().Libraries
+	libs := a.librariesForUser(user)
 	payload := homePayload{
 		User:      user,
 		Libraries: libs,
@@ -60,11 +60,13 @@ func (a *App) buildHomePayload(ctx context.Context, user auth.User) (homePayload
 	if err != nil {
 		return payload, err
 	}
+	showProgress = filterShowProgressForUser(user, showProgress)
 	payload.ShowProgress = showProgress
 	watchlist, err := a.store.ListWatchlist(ctx, user.ID, 300)
 	if err != nil {
 		return payload, err
 	}
+	watchlist = filterWatchlistForUser(user, watchlist)
 	payload.Watchlist = watchlist
 	payload.ExcludedRecommendationKeys, err = a.store.ListRecommendationExclusionKeys(ctx, user.ID)
 	if err != nil {
@@ -84,14 +86,17 @@ func (a *App) buildHomePayload(ctx context.Context, user auth.User) (homePayload
 		}
 	}
 
-	payload.ContinueMovies, payload.ContinueEpisodes, err = a.continueRows(ctx, user.ID, progress, showProgress)
+	continueMovies, continueEpisodes, err := a.continueRows(ctx, user.ID, progress, showProgress)
 	if err != nil {
 		return payload, err
 	}
-	payload.Recommendations, err = a.homeRecommendations(ctx, user.ID, movieLib, tvLib, payload)
+	payload.ContinueMovies = filterItemsForUser(user, continueMovies)
+	payload.ContinueEpisodes = filterItemsForUser(user, continueEpisodes)
+	recs, err := a.homeRecommendations(ctx, user.ID, movieLib, tvLib, payload)
 	if err != nil {
 		return payload, err
 	}
+	payload.Recommendations = filterRecommendationsForUser(user, recs)
 	payload.Sections, err = a.buildHomeSections(ctx, user.ID, movieLib, tvLib, &payload)
 	if err != nil {
 		return payload, err

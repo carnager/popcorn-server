@@ -45,6 +45,9 @@ func (a *App) showTheme(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "libraryId and showTitle are required", http.StatusBadRequest)
 		return
 	}
+	if _, ok := a.checkLibraryAccess(w, r, libraryID); !ok {
+		return
+	}
 	path := a.showThemePath(r, libraryID, showTitle)
 	if r.URL.Query().Get("stream") != "1" {
 		writeJSON(w, http.StatusOK, sidecarStatus{Theme: path != ""})

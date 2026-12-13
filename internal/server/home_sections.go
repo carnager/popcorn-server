@@ -782,7 +782,7 @@ func (a *App) homeFacets(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	libs := a.config().Libraries
+	libs := a.librariesForUser(user)
 	movieLib := firstLibraryOfType(libs, "movies", "movie")
 	tvLib := firstLibraryOfType(libs, "tv")
 	libraryID := ""

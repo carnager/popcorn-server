@@ -24,8 +24,9 @@ func (a *App) itemSimilar(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	a.writeCachedJSON(w, r, cacheKey(r, "similar", item.ID), 12*time.Hour, func() (any, error) {
-		return a.cachedSimilarItems(r.Context(), item), nil
+	user, _ := a.currentUser(r)
+	a.writeCachedJSON(w, r, cacheKey(r, "similar", item.ID, user.ID), 12*time.Hour, func() (any, error) {
+		return filterItemsForUser(user, a.cachedSimilarItems(r.Context(), item)), nil
 	})
 }
 

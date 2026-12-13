@@ -357,6 +357,10 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) libraries(w http.ResponseWriter, r *http.Request) {
+	if user, ok := a.currentUser(r); ok {
+		writeJSON(w, http.StatusOK, a.librariesForUser(user))
+		return
+	}
 	writeJSON(w, http.StatusOK, a.config().Libraries)
 }
 
@@ -398,24 +402,43 @@ func (a *App) items(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	libraryID := r.URL.Query().Get("libraryId")
+	if libraryID != "" && !user.CanAccessLibrary(libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	minRating, _ := strconv.ParseFloat(r.URL.Query().Get("minRating"), 64)
 	a.writeCachedJSON(w, r, cacheKey(r, "items", user.ID), 20*time.Second, func() (any, error) {
-		return a.store.ListItemsForUser(r.Context(), r.URL.Query().Get("libraryId"), r.URL.Query().Get("q"), r.URL.Query().Get("genre"), r.URL.Query().Get("decades"), r.URL.Query().Get("sort"), r.URL.Query().Get("seen"), user.ID, minRating, limit, offset)
+		items, err := a.store.ListItemsForUser(r.Context(), libraryID, r.URL.Query().Get("q"), r.URL.Query().Get("genre"), r.URL.Query().Get("decades"), r.URL.Query().Get("sort"), r.URL.Query().Get("seen"), user.ID, minRating, limit, offset)
+		if err != nil {
+			return nil, err
+		}
+		return filterItemsForUser(user, items), nil
 	})
 }
 
 func (a *App) genres(w http.ResponseWriter, r *http.Request) {
-	a.writeCachedJSON(w, r, cacheKey(r, "genres"), 1*time.Minute, func() (any, error) {
-		return a.store.ListGenres(r.Context(), r.URL.Query().Get("libraryId"))
+	libraryID := r.URL.Query().Get("libraryId")
+	user, ok := a.checkLibraryAccess(w, r, libraryID)
+	if !ok {
+		return
+	}
+	a.writeCachedJSON(w, r, cacheKey(r, "genres", user.ID), 1*time.Minute, func() (any, error) {
+		return a.store.ListGenres(r.Context(), libraryID)
 	})
 }
 
 func (a *App) alphabet(w http.ResponseWriter, r *http.Request) {
-	a.writeCachedJSON(w, r, cacheKey(r, "alphabet"), 1*time.Minute, func() (any, error) {
+	libraryID := r.URL.Query().Get("libraryId")
+	user, ok := a.checkLibraryAccess(w, r, libraryID)
+	if !ok {
+		return
+	}
+	a.writeCachedJSON(w, r, cacheKey(r, "alphabet", user.ID), 1*time.Minute, func() (any, error) {
 		return a.store.AlphabetIndex(r.Context(), media.AlphabetOptions{
-			LibraryID: r.URL.Query().Get("libraryId"),
+			LibraryID: libraryID,
 			Kind:      r.URL.Query().Get("kind"),
 			Genre:     r.URL.Query().Get("genre"),
 			Decades:   r.URL.Query().Get("decades"),
@@ -424,18 +447,28 @@ func (a *App) alphabet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) decades(w http.ResponseWriter, r *http.Request) {
-	a.writeCachedJSON(w, r, cacheKey(r, "decades"), 1*time.Minute, func() (any, error) {
-		return a.store.ListDecades(r.Context(), r.URL.Query().Get("libraryId"), r.URL.Query().Get("kind"))
+	libraryID := r.URL.Query().Get("libraryId")
+	user, ok := a.checkLibraryAccess(w, r, libraryID)
+	if !ok {
+		return
+	}
+	a.writeCachedJSON(w, r, cacheKey(r, "decades", user.ID), 1*time.Minute, func() (any, error) {
+		return a.store.ListDecades(r.Context(), libraryID, r.URL.Query().Get("kind"))
 	})
 }
 
 func (a *App) search(w http.ResponseWriter, r *http.Request) {
+	libraryID := r.URL.Query().Get("libraryId")
+	user, ok := a.checkLibraryAccess(w, r, libraryID)
+	if !ok {
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	a.writeCachedJSON(w, r, cacheKey(r, "search"), 20*time.Second, func() (any, error) {
+	a.writeCachedJSON(w, r, cacheKey(r, "search", user.ID), 20*time.Second, func() (any, error) {
 		items, err := a.store.SearchItems(r.Context(), media.SearchOptions{
 			Query:        r.URL.Query().Get("q"),
-			LibraryID:    r.URL.Query().Get("libraryId"),
+			LibraryID:    libraryID,
 			Kind:         r.URL.Query().Get("kind"),
 			Genre:        r.URL.Query().Get("genre"),
 			Sort:         r.URL.Query().Get("sort"),
@@ -449,7 +482,7 @@ func (a *App) search(w http.ResponseWriter, r *http.Request) {
 		}
 		return map[string]any{
 			"query":  r.URL.Query().Get("q"),
-			"items":  items,
+			"items":  filterItemsForUser(user, items),
 			"limit":  limit,
 			"offset": offset,
 		}, nil
@@ -461,14 +494,24 @@ func (a *App) tvShows(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	libraryID := r.URL.Query().Get("libraryId")
+	if libraryID != "" && !user.CanAccessLibrary(libraryID) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	a.writeCachedJSON(w, r, cacheKey(r, "tvShows", user.ID), 20*time.Second, func() (any, error) {
-		return a.store.ListShowsForUserWithFields(r.Context(), r.URL.Query().Get("libraryId"), r.URL.Query().Get("q"), r.URL.Query().Get("genre"), r.URL.Query().Get("decades"), r.URL.Query().Get("sort"), r.URL.Query().Get("seen"), user.ID, queryFloat(r, "minRating"), r.URL.Query().Get("fields"), limit, offset)
+		shows, err := a.store.ListShowsForUserWithFields(r.Context(), libraryID, r.URL.Query().Get("q"), r.URL.Query().Get("genre"), r.URL.Query().Get("decades"), r.URL.Query().Get("sort"), r.URL.Query().Get("seen"), user.ID, queryFloat(r, "minRating"), r.URL.Query().Get("fields"), limit, offset)
+		if err != nil {
+			return nil, err
+		}
+		return filterShowsForUser(user, shows), nil
 	})
 }
 
 func (a *App) actorDetail(w http.ResponseWriter, r *http.Request) {
+	user, _ := a.currentUser(r)
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	if name == "" {
 		http.Error(w, "name is required", http.StatusBadRequest)
@@ -483,7 +526,7 @@ func (a *App) actorDetail(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	a.writeCachedJSON(w, r, cacheKey(r, "actor", actor.Name), 1*time.Minute, func() (any, error) {
+	a.writeCachedJSON(w, r, cacheKey(r, "actor", actor.Name, user.ID), 1*time.Minute, func() (any, error) {
 		info := a.actorInfo(r.Context(), actor)
 		movies, err := a.store.ListItemsByActor(r.Context(), actor.Name, "", "movie", "recent", 60, 0)
 		if err != nil {
@@ -493,6 +536,8 @@ func (a *App) actorDetail(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
+		movies = filterItemsForUser(user, movies)
+		shows = filterShowsForUser(user, shows)
 		apiActor := a.actorForResponse(actor)
 		profileURL := a.actorProfileURLFromCredits(r.Context(), actor.Name, movies, shows)
 		if profileURL != "" {
@@ -551,6 +596,9 @@ func (a *App) tvSeasons(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "libraryId and showTitle are required", http.StatusBadRequest)
 		return
 	}
+	if _, ok := a.checkLibraryAccess(w, r, libraryID); !ok {
+		return
+	}
 	a.writeCachedJSON(w, r, cacheKey(r, "tvSeasons"), 30*time.Second, func() (any, error) {
 		return a.store.ListSeasons(r.Context(), libraryID, showTitle)
 	})
@@ -561,6 +609,9 @@ func (a *App) tvShowActors(w http.ResponseWriter, r *http.Request) {
 	showTitle := r.URL.Query().Get("showTitle")
 	if libraryID == "" || showTitle == "" {
 		http.Error(w, "libraryId and showTitle are required", http.StatusBadRequest)
+		return
+	}
+	if _, ok := a.checkLibraryAccess(w, r, libraryID); !ok {
 		return
 	}
 	a.writeCachedJSON(w, r, cacheKey(r, "tvShowActors"), 1*time.Minute, func() (any, error) {
@@ -578,6 +629,9 @@ func (a *App) tvSeasonActors(w http.ResponseWriter, r *http.Request) {
 	season, err := strconv.Atoi(r.URL.Query().Get("season"))
 	if libraryID == "" || showTitle == "" || err != nil {
 		http.Error(w, "libraryId, showTitle, and season are required", http.StatusBadRequest)
+		return
+	}
+	if _, ok := a.checkLibraryAccess(w, r, libraryID); !ok {
 		return
 	}
 	a.writeCachedJSON(w, r, cacheKey(r, "tvSeasonActors"), 1*time.Minute, func() (any, error) {
@@ -602,6 +656,9 @@ func (a *App) tvEpisodes(w http.ResponseWriter, r *http.Request) {
 	showTitle := r.URL.Query().Get("showTitle")
 	if libraryID == "" || showTitle == "" {
 		http.Error(w, "libraryId and showTitle are required", http.StatusBadRequest)
+		return
+	}
+	if _, ok := a.checkLibraryAccess(w, r, libraryID); !ok {
 		return
 	}
 	season := -1
@@ -1002,6 +1059,10 @@ func (a *App) lookupItem(w http.ResponseWriter, r *http.Request) (media.Item, bo
 			return media.Item{}, false
 		}
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return media.Item{}, false
+	}
+	if user, ok := a.currentUser(r); ok && !user.CanAccessLibrary(item.LibraryID) {
+		http.NotFound(w, r)
 		return media.Item{}, false
 	}
 	return item, true

@@ -30,7 +30,11 @@ func (a *App) progressShows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeCachedJSON(w, r, cacheKey(r, "progressShows", user.ID), 15*time.Second, func() (any, error) {
-		return a.store.ListShowProgress(r.Context(), user.ID)
+		shows, err := a.store.ListShowProgress(r.Context(), user.ID)
+		if err != nil {
+			return nil, err
+		}
+		return filterShowProgressForUser(user, shows), nil
 	})
 }
 
@@ -42,7 +46,11 @@ func (a *App) showsNewEpisodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.writeCachedJSON(w, r, cacheKey(r, "showsNewEpisodes", user.ID), 15*time.Second, func() (any, error) {
-		return a.store.NewEpisodeCounts(r.Context(), user.ID)
+		counts, err := a.store.NewEpisodeCounts(r.Context(), user.ID)
+		if err != nil {
+			return nil, err
+		}
+		return filterNewEpisodesForUser(user, counts), nil
 	})
 }
 

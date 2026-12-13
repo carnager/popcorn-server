@@ -134,7 +134,7 @@ func (a *App) playbackPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := a.store.GetItem(r.Context(), req.ItemID)
-	if err != nil {
+	if err != nil || !user.CanAccessLibrary(item.LibraryID) {
 		http.Error(w, "item not found", http.StatusNotFound)
 		return
 	}
