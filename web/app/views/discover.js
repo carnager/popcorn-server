@@ -53,6 +53,50 @@ function formatDateShort(raw) {
   return d.toLocaleDateString([], { month: "short", day: "numeric", year: d.getUTCFullYear() !== new Date().getUTCFullYear() ? "numeric" : undefined });
 }
 
+function formatDateFull(raw) {
+  if (!raw) return "";
+  const s = String(raw).slice(0, 10);
+  const d = new Date(`${s}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return s;
+  return d.toLocaleDateString([], { month: "long", day: "numeric", year: "numeric" });
+}
+
+function dateIncludesYear(raw, year) {
+  if (!raw || !year) return false;
+  return formatDateShort(raw).includes(String(year));
+}
+
+function cleanReason(reason) {
+  if (!reason) return "";
+  // Trim legacy cached "On your Watchlist · drops YYYY-MM-DD" suffix since date is shown in the header.
+  return String(reason).replace(/\s*·\s*drops\s+\d{4}-\d{2}-\d{2}\s*$/i, "");
+}
+
+function normalizeModalItem(item, kindOverride) {
+  const rk = kindOverride || (item.kind === "movie" ? "movie" : "tv");
+  return {
+    kind: rk,
+    tmdbId: item.tmdbId || 0,
+    imdbId: item.imdbId || "",
+    tvdbId: item.tvdbId || 0,
+    title: item.title || "",
+    year: item.year || 0,
+    releaseDate: item.releaseDate || "",
+    releaseType: item.releaseType || "",
+    posterUrl: item.posterUrl || "",
+    overview: item.overview || "",
+    rating: item.rating || 0,
+    imdbRating: item.imdbRating || 0,
+    runtime: item.runtime || 0,
+    genres: item.genres || "",
+    reason: cleanReason(item.reason || ""),
+    inLibrary: Boolean(item.inLibrary),
+    librarySeasons: item.librarySeasons || [],
+    requestStatus: item.requestStatus || "",
+    requestId: item.requestId || 0,
+  };
+}
+
 export function DiscoverView({ query, user }) {
   const initialTab = ["upcoming", "request", "requests"].includes(query.get("tab")) ? query.get("tab") : "upcoming";
   const [tab, setTab] = useState(initialTab);
@@ -78,6 +122,18 @@ export function DiscoverView({ query, user }) {
   const [reqFilter, setReqFilter] = useState("active");
   const [mineOnly, setMineOnly] = useState(false);
   const [cancellingId, setCancellingId] = useState(0);
+
+  // Detail preview modal
+  const [selected, setSelected] = useState(null);
+
+  useEffect(() => {
+    if (!selected) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
 
   const switchTab = (next) => {
     setTab(next);
@@ -152,7 +208,8 @@ export function DiscoverView({ query, user }) {
     }
   }, []);
 
-  const submitRequest = async (payload) => {
+  const submitRequest = async (payload, e) => {
+    e?.stopPropagation?.();
     const key = `${payload.kind}:${payload.tmdbId}`;
     setBusyKey(key);
     try {
@@ -175,18 +232,23 @@ export function DiscoverView({ query, user }) {
         prev
           ? {
               ...prev,
-              entries: (prev.entries || []).map((e) => {
-                const ek = e.kind === "movie" ? "movie" : "tv";
-                return ek === payload.kind && e.tmdbId === payload.tmdbId
-                  ? { ...e, requestStatus: created.status, requestId: created.id }
-                  : e;
+              entries: (prev.entries || []).map((en) => {
+                const ek = en.kind === "movie" ? "movie" : "tv";
+                return ek === payload.kind && en.tmdbId === payload.tmdbId
+                  ? { ...en, requestStatus: created.status, requestId: created.id }
+                  : en;
               }),
             }
           : prev,
       );
+      setSelected((prev) =>
+        prev && prev.kind === payload.kind && prev.tmdbId === payload.tmdbId
+          ? { ...prev, requestStatus: created.status, requestId: created.id }
+          : prev,
+      );
       void loadRequests();
-    } catch (e) {
-      toast(e.message || "Could not submit request");
+    } catch (err) {
+      toast(err.message || "Could not submit request");
     } finally {
       setBusyKey("");
     }
@@ -205,10 +267,19 @@ export function DiscoverView({ query, user }) {
     }
   };
 
-  const episodes = calendar?.episodes || [];
+  const episodes = (calendar?.episodes || []).filter((ep) => (ep.season || 0) > 0);
   const entries = recs?.entries || [];
   const activeCount = requests.filter((r) => ACTIVE_STATUSES.has(r.status)).length;
   const visibleRequests = reqFilter === "active" ? requests.filter((r) => ACTIVE_STATUSES.has(r.status)) : requests;
+
+  const selectedKey = selected ? `${selected.kind}:${selected.tmdbId}` : "";
+  const selectedRating = selected
+    ? selected.imdbRating
+      ? `IMDb ${selected.imdbRating.toFixed(1)}`
+      : selected.rating > 0
+        ? `★ ${selected.rating.toFixed(1)}`
+        : ""
+    : "";
 
   return html`<main class="page list-page discover-page">
     <header class="page-head discover-head">
@@ -283,26 +354,43 @@ export function DiscoverView({ query, user }) {
                       const rk = entry.kind === "movie" ? "movie" : "tv";
                       const key = `${rk}:${entry.tmdbId || 0}`;
                       const rating = entry.imdbRating ? `IMDb ${entry.imdbRating.toFixed(1)}` : entry.rating ? `★ ${entry.rating.toFixed(1)}` : "";
-                      return html`<article key=${key} class="req-card">
+                      const showYear = Boolean(entry.year) && !dateIncludesYear(entry.releaseDate, entry.year);
+                      const reason = cleanReason(entry.reason);
+                      const openPreview = () => setSelected(normalizeModalItem(entry, rk));
+                      return html`<article
+                        key=${key}
+                        class="req-card is-clickable"
+                        role="button"
+                        tabindex="0"
+                        onClick=${openPreview}
+                        onKeyDown=${(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openPreview();
+                          }
+                        }}
+                      >
                         <div class="req-poster">
                           ${entry.posterUrl ? html`<img src=${entry.posterUrl} alt="" loading="lazy" />` : html`<${Icon} name="film" size=${24} />`}
                         </div>
                         <div class="req-info">
                           <div class="req-title-row">
-                            <strong class="req-title">${entry.title}</strong>
-                            ${entry.year ? html`<span class="req-year">${entry.year}</span>` : ""}
+                            <strong class="req-title" title=${entry.title}>${entry.title}</strong>
+                            ${showYear ? html`<span class="req-year">${entry.year}</span>` : ""}
                           </div>
                           <div class="req-tags">
-                            <span class="chip">${releaseTypeLabel(entry.releaseType)}</span>
+                            <span class="req-kind-chip">${rk === "tv" ? "TV" : "Movie"}</span>
+                            ${entry.releaseType && entry.releaseType !== "upcoming" && html`<span class="chip">${releaseTypeLabel(entry.releaseType)}</span>`}
                             ${entry.releaseDate && html`<span class="req-date">${formatDateShort(entry.releaseDate)}</span>`}
                             ${rating && html`<span class="req-rating">${rating}</span>`}
                           </div>
-                          ${entry.reason && html`<div class="req-reason">${entry.reason}</div>`}
+                          ${reason && html`<div class="req-reason">${reason}</div>`}
                           ${entry.overview && html`<p class="req-overview">${entry.overview}</p>`}
                           <div class="req-actions">
+                            <span class="req-more-hint">Details</span>
                             ${entry.requestStatus
                               ? html`<span class=${cx("req-pill", statusClass(entry.requestStatus))}>${statusLabel(entry.requestStatus)}</span>`
-                              : entry.tmdbId > 0 && html`<button type="button" class="btn btn-primary req-btn" disabled=${busyKey === key} onClick=${() => void submitRequest({
+                              : entry.tmdbId > 0 && html`<button type="button" class="btn req-btn" disabled=${busyKey === key} onClick=${(e) => void submitRequest({
                                   kind: rk,
                                   tmdbId: entry.tmdbId,
                                   imdbId: entry.imdbId,
@@ -312,7 +400,7 @@ export function DiscoverView({ query, user }) {
                                   releaseDate: entry.releaseDate,
                                   posterUrl: entry.posterUrl,
                                   overview: entry.overview,
-                                })}>
+                                }, e)}>
                                   <${Icon} name="plus" size=${15} /> ${busyKey === key ? "Requesting…" : "Request"}
                                 </button>`}
                           </div>
@@ -354,26 +442,40 @@ export function DiscoverView({ query, user }) {
               : html`<div class="req-grid">
                   ${hits.map((hit) => {
                     const key = `${hit.kind}:${hit.tmdbId}`;
-                    return html`<article key=${key} class="req-card">
+                    const openPreview = () => setSelected(normalizeModalItem(hit, hit.kind));
+                    return html`<article
+                      key=${key}
+                      class="req-card is-clickable"
+                      role="button"
+                      tabindex="0"
+                      onClick=${openPreview}
+                      onKeyDown=${(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openPreview();
+                        }
+                      }}
+                    >
                       <div class="req-poster">
                         ${hit.posterUrl ? html`<img src=${hit.posterUrl} alt="" loading="lazy" />` : html`<${Icon} name="film" size=${24} />`}
                       </div>
                       <div class="req-info">
                         <div class="req-title-row">
-                          <strong class="req-title">${hit.title}</strong>
+                          <strong class="req-title" title=${hit.title}>${hit.title}</strong>
                           ${hit.year ? html`<span class="req-year">${hit.year}</span>` : ""}
                         </div>
                         <div class="req-tags">
-                          <span class="chip">${hit.kind === "tv" ? "TV show" : "Movie"}</span>
+                          <span class="req-kind-chip">${hit.kind === "tv" ? "TV" : "Movie"}</span>
                           ${hit.rating > 0 && html`<span class="req-rating">★ ${hit.rating.toFixed(1)}</span>`}
                         </div>
                         ${hit.overview && html`<p class="req-overview">${hit.overview}</p>`}
                         <div class="req-actions">
+                          <span class="req-more-hint">Details</span>
                           ${hit.inLibrary
                             ? html`<span class="req-pill is-ok"><${Icon} name="check" size=${14} /> ${hit.kind === "tv" && hit.librarySeasons?.length ? `In library (${hit.librarySeasons.length}S)` : "In library"}</span>`
                             : hit.requestStatus
                               ? html`<span class=${cx("req-pill", statusClass(hit.requestStatus))}>${statusLabel(hit.requestStatus)}</span>`
-                              : html`<button type="button" class="btn btn-primary req-btn" disabled=${busyKey === key} onClick=${() => void submitRequest({
+                              : html`<button type="button" class="btn req-btn" disabled=${busyKey === key} onClick=${(e) => void submitRequest({
                                   kind: hit.kind,
                                   tmdbId: hit.tmdbId,
                                   title: hit.title,
@@ -381,7 +483,7 @@ export function DiscoverView({ query, user }) {
                                   releaseDate: hit.releaseDate,
                                   posterUrl: hit.posterUrl,
                                   overview: hit.overview,
-                                })}>
+                                }, e)}>
                                   <${Icon} name="plus" size=${15} /> ${busyKey === key ? "Requesting…" : "Request"}
                                 </button>`}
                         </div>
@@ -419,7 +521,7 @@ export function DiscoverView({ query, user }) {
                     <div class="req-row-head">
                       <strong>${req.title}</strong>
                       ${req.year ? html`<span class="req-year">${req.year}</span>` : ""}
-                      <span class="chip">${req.kind === "tv" ? "TV" : "Movie"}</span>
+                      <span class="req-kind-chip">${req.kind === "tv" ? "TV" : "Movie"}</span>
                     </div>
                     <div class="req-row-meta">
                       ${req.username ? html`<span>Requested by ${req.username}</span>` : ""}
@@ -434,6 +536,80 @@ export function DiscoverView({ query, user }) {
                 </li>`;
               })}
             </ul>`}
+      </div>
+    `}
+
+    ${selected && html`
+      <div class="modal-backdrop" onClick=${() => setSelected(null)}>
+        <div class="modal discover-modal" role="dialog" aria-modal="true" aria-label=${selected.title} onClick=${(e) => e.stopPropagation()}>
+          <div class="modal-head">
+            <h2>${selected.kind === "tv" ? "TV show" : "Movie"} details</h2>
+            <button type="button" class="icon-btn" aria-label="Close" onClick=${() => setSelected(null)}>
+              <${Icon} name="x" size=${18} />
+            </button>
+          </div>
+          <div class="modal-body discover-modal-body">
+            <div class="discover-modal-hero">
+              <div class="discover-modal-poster">
+                ${selected.posterUrl ? html`<img src=${selected.posterUrl} alt="" />` : html`<${Icon} name="film" size=${32} />`}
+              </div>
+              <div class="discover-modal-meta">
+                <h3 class="discover-modal-title">
+                  ${selected.title} ${selected.year ? html`<span class="req-year">(${selected.year})</span>` : ""}
+                </h3>
+                <div class="discover-modal-facts">
+                  <span class="req-kind-chip">${selected.kind === "tv" ? "TV Show" : "Movie"}</span>
+                  ${selected.releaseType && selected.releaseType !== "upcoming" && html`<span class="chip">${releaseTypeLabel(selected.releaseType)}</span>`}
+                  ${selected.releaseDate && html`<span class="req-date">${formatDateFull(selected.releaseDate)}</span>`}
+                  ${selectedRating && html`<span class="req-rating">${selectedRating}</span>`}
+                  ${selected.runtime > 0 && html`<span>${selected.runtime} min</span>`}
+                </div>
+                ${selected.genres && html`<div class="discover-modal-genres">${selected.genres}</div>`}
+                ${selected.reason && html`<div class="req-reason">${selected.reason}</div>`}
+              </div>
+            </div>
+
+            <p class="discover-modal-overview">
+              ${selected.overview || "No synopsis available yet."}
+            </p>
+
+            <div class="discover-modal-foot">
+              <div class="discover-modal-links">
+                ${selected.tmdbId > 0 && html`<a
+                  class="discover-ext-link"
+                  href=${`https://www.themoviedb.org/${selected.kind === "tv" ? "tv" : "movie"}/${selected.tmdbId}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >TMDb ↗</a>`}
+                ${selected.imdbId && html`<a
+                  class="discover-ext-link"
+                  href=${`https://www.imdb.com/title/${selected.imdbId}/`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >IMDb ↗</a>`}
+              </div>
+              <div>
+                ${selected.inLibrary
+                  ? html`<span class="req-pill is-ok"><${Icon} name="check" size=${14} /> ${selected.kind === "tv" && selected.librarySeasons?.length ? `In library (${selected.librarySeasons.length}S)` : "In library"}</span>`
+                  : selected.requestStatus
+                    ? html`<span class=${cx("req-pill", statusClass(selected.requestStatus))}>${statusLabel(selected.requestStatus, selected.releaseDate)}</span>`
+                    : selected.tmdbId > 0 && html`<button type="button" class="btn btn-primary req-btn-primary" disabled=${busyKey === selectedKey} onClick=${() => void submitRequest({
+                        kind: selected.kind,
+                        tmdbId: selected.tmdbId,
+                        imdbId: selected.imdbId,
+                        tvdbId: selected.tvdbId,
+                        title: selected.title,
+                        year: selected.year,
+                        releaseDate: selected.releaseDate,
+                        posterUrl: selected.posterUrl,
+                        overview: selected.overview,
+                      })}>
+                        <${Icon} name="plus" size=${16} /> ${busyKey === selectedKey ? "Requesting…" : "Request title"}
+                      </button>`}
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     `}
   </main>`;

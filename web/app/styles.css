@@ -919,34 +919,79 @@ a.person:hover strong { color: var(--accent); }
 .cal-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
 
 .req-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(390px, 1fr)); gap: 16px;
 }
 .req-card {
-  display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 14px;
-  padding: 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line);
-  transition: border-color var(--fast), background var(--fast);
+  display: grid; grid-template-columns: 98px minmax(0, 1fr); gap: 15px;
+  padding: 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line);
+  transition: border-color var(--fast), background var(--fast), transform var(--fast);
 }
+.req-card.is-clickable { cursor: pointer; }
 .req-card:hover { border-color: var(--line-strong); background: var(--bg-raised); }
-.req-card.is-skeleton { min-height: 154px; opacity: 0.45; }
+.req-card.is-clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.req-card.is-skeleton { min-height: 174px; opacity: 0.45; }
 .req-poster {
-  width: 88px; height: 132px; border-radius: var(--radius-s); overflow: hidden;
+  width: 98px; height: 147px; border-radius: var(--radius-s); overflow: hidden;
   background: var(--surface-2); display: grid; place-items: center; color: var(--text-3);
 }
 .req-poster img { width: 100%; height: 100%; object-fit: cover; }
-.req-info { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.req-info { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .req-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.req-title { font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.req-title { font-size: 15.5px; font-weight: 650; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .req-year { color: var(--text-3); font-size: 13px; font-variant-numeric: tabular-nums; flex: none; }
 .req-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+.req-kind-chip {
+  display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 5px;
+  font-size: 11px; font-weight: 650; letter-spacing: 0.02em; text-transform: uppercase;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--text-2);
+}
 .req-date { font-variant-numeric: tabular-nums; color: var(--text-2); }
 .req-rating { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .req-reason { font-size: 12.5px; font-weight: 500; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .req-overview {
-  margin: 0; font-size: 12.5px; line-height: 1.4; color: var(--text-2);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-2);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
-.req-actions { margin-top: auto; padding-top: 6px; display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
-.req-btn { height: 32px; padding: 0 13px; font-size: 13px; }
+.req-actions { margin-top: auto; padding-top: 8px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.req-more-hint { font-size: 12px; color: var(--text-3); opacity: 0; transition: opacity var(--fast); }
+.req-card:hover .req-more-hint { opacity: 1; }
+.req-btn {
+  height: 32px; padding: 0 13px; font-size: 13px; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--line-strong); color: var(--text);
+  transition: background var(--fast), border-color var(--fast), color var(--fast);
+}
+.req-btn:hover:not(:disabled) {
+  background: var(--accent); border-color: var(--accent); color: #120c07;
+}
+.req-btn-primary {
+  height: 36px; padding: 0 16px; font-size: 13.5px; font-weight: 650;
+}
+
+.discover-modal { width: min(100%, 680px); }
+.discover-modal-body { display: grid; gap: 18px; padding: 18px 20px 20px; }
+.discover-modal-hero { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 18px; align-items: start; }
+.discover-modal-poster {
+  width: 132px; height: 198px; border-radius: var(--radius); overflow: hidden;
+  background: var(--surface-2); border: 1px solid var(--line); display: grid; place-items: center; color: var(--text-3);
+}
+.discover-modal-poster img { width: 100%; height: 100%; object-fit: cover; }
+.discover-modal-meta { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.discover-modal-title { margin: 0; font-size: 21px; line-height: 1.2; }
+.discover-modal-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
+.discover-modal-genres { font-size: 13px; color: var(--text-3); }
+.discover-modal-overview { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text-2); }
+.discover-modal-foot {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding-top: 14px; border-top: 1px solid var(--line);
+}
+.discover-modal-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.discover-ext-link {
+  display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface);
+  color: var(--text-2); font-size: 12.5px; font-weight: 550; text-decoration: none;
+  transition: border-color var(--fast), color var(--fast), background var(--fast);
+}
+.discover-ext-link:hover { border-color: var(--text-3); color: var(--text); background: var(--surface-2); }
 
 .req-pill {
   display: inline-flex; align-items: center; gap: 5px;
@@ -1000,4 +1045,6 @@ a.person:hover strong { color: var(--accent); }
   .req-grid { grid-template-columns: 1fr; }
   .req-row { grid-template-columns: 44px minmax(0, 1fr); }
   .req-row-end { grid-column: 1 / -1; justify-content: flex-end; }
+  .discover-modal-hero { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; }
+  .discover-modal-poster { width: 96px; height: 144px; }
 }

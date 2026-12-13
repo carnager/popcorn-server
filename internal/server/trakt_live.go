@@ -385,6 +385,10 @@ func (a *App) upcomingShowsBuilder(days int) func(context.Context, string, trakt
 		}
 		entries := make([]traktLiveEntry, 0, len(rows))
 		for _, row := range rows {
+			// Skip Season 0 specials so they don't clutter "Airing soon".
+			if row.Episode.Season <= 0 {
+				continue
+			}
 			entry := traktLiveEntry{
 				Kind:       "episode",
 				Title:      row.Episode.Title,
@@ -817,8 +821,6 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 			}
 			e.Score = math.Round(score*10) / 10
 			switch {
-			case c.watchlisted && e.ReleaseDate != "":
-				e.Reason = "On your Watchlist · drops " + e.ReleaseDate
 			case c.watchlisted:
 				e.Reason = "On your Trakt Watchlist"
 			case len(matchedGenres) > 0:
