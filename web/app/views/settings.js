@@ -1,6 +1,5 @@
-// Settings: one page per concern, one row style. Everything server-driven
-// (home shelf catalog, users, app builds) is read from the API as before; only
-// the Users, Library and App builds sections are admin-only.
+// Settings: personal viewer preferences (Account, Playback, Home layout, Trakt,
+// Not interested). All server & admin settings live in Popcorn Studio (/studio/settings).
 import { html, useState, useEffect, useRef, cx } from "../lib/html.js";
 import { api, setToken } from "../lib/api.js";
 import { useResource, invalidate, setData, clearAll } from "../lib/cache.js";
@@ -9,7 +8,6 @@ import { Link } from "../lib/router.js";
 import { paths, formatBytes } from "../lib/paths.js";
 import { preferences, QUALITY_OPTIONS } from "../lib/playback.js";
 import { loadUserState, setItemExcluded, setShowExcluded } from "../lib/userstate.js";
-import { refreshLibraryData, scanRunning } from "../lib/scan.js";
 import { toast } from "../lib/toast.js";
 import { Artwork } from "../ui/artwork.js";
 import { Icon } from "../ui/icons.js";
@@ -21,9 +19,6 @@ const SECTIONS = [
   { id: "home", label: "Home layout", icon: "layers" },
   { id: "trakt", label: "Trakt", icon: "history" },
   { id: "hidden", label: "Not interested", icon: "eyeOff" },
-  { id: "library", label: "Library", icon: "film", admin: true },
-  { id: "users", label: "Users", icon: "sliders", admin: true },
-  { id: "apps", label: "App builds", icon: "download", admin: true },
 ];
 
 const LANGUAGES = [["de", "Deutsch"], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["ja", "日本語"]];
@@ -143,7 +138,12 @@ function AccountSection({ user }) {
         <div><strong>${user.displayName || user.username}</strong><span>${user.username} · ${user.isAdmin ? "Admin" : "User"}</span></div>
         <button type="button" class="btn btn-ghost" onClick=${logout}><${Icon} name="logout" size=${18} /> Sign out</button>
       </div>
-    <//>`;
+    <//>
+    ${user?.isAdmin && html`<${Group} title="Server administration">
+      <${Row} title="Popcorn Studio" description="Manage libraries, API keys, transcoding, scanner, users, and Android builds.">
+        <a class="btn btn-primary" href="/studio/settings" target="_blank" rel="noopener noreferrer">Open Studio Settings</a>
+      <//>
+    <//>`}`;
 }
 
 // ---- Playback -----------------------------------------------------------------
@@ -398,7 +398,7 @@ function TraktSection() {
   return html`
     <${Group} title="Account">
       <${Row} title=${status.connected ? "Connected" : "Not connected"}
-        description=${status.connected ? (status.expiresAt ? `Token valid until ${formatDate(status.expiresAt)}` : "") : status.configured ? "Link Trakt to sync what you watch, your watchlist and your ratings." : "Set the Trakt client id and secret in the server config."}>
+        description=${status.connected ? (status.expiresAt ? `Token valid until ${formatDate(status.expiresAt)}` : "") : status.configured ? "Link Trakt to sync what you watch, your watchlist and your ratings." : "Configure your Trakt Client ID in Popcorn Studio → Settings → Integrations."}>
         ${status.configured && (status.connected
           ? html`<${ActionButton} action=${action} name="disconnect" label="Disconnect" danger run=${disconnect} />`
           : html`<${TraktLink} onLinked=${() => { refresh(); toast("Trakt account linked."); }} />`)}
@@ -466,403 +466,15 @@ function HiddenSection() {
   <//>`;
 }
 
-// ---- Library (admin) ----------------------------------------------------------
-
-const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-
-// A scan's own counts cover only what it looked at: the watcher rescans just
-// the folders that changed, so "found 1" is one new film, not the library's
-// size. The total comes from the letter index, which counts the whole list.
-function LibraryRow({ library, status: s, children }) {
-  const isTV = library.type === "tv";
-  const { data: letters } = useResource(R.alphabet(library.id, isTV ? "tv" : undefined));
-  const total = letters ? letters.reduce((n, l) => n + (l.count || 0), 0) : null;
-  const size = total == null ? "" : plural(total, isTV ? "show" : "movie");
-  let scan = "Not scanned yet";
-  if (s?.status === "running") scan = `Scanning… ${plural(s.mediaFound || 0, "title")} checked`;
-  else if (s) {
-    const partial = s.message === "incremental";
-    scan = `${partial ? "Last update" : "Last full scan"} ${formatDate(s.finishedAt)}`
-      + (partial ? ` (${plural(s.mediaFound || 0, "title")} checked)` : "")
-      + (s.errors ? ` · ${plural(s.errors, "error")}` : "");
-  }
-  return html`<${Row} title=${library.name} description=${[size, library.path, library.exists === false ? "Path not found" : null, scan].filter(Boolean).join(" · ")}>${children}<//>`;
-}
-
-// Extra places Popcorn Studio's Inbox looks. These are only ever read.
-function DownloadFolders() {
-  const [folders, setFolders] = useState(null);
-  const [saved, setSaved] = useState("");
-  const action = useAction();
-  useEffect(() => {
-    api("/api/inbox/settings").then((s) => {
-      const list = s.folders?.length ? s.folders : [""];
-      setFolders(list);
-      setSaved(JSON.stringify(list));
-    }).catch(() => setFolders([""]));
-  }, []);
-  if (!folders) return html`<div class="set-loading"></div>`;
-  const update = (i, value) => setFolders(folders.map((f, j) => (j === i ? value : f)));
-  const save = () => action.run("save", async () => {
-    const res = await api("/api/inbox/settings", { method: "PUT", body: { folders } });
-    const list = res.folders?.length ? res.folders : [""];
-    setFolders(list);
-    setSaved(JSON.stringify(list));
-    return "Saved. Popcorn Studio Inbox is scanning them now.";
-  });
-  return html`<${Group} title="Download folders" description="Optional extra folders for Popcorn Studio's Inbox. Files here are only read and copied. Files in _incoming, next to your libraries, are moved instead.">
-    <div class="folder-list">
-      ${folders.map((f, i) => html`<div class="folder-row" key=${i}>
-        <input type="text" aria-label="Download folder" placeholder="/path/on/the/server" value=${f} onInput=${(e) => update(i, e.currentTarget.value)} />
-        ${folders.length > 1 && html`<button type="button" class="btn btn-icon" aria-label="Remove folder" onClick=${() => setFolders(folders.filter((_, j) => j !== i))}><${Icon} name="x" size=${16} /></button>`}
-      </div>`)}
-    </div>
-    <div class="set-actions">
-      <button type="button" class="btn btn-text" onClick=${() => setFolders([...folders, ""])}>+ Add folder</button>
-      <span class="set-spacer"></span>
-      <button type="button" class="btn btn-primary" disabled=${Boolean(action.busy) || JSON.stringify(folders) === saved} onClick=${save}>Save</button>
-    </div>
-    <${ActionResult} action=${action} />
-  <//>`;
-}
-
-function LibrarySection() {
-  const { data: libraries } = useResource(R.libraries());
-  const { data: statuses } = useResource(R.scanStatus());
-  const [adminLibs, setAdminLibs] = useState(null);
-  const [lockedByEnv, setLockedByEnv] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newType, setNewType] = useState("movies");
-  const [newPath, setNewPath] = useState("");
-  const action = useAction();
-  const running = scanRunning(statuses);
-
-  const loadAdminLibs = () => {
-    api("/api/admin/libraries")
-      .then((res) => {
-        setAdminLibs(res.libraries || []);
-        setLockedByEnv(Boolean(res.lockedByEnv));
-      })
-      .catch(() => {});
-  };
-  useEffect(() => {
-    loadAdminLibs();
-  }, []);
-
-  useEffect(() => {
-    if (!running) return undefined;
-    const timer = setInterval(() => invalidate("settings:scan"), 1500);
-    return () => {
-      clearInterval(timer);
-      refreshLibraryData();
-    };
-  }, [running]);
-
-  const scan = async () => {
-    setStarting(true);
-    try {
-      await api("/api/scan", { method: "POST" });
-      invalidate("settings:scan");
-    } catch (err) {
-      toast(`Scan not started: ${err.message}`, { tone: "error" });
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  const addLibrary = (e) => {
-    e.preventDefault();
-    if (!newName.trim() || !newPath.trim()) return;
-    action.run("add", async () => {
-      const res = await api("/api/admin/libraries", {
-        method: "POST",
-        body: { name: newName.trim(), type: newType, path: newPath.trim() },
-      });
-      setAdminLibs(res.libraries || []);
-      setNewName("");
-      setNewPath("");
-      setAdding(false);
-      invalidate("libraries");
-      refreshLibraryData();
-      return "Library added. Click Update libraries to scan it.";
-    });
-  };
-
-  const removeLibrary = (lib) => {
-    if (!confirm(`Remove library "${lib.name}" from Popcorn?\n\nYour media files on disk are not deleted.`)) return;
-    const purge = lib.itemCount > 0 && confirm(`Also remove its ${lib.itemCount} indexed items from Popcorn's database?`);
-    action.run("remove", async () => {
-      const res = await api(`/api/admin/libraries/${encodeURIComponent(lib.id)}${purge ? "?purge=1" : ""}`, { method: "DELETE" });
-      setAdminLibs(res.libraries || []);
-      invalidate("libraries");
-      refreshLibraryData();
-      return `Removed ${lib.name}.`;
-    });
-  };
-
-  const list = adminLibs || libraries || [];
-
-  return html`<${Group} title="Libraries" description="Add or remove media folders directly here, or manage all server settings in Popcorn Studio.">
-    ${list.map((library) => html`<${LibraryRow} key=${library.id} library=${library}
-      status=${(statuses || []).find((x) => x.libraryId === library.id)}>
-      ${!lockedByEnv && html`<button type="button" class="btn btn-text" disabled=${Boolean(action.busy)} onClick=${() => removeLibrary(library)}>Remove</button>`}
-    <//>`)}
-    ${!lockedByEnv && adding && html`<form class="user-editor" style="padding:12px 16px" onSubmit=${addLibrary}>
-      <div class="form-grid">
-        <${TextField} label="Name" required placeholder="e.g. Kids Movies" value=${newName} onInput=${(e) => setNewName(e.currentTarget.value)} />
-        <label class="field"><span>Type</span>
-          <${SelectField} label="Type" value=${newType} options=${[["movies", "Movies"], ["tv", "TV Shows"]]} onChange=${setNewType} />
-        </label>
-        <${TextField} label="Server folder path" required placeholder="/mnt/nas/Videos/Kids" value=${newPath} onInput=${(e) => setNewPath(e.currentTarget.value)} />
-      </div>
-      <div class="set-actions">
-        <button type="button" class="btn btn-ghost" onClick=${() => setAdding(false)}>Cancel</button>
-        <span class="set-spacer"></span>
-        <button type="submit" class="btn btn-primary" disabled=${Boolean(action.busy)}>Add library</button>
-      </div>
-    </form>`}
-    <div class="set-actions">
-      ${!lockedByEnv && !adding && html`<button type="button" class="btn btn-ghost" onClick=${() => setAdding(true)}>+ Add library</button>`}
-      <a class="btn btn-text" href="/studio/settings">Studio Settings</a>
-      <span class="set-spacer"></span>
-      <button type="button" class="btn btn-primary" disabled=${starting || running} onClick=${scan}>${running ? "Scanning…" : "Update libraries"}</button>
-    </div>
-    <${ActionResult} action=${action} />
-  <//><${DownloadFolders} />`;
-}
-
-// ---- Users (admin) ------------------------------------------------------------
-
-function UserTrakt({ user, isCurrent }) {
-  const { data: status, error } = useResource(R.userTrakt(user.id));
-  const action = useAction();
-  const text = error ? error.message
-    : !status ? "Checking…"
-    : !status.configured ? "Trakt is not configured on this server."
-    : !status.connected ? "Not linked. They link their own account under Settings."
-    : `Linked${status.expiresAt ? ` · token valid until ${formatDate(status.expiresAt)}` : ""}`;
-  return html`<${Row} title="Trakt" description=${text}>
-    ${status?.connected && html`<${ActionButton} action=${action} name="import" label="Import seen status" run=${async () => {
-      const s = await api(`/api/users/${user.id}/trakt/import-watched`, { method: "POST" });
-      if (isCurrent) await afterImport();
-      return watchedSummary(s);
-    }} />`}
-  <//><${ActionResult} action=${action} />`;
-}
-
-function UserEditor({ user, me, libraries, onSaved }) {
-  const isCurrent = Number(user.id) === Number(me.id);
-  const [displayName, setDisplayName] = useState(user.displayName || "");
-  const [password, setPassword] = useState("");
-  const [isAdmin, setIsAdmin] = useState(Boolean(user.isAdmin));
-  const [disabled, setDisabled] = useState(Boolean(user.disabled));
-  const [restrictLibs, setRestrictLibs] = useState(Boolean(user.restrictLibraries));
-  const initialAllowed = user.restrictLibraries ? (user.allowedLibraries || []) : libraries.map((l) => l.id);
-  const [allowedLibs, setAllowedLibs] = useState(initialAllowed);
-  const action = useAction();
-  const fileRef = useRef(null);
-  const toggleLib = (id) => setAllowedLibs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  const libsChanged = restrictLibs !== Boolean(user.restrictLibraries) ||
-    (restrictLibs && JSON.stringify([...allowedLibs].sort()) !== JSON.stringify([...(user.allowedLibraries || [])].sort()));
-  const changed = displayName !== (user.displayName || "") || password !== "" || isAdmin !== Boolean(user.isAdmin) || disabled !== Boolean(user.disabled) || (!isAdmin && libsChanged);
-  const save = (e) => {
-    e.preventDefault();
-    action.run("save", async () => {
-      await api(`/api/users/${user.id}`, {
-        method: "PUT",
-        body: {
-          displayName,
-          password,
-          isAdmin,
-          disabled: isCurrent ? false : disabled,
-          restrictLibraries: isAdmin ? false : restrictLibs,
-          allowedLibraries: isAdmin || !restrictLibs ? [] : allowedLibs,
-        },
-      });
-      setPassword("");
-      onSaved(isCurrent);
-      return "Saved.";
-    });
-  };
-  const uploadAvatar = (file) => action.run("avatar", async () => {
-    const data = new FormData();
-    data.append("avatar", file);
-    await api(`/api/users/${user.id}/avatar`, { method: "POST", body: data });
-    onSaved(isCurrent);
-    return "Avatar updated.";
-  });
-  return html`<form class="user-editor" onSubmit=${save}>
-    <div class="set-identity">
-      <${AvatarImage} user=${user} size=${56} />
-      <div><strong>${user.displayName || user.username}</strong><span>${user.username}</span></div>
-      <span class="avatar-tools">
-        <input ref=${fileRef} type="file" hidden accept="image/jpeg,image/png,image/gif,image/webp" onChange=${(e) => { const f = e.currentTarget.files?.[0]; if (f) uploadAvatar(f); e.currentTarget.value = ""; }} />
-        <button type="button" class="btn btn-ghost" onClick=${() => fileRef.current?.click()}>${user.avatar ? "Change avatar" : "Upload avatar"}</button>
-        ${user.avatar && html`<button type="button" class="btn btn-text" onClick=${() => action.run("avatar", async () => { await api(`/api/users/${user.id}/avatar`, { method: "DELETE" }); onSaved(isCurrent); return "Avatar removed."; })}>Remove</button>`}
-      </span>
-    </div>
-    <div class="form-grid">
-      <${TextField} label="Display name" value=${displayName} onInput=${(e) => setDisplayName(e.currentTarget.value)} />
-      <${TextField} label="New password" type="password" autocomplete="new-password" placeholder="Leave empty to keep it" value=${password} onInput=${(e) => setPassword(e.currentTarget.value)} />
-    </div>
-    <div class="set-rows">
-      <${Row} title="Admin" description="Can manage users, libraries and app builds."><${Switch} label="Admin" checked=${isAdmin} onChange=${setIsAdmin} /><//>
-      <${Row} title="Disabled" description=${isCurrent ? "You can't disable your own account." : "Blocks sign-in without deleting anything."}><${Switch} label="Disabled" checked=${disabled} disabled=${isCurrent} onChange=${setDisabled} /><//>
-      ${!isAdmin && html`<${Row} title="Limit libraries" description=${restrictLibs ? "Only checked libraries below are visible to this user." : "This user can access all libraries."}>
-        <${Switch} label="Limit libraries" checked=${restrictLibs} onChange=${setRestrictLibs} />
-      <//>`}
-      ${!isAdmin && restrictLibs && html`<div class="set-row" style="flex-wrap:wrap;gap:10px 16px">
-        ${libraries.map((lib) => html`<label key=${lib.id} class="check-row"><input type="checkbox" checked=${allowedLibs.includes(lib.id)} onChange=${() => toggleLib(lib.id)} /> ${lib.name}</label>`)}
-      </div>`}
-      <${UserTrakt} user=${user} isCurrent=${isCurrent} />
-    </div>
-    <div class="set-actions"><span class="set-spacer"></span>
-      <button type="submit" class="btn btn-primary" disabled=${!changed || Boolean(action.busy)}>Save changes</button>
-    </div>
-    <${ActionResult} action=${action} />
-  </form>`;
-}
-
-function UserCreate({ libraries, onCreated }) {
-  const action = useAction();
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [restrictLibs, setRestrictLibs] = useState(false);
-  const [allowedLibs, setAllowedLibs] = useState(() => libraries.map((l) => l.id));
-  const toggleLib = (id) => setAllowedLibs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  const submit = (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const data = new FormData(form);
-    action.run("create", async () => {
-      const created = await api("/api/users", {
-        method: "POST",
-        body: {
-          username: data.get("username"),
-          displayName: data.get("displayName"),
-          password: data.get("password"),
-          isAdmin,
-          restrictLibraries: isAdmin ? false : restrictLibs,
-          allowedLibraries: isAdmin || !restrictLibs ? [] : allowedLibs,
-        },
-      });
-      form.reset();
-      setIsAdmin(false);
-      setRestrictLibs(false);
-      setAllowedLibs(libraries.map((l) => l.id));
-      onCreated(created);
-      return `Created ${created.username}.`;
-    });
-  };
-  return html`<form class="user-editor" onSubmit=${submit}>
-    <h3>New user</h3>
-    <div class="form-grid">
-      <${TextField} label="Username" name="username" required autocomplete="off" />
-      <${TextField} label="Display name" name="displayName" autocomplete="off" />
-      <${TextField} label="Password" name="password" type="password" required autocomplete="new-password" />
-    </div>
-    <label class="check-row"><input type="checkbox" checked=${isAdmin} onChange=${(e) => setIsAdmin(e.currentTarget.checked)} /> Admin</label>
-    ${!isAdmin && html`<label class="check-row"><input type="checkbox" checked=${restrictLibs} onChange=${(e) => setRestrictLibs(e.currentTarget.checked)} /> Limit to specific libraries</label>`}
-    ${!isAdmin && restrictLibs && html`<div style="display:flex;flex-wrap:wrap;gap:10px 16px;padding-left:20px">
-      ${libraries.map((lib) => html`<label key=${lib.id} class="check-row"><input type="checkbox" checked=${allowedLibs.includes(lib.id)} onChange=${() => toggleLib(lib.id)} /> ${lib.name}</label>`)}
-    </div>`}
-    <div class="set-actions"><span class="set-spacer"></span>
-      <button type="submit" class="btn btn-primary" disabled=${Boolean(action.busy)}>Create user</button>
-    </div>
-    <${ActionResult} action=${action} />
-  </form>`;
-}
-
-function UsersSection({ me }) {
-  const { data: users, error } = useResource(R.users());
-  const { data: libraries } = useResource(R.libraries());
-  const [selected, setSelected] = useState(me.id);
-  if (error) return html`<${ErrorState} error=${error} />`;
-  if (!users) return html`<div class="set-loading"></div>`;
-  const libs = libraries || [];
-  const user = selected === "new" ? null : users.find((u) => Number(u.id) === Number(selected)) || users[0];
-  const saved = (isCurrent) => {
-    invalidate("settings:users");
-    if (isCurrent) invalidate("me");
-  };
-  return html`<div class="users-layout">
-    <aside class="user-list">
-      ${users.map((u) => html`<button type="button" key=${u.id} class=${cx("user-pick", user && Number(u.id) === Number(user.id) && "is-active")} onClick=${() => setSelected(u.id)}>
-        <${AvatarImage} user=${u} size=${36} />
-        <span><strong>${u.displayName || u.username}</strong><small>${[u.isAdmin ? "Admin" : u.restrictLibraries ? `${(u.allowedLibraries || []).length} libs` : "User", u.disabled && "Disabled", Number(u.id) === Number(me.id) && "You"].filter(Boolean).join(" · ")}</small></span>
-      </button>`)}
-      <button type="button" class=${cx("user-pick", "is-new", selected === "new" && "is-active")} onClick=${() => setSelected("new")}>+ New user</button>
-    </aside>
-    <div class="user-pane">
-      ${user
-        ? html`<${UserEditor} key=${`${user.id}:${user.avatar || ""}:${user.displayName || ""}:${user.isAdmin}:${user.disabled}:${Boolean(user.restrictLibraries)}:${(user.allowedLibraries || []).join(",")}`} user=${user} me=${me} libraries=${libs} onSaved=${saved} />`
-        : html`<${UserCreate} libraries=${libs} onCreated=${(created) => { invalidate("settings:users"); setSelected(created.id); }} />`}
-    </div>
-  </div>`;
-}
-
-// ---- App builds (admin) -------------------------------------------------------
-
-function AppUpload({ title, app }) {
-  const action = useAction();
-  const submit = (e) => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    action.run("upload", async () => {
-      const data = new FormData(form);
-      const file = data.get("apk");
-      if (!file?.name) return "Choose an APK first.";
-      const updated = await api(`/api/app/${app}/upload`, { method: "POST", body: data });
-      invalidate("settings:apps");
-      form.reset();
-      return `${title} ${updated.versionName} (${updated.versionCode}) uploaded.`;
-    });
-  };
-  return html`<details class="app-upload"><summary>Upload a new build</summary>
-    <form onSubmit=${submit}>
-      <label class="field"><span>APK file</span><input type="file" name="apk" required accept=".apk,application/vnd.android.package-archive" /></label>
-      <label class="field"><span>Release notes</span><textarea name="notes" rows="3" placeholder="What changed in this build"></textarea></label>
-      <details><summary>Version override</summary>
-        <div class="form-grid">
-          <${TextField} label="Version code" name="versionCode" type="number" min="1" placeholder="Read from APK" />
-          <${TextField} label="Version name" name="versionName" placeholder="Read from APK" />
-        </div>
-      </details>
-      <div class="set-actions"><span class="set-spacer"></span>
-        <button type="submit" class="btn btn-primary" disabled=${Boolean(action.busy)}>${action.busy ? "Uploading…" : `Upload ${title}`}</button>
-      </div>
-      <${ActionResult} action=${action} />
-    </form>
-  </details>`;
-}
-
-function AppsSection() {
-  const { data, error } = useResource(R.appUpdates());
-  if (error) return html`<${ErrorState} error=${error} />`;
-  if (!data) return html`<div class="set-loading"></div>`;
-  const row = (title, app, info) => {
-    const description = info?.configured
-      ? [`${info.versionName || "?"} (${info.versionCode || "?"})`, formatBytes(info.sizeBytes), info.error].filter(Boolean).join(" · ")
-      : info?.error || "No build uploaded yet.";
-    return html`<${Row} title=${title} description=${description} stacked><${AppUpload} title=${title} app=${app} /><//>`;
-  };
-  return html`<${Group} title="Android builds" description="Served to your devices as updates.">
-    ${row("Android TV", "tv", data.tv)}
-    ${row("Phone Companion", "companion", data.companion)}
-  <//>`;
-}
-
 // ---- Page ---------------------------------------------------------------------
 
 export function SettingsView({ section = "", user }) {
-  const available = SECTIONS.filter((s) => !s.admin || user?.isAdmin);
-  const current = available.find((s) => s.id === section) || available[0];
+  const current = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
   return html`<main class="page settings">
     <header class="page-head"><h1 class="display">Settings</h1></header>
     <div class="set-layout">
       <nav class="set-nav" aria-label="Settings sections">
-        ${available.map((s) => html`<${Link} key=${s.id} href=${paths.settings(s.id)} class=${cx("set-link", s.id === current.id && "is-active")} aria-current=${s.id === current.id ? "page" : undefined}>
+        ${SECTIONS.map((s) => html`<${Link} key=${s.id} href=${paths.settings(s.id)} class=${cx("set-link", s.id === current.id && "is-active")} aria-current=${s.id === current.id ? "page" : undefined}>
           <${Icon} name=${s.icon} size=${18} /> ${s.label}
         <//>`)}
       </nav>
@@ -873,9 +485,6 @@ export function SettingsView({ section = "", user }) {
         ${current.id === "home" && html`<${HomeLayoutSection} />`}
         ${current.id === "trakt" && html`<${TraktSection} />`}
         ${current.id === "hidden" && html`<${HiddenSection} />`}
-        ${current.id === "library" && html`<${LibrarySection} />`}
-        ${current.id === "users" && html`<${UsersSection} me=${user} />`}
-        ${current.id === "apps" && html`<${AppsSection} />`}
       </div>
     </div>
   </main>`;

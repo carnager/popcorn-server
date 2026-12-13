@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Cpu,
@@ -1256,16 +1256,76 @@ function UsersPanel({
   const [newAllowed, setNewAllowed] = useState<string[]>([]);
 
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [traktStatus, setTraktStatus] = useState<{ configured?: boolean; connected?: boolean; expiresAt?: string } | null>(null);
+  const [importingTrakt, setImportingTrakt] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!current) return;
+    if (!current) {
+      setTraktStatus(null);
+      return;
+    }
     setDisplayName(current.displayName || "");
     setPassword("");
     setIsAdmin(Boolean(current.isAdmin));
     setDisabled(Boolean(current.disabled));
     setRestrictLibs(Boolean(current.restrictLibraries));
     setAllowedLibs(current.allowedLibraries ? [...current.allowedLibraries] : libraries.map((l) => l.id));
+    setTraktStatus(null);
+    api<{ configured?: boolean; connected?: boolean; expiresAt?: string }>(`/api/users/${current.id}/trakt`)
+      .then((res) => setTraktStatus(res))
+      .catch(() => setTraktStatus(null));
   }, [current, libraries]);
+
+  const uploadAvatar = async (file: File) => {
+    if (!current) return;
+    setUploadingAvatar(true);
+    try {
+      const fd = new FormData();
+      fd.append("avatar", file);
+      await api(`/api/users/${current.id}/avatar`, { method: "POST", body: fd });
+      await onReload();
+      toast("Avatar updated", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const removeAvatar = async () => {
+    if (!current) return;
+    setUploadingAvatar(true);
+    try {
+      await api(`/api/users/${current.id}/avatar`, { method: "DELETE" });
+      await onReload();
+      toast("Avatar removed", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const importUserTrakt = async () => {
+    if (!current) return;
+    setImportingTrakt(true);
+    try {
+      const s = await api<{ itemsMarked?: number; moviesMatched?: number; episodesMatched?: number }>(
+        `/api/users/${current.id}/trakt/import-watched`,
+        { method: "POST" },
+      );
+      toast(
+        `Imported watched status (${s.itemsMarked || 0} marked · ${s.moviesMatched || 0} movies, ${s.episodesMatched || 0} episodes)`,
+        "ok",
+      );
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setImportingTrakt(false);
+    }
+  };
 
   const toggleLib = (list: string[], setter: (v: string[]) => void, id: string) => {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -1348,15 +1408,28 @@ function UsersPanel({
               type="button"
               onClick={() => setSelected(u.id)}
               className={cx(
-                "flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition-colors cursor-pointer",
+                "flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer",
                 selected === u.id ? "bg-accent-soft text-accent" : "text-ink hover:bg-surface-2",
               )}
             >
-              <div className="min-w-0">
-                <div className="text-xs font-semibold truncate">{u.displayName || u.username}</div>
-                <div className="text-[10px] text-ink-3 truncate">
-                  {u.username} · {u.isAdmin ? "Admin" : u.restrictLibraries ? `${u.allowedLibraries?.length || 0} libs` : "All libs"}
-                  {u.disabled ? " · Disabled" : ""}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-[11px] font-bold text-ink-2">
+                  {u.avatar ? (
+                    <img
+                      src={`/api/users/${u.id}/avatar?v=${encodeURIComponent(u.avatar)}`}
+                      alt=""
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    (u.displayName || u.username || "?").slice(0, 1).toUpperCase()
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">{u.displayName || u.username}</div>
+                  <div className="text-[10px] text-ink-3 truncate">
+                    {u.username} · {u.isAdmin ? "Admin" : u.restrictLibraries ? `${u.allowedLibraries?.length || 0} libs` : "All libs"}
+                    {u.disabled ? " · Disabled" : ""}
+                  </div>
                 </div>
               </div>
               {u.id === me.id && (
@@ -1453,10 +1526,49 @@ function UsersPanel({
             </>
           ) : current ? (
             <>
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-sm font-semibold text-ink">{current.displayName || current.username}</div>
-                  <div className="text-[11px] text-ink-3 font-mono">@{current.username}</div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-sm font-bold text-ink-2">
+                    {current.avatar ? (
+                      <img
+                        src={`/api/users/${current.id}/avatar?v=${encodeURIComponent(current.avatar)}`}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      (current.displayName || current.username || "?").slice(0, 1).toUpperCase()
+                    )}
+                  </span>
+                  <div>
+                    <div className="text-sm font-semibold text-ink">{current.displayName || current.username}</div>
+                    <div className="text-[11px] text-ink-3 font-mono">@{current.username}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    hidden
+                    accept="image/jpeg,image/png,image/gif,image/webp"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void uploadAvatar(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    loading={uploadingAvatar}
+                    onClick={() => avatarInputRef.current?.click()}
+                  >
+                    {current.avatar ? "Change avatar" : "Upload avatar"}
+                  </Button>
+                  {current.avatar && (
+                    <Button size="xs" variant="ghost" disabled={uploadingAvatar} onClick={() => void removeAvatar()}>
+                      Remove
+                    </Button>
+                  )}
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1548,6 +1660,27 @@ function UsersPanel({
                 )}
               </div>
 
+              {/* Per-user Trakt status */}
+              <div className="rounded-lg border border-line bg-panel p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-ink">Trakt</div>
+                  <div className="text-[11px] text-ink-3">
+                    {!traktStatus
+                      ? "Checking…"
+                      : !traktStatus.configured
+                        ? "Trakt is not configured on this server."
+                        : !traktStatus.connected
+                          ? "Not linked — users link their own account in Popcorn Settings → Trakt."
+                          : `Linked${traktStatus.expiresAt ? ` · valid until ${new Date(traktStatus.expiresAt).toLocaleDateString()}` : ""}`}
+                  </div>
+                </div>
+                {traktStatus?.connected && (
+                  <Button size="xs" variant="secondary" loading={importingTrakt} onClick={() => void importUserTrakt()}>
+                    Import watched
+                  </Button>
+                )}
+              </div>
+
               <div className="flex justify-end">
                 <Button size="sm" variant="primary" loading={saving} onClick={() => void saveUser()}>
                   <Save className="h-3.5 w-3.5" />
@@ -1601,6 +1734,8 @@ function AppBuildCard({
   const { toast } = useToast();
   const [file, setFile] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
+  const [versionCode, setVersionCode] = useState("");
+  const [versionName, setVersionName] = useState("");
   const [uploading, setUploading] = useState(false);
 
   const upload = async () => {
@@ -1613,9 +1748,13 @@ function AppBuildCard({
       const fd = new FormData();
       fd.append("apk", file);
       if (notes.trim()) fd.append("notes", notes.trim());
+      if (versionCode.trim()) fd.append("versionCode", versionCode.trim());
+      if (versionName.trim()) fd.append("versionName", versionName.trim());
       await api(`/api/app/${appKey}/upload`, { method: "POST", body: fd });
       setFile(null);
       setNotes("");
+      setVersionCode("");
+      setVersionName("");
       await onReload();
       toast(`Uploaded ${title} APK`, "ok");
     } catch (e) {
@@ -1671,6 +1810,25 @@ function AppBuildCard({
           placeholder="Release notes (optional)"
           className={inputCls}
         />
+        <details className="text-[11px] text-ink-3">
+          <summary className="cursor-pointer hover:text-ink-2">Version override (optional)</summary>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <input
+              type="number"
+              min={1}
+              value={versionCode}
+              onChange={(e) => setVersionCode(e.target.value)}
+              placeholder="Version code"
+              className={cx(inputCls, "font-mono")}
+            />
+            <input
+              value={versionName}
+              onChange={(e) => setVersionName(e.target.value)}
+              placeholder="Version name"
+              className={cx(inputCls, "font-mono")}
+            />
+          </div>
+        </details>
         <div className="flex justify-end">
           <Button size="xs" variant="primary" disabled={!file} loading={uploading} onClick={() => void upload()}>
             <Upload className="h-3 w-3" />

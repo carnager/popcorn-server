@@ -690,12 +690,6 @@ a.person:hover strong { color: var(--accent); }
   .chips-label { width: 100%; }
 }
 
-/* ---------- Settings folder inputs ---------- */
-.folder-list { display: grid; gap: 8px; padding: 12px 16px; }
-.folder-row { display: flex; gap: 8px; }
-.folder-row input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border-radius: var(--radius-s); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font: inherit; font-size: 14px; outline: 0; }
-.folder-row input:focus { border-color: var(--accent); }
-
 /* ---------- Player ---------- */
 .route-watch { background: #000; }
 .watch { position: fixed; inset: 0; z-index: 200; background: #000; color: #fff; overflow: hidden; user-select: none; }
