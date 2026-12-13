@@ -297,6 +297,50 @@ func downloadImageURL(ctx context.Context, raw string) ([]byte, error) {
 	return data, nil
 }
 
+func (s *Service) downloadWikidataPortrait(ctx context.Context, name string, tmdbPersonID int) ([]byte, error) {
+	wikiURL, err := s.lookupWikidataPortrait(ctx, name, tmdbPersonID)
+	if err != nil || wikiURL == "" {
+		return nil, err
+	}
+	return downloadImageURL(ctx, wikiURL)
+}
+
+type tmdbPersonInfo struct {
+	id      int
+	profile string
+}
+
+// tmdbCreditsByName fetches a title's TMDb credits (cached for 7 days) so
+// upkeep and manual actor fetches can resolve fresh TMDb profile_paths and
+// exact TMDb person IDs without re-querying TMDb on every run.
+func (s *Service) tmdbCreditsByName(ctx context.Context, kind string, tmdbID int) map[string]tmdbPersonInfo {
+	out := map[string]tmdbPersonInfo{}
+	if s.tmdb == nil || tmdbID <= 0 {
+		return out
+	}
+	var credits tmdbCredits
+	key := fmt.Sprintf("credits:%s:%d", kind, tmdbID)
+	err := s.cachedFor(ctx, key, 7, &credits, func() (any, error) {
+		var c tmdbCredits
+		path := fmt.Sprintf("/3/movie/%d/credits", tmdbID)
+		if kind == "tv" {
+			path = fmt.Sprintf("/3/tv/%d/credits", tmdbID)
+		}
+		err := s.tmdb.Get(ctx, path, nil, &c)
+		return c, err
+	})
+	if err != nil {
+		return out
+	}
+	for _, c := range credits.Cast {
+		k := foldName(c.Name)
+		if k != "" {
+			out[k] = tmdbPersonInfo{id: c.ID, profile: c.Profile}
+		}
+	}
+	return out
+}
+
 // FetchTitleActorPortraits actively looks up portraits for all missing cast
 // members of a title across TMDb credits, existing NFO thumb URLs, and
 // Wikidata/Wikimedia Commons, saving them into the shared actors directory.
@@ -310,31 +354,8 @@ func (s *Service) FetchTitleActorPortraits(ctx context.Context, titleID string) 
 		return 0, 0, nil
 	}
 
-	// Pull fresh TMDb credits when available so we get newly added TMDb photos
-	// AND exact TMDb person IDs for unambiguous Wikidata matching.
-	type tmdbPersonInfo struct {
-		id      int
-		profile string
-	}
-	byName := map[string]tmdbPersonInfo{}
-	if s.tmdb != nil {
-		tmdbID, _ := s.resolveTMDb(ctx, t)
-		if tmdbID > 0 {
-			var credits tmdbCredits
-			path := fmt.Sprintf("/3/movie/%d/credits", tmdbID)
-			if t.Kind == "tv" {
-				path = fmt.Sprintf("/3/tv/%d/credits", tmdbID)
-			}
-			if s.tmdb.Get(ctx, path, nil, &credits) == nil {
-				for _, c := range credits.Cast {
-					k := foldName(c.Name)
-					if k != "" {
-						byName[k] = tmdbPersonInfo{id: c.ID, profile: c.Profile}
-					}
-				}
-			}
-		}
-	}
+	tmdbID, _ := s.resolveTMDb(ctx, t)
+	byName := s.tmdbCreditsByName(ctx, t.Kind, tmdbID)
 
 	targetDir := s.sharedActorsDir()
 	if targetDir == "" {
@@ -342,10 +363,10 @@ func (s *Service) FetchTitleActorPortraits(ctx context.Context, titleID string) 
 	}
 
 	type work struct {
-		name         string
-		thumb        string
-		tmdbID       int
-		tmdbProfile  string
+		name        string
+		thumb       string
+		tmdbID      int
+		tmdbProfile string
 	}
 	var jobs []work
 	seen := map[string]bool{}
@@ -373,6 +394,11 @@ func (s *Service) FetchTitleActorPortraits(ctx context.Context, titleID string) 
 		return 0, 0, nil
 	}
 
+	wikiFetch := s.fetchWikidata
+	if wikiFetch == nil {
+		wikiFetch = s.downloadWikidataPortrait
+	}
+
 	var addedCount atomic.Int32
 	var wg sync.WaitGroup
 	limit := make(chan struct{}, 4)
@@ -396,10 +422,8 @@ func (s *Service) FetchTitleActorPortraits(ctx context.Context, titleID string) 
 				}
 			}
 			if len(data) == 0 {
-				if wikiURL, e := s.lookupWikidataPortrait(ctx, j.name, j.tmdbID); e == nil && wikiURL != "" {
-					if b, e := downloadImageURL(ctx, wikiURL); e == nil && len(b) > 0 {
-						data = b
-					}
+				if b, e := wikiFetch(ctx, j.name, j.tmdbID); e == nil && len(b) > 0 {
+					data = b
 				}
 			}
 			if len(data) == 0 {

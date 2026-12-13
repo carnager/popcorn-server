@@ -49,9 +49,14 @@ func (s *Service) saveLogo(ctx context.Context, dir string, logos []tmdbImage, o
 }
 
 // saveActors stores portraits in the shared actors directory (or per-title .actors
-// when no shared directory is configured), named the way the scanner looks them up.
+// when no shared directory is configured), falling back to Wikidata/Wikimedia
+// Commons when TMDb has no profile photo.
 func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, warnings *[]string) {
-	type job struct{ name, profile string }
+	type job struct {
+		name    string
+		id      int
+		profile string
+	}
 	var jobs []job
 	seen := map[string]bool{}
 	shared := s.sharedActorsDir()
@@ -60,14 +65,17 @@ func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, war
 			break
 		}
 		name := media.ActorImageFile(a.Name)
-		if a.Profile == "" || name == "" || seen[strings.ToLower(name)] {
+		if name == "" || seen[strings.ToLower(name)] {
+			continue
+		}
+		if a.Profile == "" && s.fetchWikidata == nil {
 			continue
 		}
 		seen[strings.ToLower(name)] = true
 		if shared != "" && media.FindActorThumb(a.Name, shared) != "" {
 			continue
 		}
-		jobs = append(jobs, job{a.Name, a.Profile})
+		jobs = append(jobs, job{a.Name, a.ID, a.Profile})
 	}
 	if len(jobs) == 0 {
 		return
@@ -90,13 +98,28 @@ func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, war
 		go func(j job) {
 			defer wg.Done()
 			defer func() { <-limit }()
-			data, err := s.fetchImage(ctx, actorImageSize+j.profile)
-			if err == nil {
-				if shared != "" {
-					_, err = writeActorPortrait(actors, j.name, data, false)
-				} else {
-					err = writeNew(filepath.Join(actors, media.ActorImageFile(j.name)), data)
+			var data []byte
+			var err error
+			if j.profile != "" {
+				data, err = s.fetchImage(ctx, actorImageSize+j.profile)
+			}
+			if len(data) == 0 && s.fetchWikidata != nil {
+				if wb, werr := s.fetchWikidata(ctx, j.name, j.id); werr == nil && len(wb) > 0 {
+					data, err = wb, nil
 				}
+			}
+			if len(data) == 0 {
+				if j.profile != "" && err != nil {
+					mu.Lock()
+					failed++
+					mu.Unlock()
+				}
+				return
+			}
+			if shared != "" {
+				_, err = writeActorPortrait(actors, j.name, data, false)
+			} else {
+				err = writeNew(filepath.Join(actors, media.ActorImageFile(j.name)), data)
 			}
 			if err != nil {
 				mu.Lock()

@@ -974,6 +974,10 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 				return StudioTitleDetail{}, err
 			}
 		}
+		if sec["cast"] && !t.flat {
+			var w []string
+			s.saveActors(ctx, t.dir, m.Credits, &w)
+		}
 	} else {
 		var m tmdbShow
 		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d", tmdbID), url.Values{"language": {"de-DE"}, "append_to_response": {"credits,content_ratings,external_ids"}}, &m); err != nil {
@@ -1041,6 +1045,10 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			if err := writeAtomicFile(t.nfo, []byte(doc)); err != nil {
 				return StudioTitleDetail{}, err
 			}
+		}
+		if sec["cast"] && !t.flat {
+			var w []string
+			s.saveActors(ctx, t.dir, m.Credits, &w)
 		}
 	}
 

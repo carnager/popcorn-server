@@ -119,8 +119,9 @@ type Options struct {
 	// Indexed reports whether the scanner has all these files yet.
 	Indexed func(ctx context.Context, paths []string) bool
 	// Probe and FetchImage default to ffprobe and TMDb's image server.
-	Probe      func(ctx context.Context, path string) (time.Duration, error)
-	FetchImage func(ctx context.Context, path string) ([]byte, error)
+	Probe         func(ctx context.Context, path string) (time.Duration, error)
+	FetchImage    func(ctx context.Context, path string) ([]byte, error)
+	FetchWikidata func(ctx context.Context, name string, tmdbPersonID int) ([]byte, error)
 	// FetchTheme returns a show's theme by TMDb id, nil if there is none.
 	FetchTheme func(ctx context.Context, tmdb int) ([]byte, error)
 	// FetchTrailer saves a movie's trailer to dest, reporting whether one existed.
@@ -152,8 +153,9 @@ type Service struct {
 
 	scanPaths   func(lib config.Library, paths []string)
 	indexed     func(ctx context.Context, paths []string) bool
-	probe       func(ctx context.Context, path string) (time.Duration, error)
-	fetchImage   func(ctx context.Context, path string) ([]byte, error)
+	probe         func(ctx context.Context, path string) (time.Duration, error)
+	fetchImage    func(ctx context.Context, path string) ([]byte, error)
+	fetchWikidata func(ctx context.Context, name string, tmdbPersonID int) ([]byte, error)
 	fetchTheme   func(ctx context.Context, tmdb int) ([]byte, error)
 	fetchTrailer func(ctx context.Context, tmdb int, dest string) (bool, error)
 	fetchFanart  func(ctx context.Context, kind string, id int) (fanartArt, error)
@@ -233,6 +235,10 @@ func New(ctx context.Context, opts Options) *Service {
 	}
 	if s.fetchImage == nil {
 		s.fetchImage = downloadImage
+	}
+	s.fetchWikidata = opts.FetchWikidata
+	if s.fetchWikidata == nil && opts.FetchImage == nil {
+		s.fetchWikidata = s.downloadWikidataPortrait
 	}
 	if s.fetchTheme == nil {
 		s.fetchTheme = s.downloadTheme

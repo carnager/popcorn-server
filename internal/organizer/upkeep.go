@@ -354,13 +354,19 @@ func (s *Service) missingActors(path, dir string) []actorRef {
 	var out []actorRef
 	seen := map[string]bool{}
 	dirs := s.actorSearchDirs(dir)
+	const maxAuditActors = 30
+	checked := 0
 	for _, a := range nfoActors(path) {
 		key := strings.ToLower(a.name)
-		if a.name == "" || a.thumb == "" || seen[key] || actorImageURL(a.thumb) == "" {
+		if a.name == "" || seen[key] || media.ActorImageFile(a.name) == "" {
 			continue
 		}
 		seen[key] = true
-		if media.ActorImageFile(a.name) != "" && media.FindActorThumb(a.name, dirs...) == "" {
+		checked++
+		if checked > maxAuditActors {
+			break
+		}
+		if media.FindActorThumb(a.name, dirs...) == "" {
 			out = append(out, a)
 		}
 	}
@@ -1341,7 +1347,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	resolvedID := 0
 	actorsAdded := 0
 	if m.Actors > 0 && !cur.flat {
-		actorsAdded = s.stageActors(ctx, dir, cur.actors)
+		actorsAdded = s.stageActors(ctx, dir, &cur, cur.actors)
 	}
 	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Trailer+m.Seasons+m.Stills > 0 {
 		id, reason := s.resolveTMDb(ctx, &cur)
@@ -1401,7 +1407,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	return added, expected, warnings, err
 }
 
-func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef) int {
+func (s *Service) stageActors(ctx context.Context, dir string, cur *upkeepTitle, actors []actorRef) int {
 	shared := s.sharedActorsDir()
 	target := shared
 	if target == "" {
@@ -1410,6 +1416,27 @@ func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		return 0
 	}
+
+	// Only fetch TMDb credits when at least one missing actor lacks a valid NFO thumb
+	// (or Wikidata fallback is active and benefits from exact TMDb person IDs).
+	var byName map[string]tmdbPersonInfo
+	if cur != nil && s.tmdb != nil {
+		needCredits := s.fetchWikidata != nil
+		if !needCredits {
+			for _, a := range actors {
+				if actorImageURL(a.thumb) == "" {
+					needCredits = true
+					break
+				}
+			}
+		}
+		if needCredits {
+			if tmdbID, _ := s.resolveTMDb(ctx, cur); tmdbID > 0 {
+				byName = s.tmdbCreditsByName(ctx, cur.Kind, tmdbID)
+			}
+		}
+	}
+
 	var added int
 	var addMu sync.Mutex
 	var wg sync.WaitGroup
@@ -1423,9 +1450,24 @@ func (s *Service) stageActors(ctx context.Context, dir string, actors []actorRef
 		go func(a actorRef) {
 			defer wg.Done()
 			defer func() { <-limit }()
-			link := actorImageURL(a.thumb)
-			data, err := s.fetchImage(ctx, link)
-			if err != nil {
+			var data []byte
+			info := byName[foldName(a.name)]
+			if link := actorImageURL(a.thumb); link != "" {
+				if b, err := s.fetchImage(ctx, link); err == nil && len(b) > 0 {
+					data = b
+				}
+			}
+			if len(data) == 0 && info.profile != "" {
+				if b, err := s.fetchImage(ctx, actorImageSize+info.profile); err == nil && len(b) > 0 {
+					data = b
+				}
+			}
+			if len(data) == 0 && s.fetchWikidata != nil {
+				if b, err := s.fetchWikidata(ctx, a.name, info.id); err == nil && len(b) > 0 {
+					data = b
+				}
+			}
+			if len(data) == 0 {
 				return
 			}
 			if shared != "" {
