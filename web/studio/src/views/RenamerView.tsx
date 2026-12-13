@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, Check, Eye, FolderEdit, Play, RotateCcw } from "lucide-react";
+import { AlertTriangle, Check, Eye, FolderEdit, Play, RotateCcw, Save } from "lucide-react";
 import { api } from "../lib/api";
 import { cx } from "../lib/format";
 import type {
@@ -43,6 +43,30 @@ export function RenamerView({
   const [preview, setPreview] = useState<StudioRenamePreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [savingTpl, setSavingTpl] = useState(false);
+
+  // Load saved renamer templates on mount.
+  useEffect(() => {
+    api<{ templates?: StudioRenameTemplates | null }>("/api/studio/rename/templates")
+      .then((res) => {
+        if (res.templates && res.templates.movieFolder) {
+          setTemplates({ ...DEFAULT_TEMPLATES, ...res.templates });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const saveTemplates = async () => {
+    setSavingTpl(true);
+    try {
+      await api("/api/studio/rename/templates", { method: "PUT", body: templates });
+      toast("Renamer templates saved as default", "ok");
+    } catch (e) {
+      toast(`Could not save templates: ${(e as Error).message}`, "error");
+    } finally {
+      setSavingTpl(false);
+    }
+  };
 
   // Invalidate any stale preview whenever templates, scope, or kind change.
   useEffect(() => {
@@ -131,6 +155,10 @@ export function RenamerView({
             </Button>
             <Button size="xs" variant="ghost" onClick={() => setTemplates(QUALITY_TEMPLATES)}>
               With Quality Tags
+            </Button>
+            <Button size="xs" variant="secondary" loading={savingTpl} onClick={() => void saveTemplates()}>
+              <Save className="h-3 w-3" />
+              Save default
             </Button>
           </div>
         </div>

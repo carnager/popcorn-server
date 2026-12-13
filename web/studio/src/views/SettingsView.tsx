@@ -1,0 +1,1652 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Cpu,
+  Folder,
+  FolderOpen,
+  HardDrive,
+  KeyRound,
+  Lock,
+  Plus,
+  RefreshCw,
+  Save,
+  Smartphone,
+  Trash2,
+  Upload,
+  Users,
+  XCircle,
+} from "lucide-react";
+import { api, q } from "../lib/api";
+import { cx, formatBytes } from "../lib/format";
+import type {
+  AdminLibrariesResponse,
+  AdminLibrary,
+  AdminSettings,
+  AppBuildInfo,
+  AppBuildsResponse,
+  BrowseResponse,
+  User,
+} from "../lib/types";
+import { Button, Pill } from "../components/ui";
+import { useToast } from "../components/Toast";
+
+type SettingsSection = "libraries" | "integrations" | "transcode" | "scanner" | "users" | "apps";
+
+const inputCls =
+  "h-8 w-full rounded-md border border-line-strong bg-panel px-2.5 text-xs text-ink outline-none focus:border-accent disabled:opacity-50";
+
+function EnvLockBadge({ locked }: { locked?: boolean }) {
+  if (!locked) return null;
+  return (
+    <span
+      title="Controlled by an environment variable — edit the service environment to change this."
+      className="inline-flex items-center gap-1 rounded border border-warn/35 bg-warn/10 px-1.5 py-0.5 text-[10px] font-medium text-warn"
+    >
+      <Lock className="h-2.5 w-2.5" />
+      Env
+    </span>
+  );
+}
+
+function TestResultChip({ result }: { result?: { ok: boolean; detail: string } }) {
+  if (!result) return null;
+  return (
+    <div
+      className={cx(
+        "mt-1.5 flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]",
+        result.ok
+          ? "border-ok/35 bg-ok/10 text-ok"
+          : "border-danger/35 bg-danger/10 text-danger",
+      )}
+    >
+      {result.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <XCircle className="h-3.5 w-3.5 shrink-0" />}
+      <span className="min-w-0 truncate" title={result.detail}>
+        {result.detail}
+      </span>
+    </div>
+  );
+}
+
+export function SettingsView({
+  me,
+  onLibrariesChanged,
+}: {
+  me: User;
+  onLibrariesChanged: () => void;
+}) {
+  const { toast } = useToast();
+  const [section, setSection] = useState<SettingsSection>("libraries");
+  const [settings, setSettings] = useState<AdminSettings | null>(null);
+  const [libsResp, setLibsResp] = useState<AdminLibrariesResponse | null>(null);
+  const [users, setUsers] = useState<User[]>([]);
+  const [apps, setApps] = useState<AppBuildsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [s, l, u, a] = await Promise.all([
+        api<AdminSettings>("/api/admin/settings"),
+        api<AdminLibrariesResponse>("/api/admin/libraries"),
+        api<User[]>("/api/users"),
+        api<AppBuildsResponse>("/api/app/updates"),
+      ]);
+      setSettings(s);
+      setLibsResp(l);
+      setUsers(u);
+      setApps(a);
+    } catch (e) {
+      toast(`Failed to load settings: ${(e as Error).message}`, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const sections: Array<{ id: SettingsSection; label: string; icon: React.ReactNode }> = [
+    { id: "libraries", label: "Libraries", icon: <HardDrive className="h-3.5 w-3.5" /> },
+    { id: "integrations", label: "Integrations", icon: <KeyRound className="h-3.5 w-3.5" /> },
+    { id: "transcode", label: "Transcoding & Tools", icon: <Cpu className="h-3.5 w-3.5" /> },
+    { id: "scanner", label: "Scanner", icon: <RefreshCw className="h-3.5 w-3.5" /> },
+    { id: "users", label: "Users & Access", icon: <Users className="h-3.5 w-3.5" /> },
+    { id: "apps", label: "App Builds", icon: <Smartphone className="h-3.5 w-3.5" /> },
+  ];
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      {/* Top sub-nav bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {sections.map((s) => (
+            <Pill key={s.id} active={section === s.id} onClick={() => setSection(s.id)}>
+              <span className="inline-flex items-center gap-1.5">
+                {s.icon}
+                {s.label}
+              </span>
+            </Pill>
+          ))}
+        </div>
+        <Button size="xs" variant="ghost" loading={loading} onClick={() => void loadAll()}>
+          <RefreshCw className="h-3 w-3" />
+          Refresh
+        </Button>
+      </div>
+
+      {/* Main settings scroll area */}
+      <div className="flex-1 overflow-y-auto p-5">
+        <div className="mx-auto max-w-4xl flex flex-col gap-5">
+          {section === "libraries" && (
+            <LibrariesPanel
+              data={libsResp}
+              onUpdated={(next) => {
+                setLibsResp(next);
+                onLibrariesChanged();
+              }}
+            />
+          )}
+          {section === "integrations" && settings && (
+            <IntegrationsPanel settings={settings} onUpdated={setSettings} />
+          )}
+          {section === "transcode" && settings && (
+            <TranscodePanel settings={settings} onUpdated={setSettings} />
+          )}
+          {section === "scanner" && settings && (
+            <ScannerPanel settings={settings} onUpdated={setSettings} />
+          )}
+          {section === "users" && (
+            <UsersPanel
+              me={me}
+              users={users}
+              libraries={libsResp?.libraries || []}
+              onReload={async () => {
+                const u = await api<User[]>("/api/users");
+                setUsers(u);
+              }}
+            />
+          )}
+          {section === "apps" && (
+            <AppsPanel
+              apps={apps}
+              onReload={async () => {
+                const a = await api<AppBuildsResponse>("/api/app/updates");
+                setApps(a);
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* =========================== 1. Libraries =========================== */
+
+function LibrariesPanel({
+  data,
+  onUpdated,
+}: {
+  data: AdminLibrariesResponse | null;
+  onUpdated: (next: AdminLibrariesResponse) => void;
+}) {
+  const { toast } = useToast();
+  const [name, setName] = useState("");
+  const [id, setId] = useState("");
+  const [type, setType] = useState<"movies" | "tv">("movies");
+  const [path, setPath] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState(false);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({ name: "", path: "", type: "movies" });
+
+  // Folder browser
+  const [browseTarget, setBrowseTarget] = useState<"new" | "edit" | null>(null);
+  const [browseData, setBrowseData] = useState<BrowseResponse | null>(null);
+  const [browsing, setBrowsing] = useState(false);
+
+  const openBrowser = async (target: "new" | "edit", startPath = "") => {
+    setBrowseTarget(target);
+    setBrowsing(true);
+    try {
+      const res = await api<BrowseResponse>(q("/api/inbox/browse", { path: startPath || undefined }));
+      setBrowseData(res);
+    } catch (e) {
+      toast(`Could not browse server: ${(e as Error).message}`, "error");
+      setBrowseTarget(null);
+    } finally {
+      setBrowsing(false);
+    }
+  };
+
+  const addLibrary = async () => {
+    if (!name.trim() || !path.trim()) {
+      toast("Library name and folder path are required", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const next = await api<AdminLibrariesResponse>("/api/admin/libraries", {
+        method: "POST",
+        body: { id: id.trim(), name: name.trim(), type, path: path.trim() },
+      });
+      onUpdated(next);
+      setName("");
+      setId("");
+      setPath("");
+      toast("Library added — run a scan to index its files", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveEdit = async (libId: string) => {
+    setSaving(true);
+    try {
+      const next = await api<AdminLibrariesResponse>(`/api/admin/libraries/${encodeURIComponent(libId)}`, {
+        method: "PUT",
+        body: editForm,
+      });
+      onUpdated(next);
+      setEditingId(null);
+      toast("Library updated", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeLibrary = async (lib: AdminLibrary) => {
+    const ok = window.confirm(
+      `Remove library "${lib.name}" from Popcorn?\n\nYour media files on disk are NEVER deleted.`,
+    );
+    if (!ok) return;
+    const purge = lib.itemCount > 0 && window.confirm(`Also remove its ${lib.itemCount.toLocaleString()} indexed entries from Popcorn's database?`);
+    setSaving(true);
+    try {
+      const next = await api<AdminLibrariesResponse>(
+        `/api/admin/libraries/${encodeURIComponent(lib.id)}${purge ? "?purge=1" : ""}`,
+        { method: "DELETE" },
+      );
+      onUpdated(next);
+      toast(`Removed "${lib.name}"`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const triggerScan = async () => {
+    setScanning(true);
+    try {
+      await api("/api/scan", { method: "POST" });
+      toast("Library scan started", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const libs = data?.libraries || [];
+  const locked = Boolean(data?.lockedByEnv);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
+            Media Libraries
+            <EnvLockBadge locked={locked} />
+          </h2>
+          <p className="text-xs text-ink-3">
+            Changes apply immediately across Popcorn, Popcorn Studio, and the background scanner.
+          </p>
+        </div>
+        <Button size="sm" variant="secondary" loading={scanning} onClick={() => void triggerScan()}>
+          <RefreshCw className="h-3.5 w-3.5" />
+          Scan all libraries
+        </Button>
+      </div>
+
+      {/* Existing libraries */}
+      <div className="rounded-xl border border-line bg-surface divide-y divide-line overflow-hidden">
+        {libs.length === 0 ? (
+          <div className="p-6 text-center text-xs text-ink-3">No libraries configured yet. Add one below.</div>
+        ) : (
+          libs.map((lib) => {
+            const isEditing = editingId === lib.id;
+            return (
+              <div key={lib.id} className="p-3.5 flex flex-col gap-2.5">
+                {isEditing ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                    <label className="sm:col-span-3 flex flex-col gap-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Name</span>
+                      <input
+                        value={editForm.name}
+                        onChange={(e) => setEditForm((p) => ({ ...p, name: e.target.value }))}
+                        className={inputCls}
+                      />
+                    </label>
+                    <label className="sm:col-span-2 flex flex-col gap-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
+                      <select
+                        value={editForm.type}
+                        onChange={(e) => setEditForm((p) => ({ ...p, type: e.target.value }))}
+                        className={inputCls}
+                      >
+                        <option value="movies">Movies</option>
+                        <option value="tv">TV Shows</option>
+                      </select>
+                    </label>
+                    <label className="sm:col-span-5 flex flex-col gap-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Folder path</span>
+                      <div className="flex gap-1.5">
+                        <input
+                          value={editForm.path}
+                          onChange={(e) => setEditForm((p) => ({ ...p, path: e.target.value }))}
+                          className={cx(inputCls, "font-mono")}
+                        />
+                        <Button size="xs" variant="secondary" onClick={() => void openBrowser("edit", editForm.path)}>
+                          <FolderOpen className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </label>
+                    <div className="sm:col-span-2 flex items-center justify-end gap-1.5">
+                      <Button size="xs" variant="ghost" onClick={() => setEditingId(null)}>
+                        Cancel
+                      </Button>
+                      <Button size="xs" variant="primary" loading={saving} onClick={() => void saveEdit(lib.id)}>
+                        Save
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-sm text-ink">{lib.name}</span>
+                        <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-2">
+                          {lib.type === "tv" ? "TV Shows" : "Movies"}
+                        </span>
+                        <span className="font-mono text-[10px] text-ink-3">id: {lib.id}</span>
+                        <span
+                          className={cx(
+                            "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                            lib.exists ? "bg-ok/12 text-ok" : "bg-danger/15 text-danger",
+                          )}
+                        >
+                          {lib.exists ? "Online" : "Path not found"}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+                        <span className="font-mono truncate">{lib.path}</span>
+                        <span>·</span>
+                        <span className="tabular-nums">{lib.itemCount.toLocaleString()} indexed files</span>
+                      </div>
+                    </div>
+                    {!locked && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          size="xs"
+                          variant="secondary"
+                          onClick={() => {
+                            setEditingId(lib.id);
+                            setEditForm({ name: lib.name, path: lib.path, type: lib.type });
+                          }}
+                        >
+                          Edit
+                        </Button>
+                        <Button size="xs" variant="danger" onClick={() => void removeLibrary(lib)}>
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Add Library Card */}
+      {!locked && (
+        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+          <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+            <Plus className="h-3.5 w-3.5 text-accent" />
+            Add Library
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+            <label className="sm:col-span-3 flex flex-col gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Kids Movies"
+                className={inputCls}
+              />
+            </label>
+            <label className="sm:col-span-2 flex flex-col gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">ID (optional)</span>
+              <input
+                value={id}
+                onChange={(e) => setId(e.target.value)}
+                placeholder="auto"
+                className={cx(inputCls, "font-mono")}
+              />
+            </label>
+            <label className="sm:col-span-2 flex flex-col gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Type</span>
+              <select
+                value={type}
+                onChange={(e) => setType(e.target.value as "movies" | "tv")}
+                className={inputCls}
+              >
+                <option value="movies">Movies</option>
+                <option value="tv">TV Shows</option>
+              </select>
+            </label>
+            <label className="sm:col-span-5 flex flex-col gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Server Folder Path</span>
+              <div className="flex gap-1.5">
+                <input
+                  value={path}
+                  onChange={(e) => setPath(e.target.value)}
+                  placeholder="/mnt/nas/Videos/Kids"
+                  className={cx(inputCls, "font-mono")}
+                />
+                <Button size="xs" variant="secondary" onClick={() => void openBrowser("new", path)}>
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Browse
+                </Button>
+              </div>
+            </label>
+          </div>
+          <div className="flex justify-end">
+            <Button size="sm" variant="primary" loading={saving} onClick={() => void addLibrary()}>
+              <Plus className="h-3.5 w-3.5" />
+              Add Library
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Inline Folder Browser modal */}
+      {browseTarget && browseData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-xl rounded-xl border border-line-strong bg-surface shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
+            <div className="flex items-center justify-between border-b border-line bg-panel px-4 py-2.5">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-ink">Choose server folder</div>
+                <div className="font-mono text-[11px] text-ink-3 truncate">{browseData.path}</div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {browseData.parent && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    loading={browsing}
+                    onClick={() => void openBrowser(browseTarget, browseData.parent!)}
+                  >
+                    Up
+                  </Button>
+                )}
+                <Button
+                  size="xs"
+                  variant="primary"
+                  onClick={() => {
+                    if (browseTarget === "new") setPath(browseData.path);
+                    else setEditForm((p) => ({ ...p, path: browseData.path }));
+                    setBrowseTarget(null);
+                  }}
+                >
+                  Use this folder
+                </Button>
+                <Button size="xs" variant="ghost" onClick={() => setBrowseTarget(null)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+            <div className="overflow-y-auto divide-y divide-line p-1">
+              {browseData.entries
+                .filter((e) => e.dir)
+                .map((e) => (
+                  <button
+                    key={e.path}
+                    type="button"
+                    onClick={() => void openBrowser(browseTarget, e.path)}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-ink hover:bg-surface-2 cursor-pointer"
+                  >
+                    <Folder className="h-3.5 w-3.5 text-accent shrink-0" />
+                    <span className="truncate">{e.name}</span>
+                  </button>
+                ))}
+              {browseData.entries.filter((e) => e.dir).length === 0 && (
+                <div className="p-4 text-center text-xs text-ink-3">No subfolders here.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* =========================== 2. Integrations =========================== */
+
+function IntegrationsPanel({
+  settings,
+  onUpdated,
+}: {
+  settings: AdminSettings;
+  onUpdated: (next: AdminSettings) => void;
+}) {
+  const { toast } = useToast();
+  const [tmdbApiKey, setTmdbApiKey] = useState("");
+  const [tmdbReadToken, setTmdbReadToken] = useState("");
+  const [fanartApiKey, setFanartApiKey] = useState("");
+  const [omdbApiKey, setOmdbApiKey] = useState("");
+  const [traktClientId, setTraktClientId] = useState(settings.integrations.traktClientId);
+  const [traktClientSecret, setTraktClientSecret] = useState("");
+  const [traktApiUrl, setTraktApiUrl] = useState(settings.integrations.traktApiUrl);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState<string>("");
+  const [results, setResults] = useState<Record<string, { ok: boolean; detail: string }>>({});
+
+  useEffect(() => {
+    setTraktClientId(settings.integrations.traktClientId);
+    setTraktApiUrl(settings.integrations.traktApiUrl);
+  }, [settings]);
+
+  const save = async (extra: Record<string, unknown> = {}) => {
+    setSaving(true);
+    try {
+      const next = await api<AdminSettings>("/api/admin/settings", {
+        method: "PUT",
+        body: {
+          integrations: {
+            ...(tmdbApiKey.trim() ? { tmdbApiKey: tmdbApiKey.trim() } : {}),
+            ...(tmdbReadToken.trim() ? { tmdbReadAccessToken: tmdbReadToken.trim() } : {}),
+            ...(fanartApiKey.trim() ? { fanartApiKey: fanartApiKey.trim() } : {}),
+            ...(omdbApiKey.trim() ? { omdbApiKey: omdbApiKey.trim() } : {}),
+            traktClientId: traktClientId.trim(),
+            ...(traktClientSecret.trim() ? { traktClientSecret: traktClientSecret.trim() } : {}),
+            traktApiUrl: traktApiUrl.trim(),
+            ...extra,
+          },
+        },
+      });
+      onUpdated(next);
+      setTmdbApiKey("");
+      setTmdbReadToken("");
+      setFanartApiKey("");
+      setOmdbApiKey("");
+      setTraktClientSecret("");
+      toast("Integration keys saved and applied live", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const test = async (target: string, value?: string, token?: string) => {
+    setTesting(target);
+    try {
+      const res = await api<{ ok: boolean; detail: string }>("/api/admin/settings/test", {
+        method: "POST",
+        body: { target, value: value?.trim() || "", token: token?.trim() || "" },
+      });
+      setResults((p) => ({ ...p, [target]: res }));
+    } catch (e) {
+      setResults((p) => ({ ...p, [target]: { ok: false, detail: (e as Error).message } }));
+    } finally {
+      setTesting("");
+    }
+  };
+
+  const locked = settings.lockedByEnv || {};
+  const integ = settings.integrations;
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <h2 className="font-display text-base font-bold text-ink">Metadata & Trakt Integrations</h2>
+        <p className="text-xs text-ink-3">
+          Secret keys are stored masked. Leave a key blank to keep the current saved value.
+        </p>
+      </div>
+
+      {/* TMDb */}
+      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-xs font-semibold text-ink">The Movie Database (TMDb)</div>
+            <div className="text-[11px] text-ink-3">
+              Powers metadata scraping, artwork picker, trailer lookup, cast, and recommendations.
+            </div>
+          </div>
+          <Button
+            size="xs"
+            variant="secondary"
+            loading={testing === "tmdb"}
+            onClick={() => void test("tmdb", tmdbApiKey, tmdbReadToken)}
+          >
+            Test TMDb
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                API Key (v3)
+                <EnvLockBadge locked={locked.tmdbApiKey} />
+              </span>
+              {integ.tmdbApiKeySet && !locked.tmdbApiKey && (
+                <button
+                  type="button"
+                  onClick={() => void save({ clearTmdbApiKey: true })}
+                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <input
+              type="password"
+              disabled={locked.tmdbApiKey}
+              value={tmdbApiKey}
+              onChange={(e) => setTmdbApiKey(e.target.value)}
+              placeholder={integ.tmdbApiKeySet ? `Configured (${integ.tmdbApiKeyPreview})` : "Paste v3 API key"}
+              className={cx(inputCls, "font-mono")}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                Read Access Token (v4 Bearer)
+                <EnvLockBadge locked={locked.tmdbReadAccessToken} />
+              </span>
+              {integ.tmdbReadAccessTokenSet && !locked.tmdbReadAccessToken && (
+                <button
+                  type="button"
+                  onClick={() => void save({ clearTmdbReadAccessToken: true })}
+                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+            <input
+              type="password"
+              disabled={locked.tmdbReadAccessToken}
+              value={tmdbReadToken}
+              onChange={(e) => setTmdbReadToken(e.target.value)}
+              placeholder={
+                integ.tmdbReadAccessTokenSet
+                  ? `Configured (${integ.tmdbReadAccessTokenPreview})`
+                  : "Optional v4 Read Access Token"
+              }
+              className={cx(inputCls, "font-mono")}
+            />
+          </div>
+        </div>
+        <TestResultChip result={results.tmdb} />
+      </div>
+
+      {/* Fanart & OMDb */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
+              Fanart.tv
+              <EnvLockBadge locked={locked.fanartApiKey} />
+            </span>
+            <div className="flex items-center gap-2">
+              {integ.fanartApiKeySet && !locked.fanartApiKey && (
+                <button
+                  type="button"
+                  onClick={() => void save({ clearFanartApiKey: true })}
+                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <Button
+                size="xs"
+                variant="secondary"
+                loading={testing === "fanart"}
+                onClick={() => void test("fanart", fanartApiKey)}
+              >
+                Test
+              </Button>
+            </div>
+          </div>
+          <p className="text-[11px] text-ink-3">HD clearlogos, clearart, and fallback posters/backdrops.</p>
+          <input
+            type="password"
+            disabled={locked.fanartApiKey}
+            value={fanartApiKey}
+            onChange={(e) => setFanartApiKey(e.target.value)}
+            placeholder={integ.fanartApiKeySet ? `Configured (${integ.fanartApiKeyPreview})` : "Paste Fanart.tv API key"}
+            className={cx(inputCls, "font-mono")}
+          />
+          <TestResultChip result={results.fanart} />
+        </div>
+
+        <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
+              OMDb
+              <EnvLockBadge locked={locked.omdbApiKey} />
+            </span>
+            <div className="flex items-center gap-2">
+              {integ.omdbApiKeySet && !locked.omdbApiKey && (
+                <button
+                  type="button"
+                  onClick={() => void save({ clearOmdbApiKey: true })}
+                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <Button
+                size="xs"
+                variant="secondary"
+                loading={testing === "omdb"}
+                onClick={() => void test("omdb", omdbApiKey)}
+              >
+                Test
+              </Button>
+            </div>
+          </div>
+          <p className="text-[11px] text-ink-3">Rotten Tomatoes and Metacritic scores on detail pages.</p>
+          <input
+            type="password"
+            disabled={locked.omdbApiKey}
+            value={omdbApiKey}
+            onChange={(e) => setOmdbApiKey(e.target.value)}
+            placeholder={integ.omdbApiKeySet ? `Configured (${integ.omdbApiKeyPreview})` : "Paste OMDb API key"}
+            className={cx(inputCls, "font-mono")}
+          />
+          <TestResultChip result={results.omdb} />
+        </div>
+      </div>
+
+      {/* Trakt */}
+      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+        <div>
+          <div className="text-xs font-semibold text-ink">Trakt App Credentials</div>
+          <div className="text-[11px] text-ink-3">
+            Popcorn ships with built-in Trakt credentials; override only if you register your own Trakt OAuth app.
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              Client ID
+              <EnvLockBadge locked={locked.traktClientId} />
+            </span>
+            <input
+              disabled={locked.traktClientId}
+              value={traktClientId}
+              onChange={(e) => setTraktClientId(e.target.value)}
+              className={cx(inputCls, "font-mono")}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              Client Secret
+              <EnvLockBadge locked={locked.traktClientSecret} />
+            </span>
+            <input
+              type="password"
+              disabled={locked.traktClientSecret}
+              value={traktClientSecret}
+              onChange={(e) => setTraktClientSecret(e.target.value)}
+              placeholder={integ.traktClientSecretSet ? `Configured (${integ.traktClientSecretPreview})` : "Client secret"}
+              className={cx(inputCls, "font-mono")}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              API URL
+              <EnvLockBadge locked={locked.traktApiUrl} />
+            </span>
+            <input
+              disabled={locked.traktApiUrl}
+              value={traktApiUrl}
+              onChange={(e) => setTraktApiUrl(e.target.value)}
+              className={cx(inputCls, "font-mono")}
+            />
+          </label>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <Button size="sm" variant="primary" loading={saving} onClick={() => void save()}>
+          <Save className="h-3.5 w-3.5" />
+          Save Integrations
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* =========================== 3. Transcoding & Tools =========================== */
+
+function TranscodePanel({
+  settings,
+  onUpdated,
+}: {
+  settings: AdminSettings;
+  onUpdated: (next: AdminSettings) => void;
+}) {
+  const { toast } = useToast();
+  const [hwAccel, setHwAccel] = useState(settings.transcode.hwAccel);
+  const [hwDevice, setHwDevice] = useState(settings.transcode.hwDevice);
+  const [ffmpegPath, setFfmpegPath] = useState(settings.transcode.ffmpegPath);
+  const [ffprobePath, setFfprobePath] = useState(settings.transcode.ffprobePath);
+  const [ytDlpPath, setYtDlpPath] = useState(settings.transcode.ytDlpPath);
+  const [logLevel, setLogLevel] = useState(settings.logLevel);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState("");
+  const [results, setResults] = useState<Record<string, { ok: boolean; detail: string }>>({});
+
+  useEffect(() => {
+    setHwAccel(settings.transcode.hwAccel);
+    setHwDevice(settings.transcode.hwDevice);
+    setFfmpegPath(settings.transcode.ffmpegPath);
+    setFfprobePath(settings.transcode.ffprobePath);
+    setYtDlpPath(settings.transcode.ytDlpPath);
+    setLogLevel(settings.logLevel);
+  }, [settings]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const next = await api<AdminSettings>("/api/admin/settings", {
+        method: "PUT",
+        body: {
+          logLevel,
+          transcode: { hwAccel, hwDevice, ffmpegPath, ffprobePath, ytDlpPath },
+        },
+      });
+      onUpdated(next);
+      toast("Transcoding & tool settings saved", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const test = async (target: string, value: string) => {
+    setTesting(target);
+    try {
+      const res = await api<{ ok: boolean; detail: string }>("/api/admin/settings/test", {
+        method: "POST",
+        body: { target, value },
+      });
+      setResults((p) => ({ ...p, [target]: res }));
+    } catch (e) {
+      setResults((p) => ({ ...p, [target]: { ok: false, detail: (e as Error).message } }));
+    } finally {
+      setTesting("");
+    }
+  };
+
+  const locked = settings.lockedByEnv || {};
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <h2 className="font-display text-base font-bold text-ink">Transcoding, Tools & Logging</h2>
+        <p className="text-xs text-ink-3">Applied live to new transcodes, media probes, trailer/theme downloads, and logs.</p>
+      </div>
+
+      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              Hardware Acceleration
+              <EnvLockBadge locked={locked.hwAccel} />
+            </span>
+            <select
+              disabled={locked.hwAccel}
+              value={hwAccel}
+              onChange={(e) => setHwAccel(e.target.value)}
+              className={inputCls}
+            >
+              <option value="auto">Auto</option>
+              <option value="vaapi">VAAPI (Intel / AMD Linux)</option>
+              <option value="qsv">Intel Quick Sync (QSV)</option>
+              <option value="nvenc">NVIDIA NVENC</option>
+              <option value="videotoolbox">Apple VideoToolbox</option>
+              <option value="none">Software only (CPU)</option>
+            </select>
+          </label>
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              GPU Render Device
+              <EnvLockBadge locked={locked.hwDevice} />
+            </span>
+            <div className="flex gap-1.5">
+              <input
+                disabled={locked.hwDevice}
+                value={hwDevice}
+                onChange={(e) => setHwDevice(e.target.value)}
+                className={cx(inputCls, "font-mono")}
+              />
+              <Button
+                size="xs"
+                variant="secondary"
+                loading={testing === "hwDevice"}
+                onClick={() => void test("hwDevice", hwDevice)}
+              >
+                Test
+              </Button>
+            </div>
+            <TestResultChip result={results.hwDevice} />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-line">
+          {(
+            [
+              ["ffmpeg", "ffmpegPath", "FFmpeg Binary", ffmpegPath, setFfmpegPath],
+              ["ffprobe", "ffprobePath", "FFprobe Binary", ffprobePath, setFfprobePath],
+              ["ytdlp", "ytDlpPath", "yt-dlp Binary", ytDlpPath, setYtDlpPath],
+            ] as const
+          ).map(([target, envKey, label, val, setter]) => (
+            <div key={target} className="flex flex-col gap-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                {label}
+                <EnvLockBadge locked={locked[envKey]} />
+              </span>
+              <div className="flex gap-1.5">
+                <input
+                  disabled={locked[envKey]}
+                  value={val}
+                  onChange={(e) => setter(e.target.value)}
+                  className={cx(inputCls, "font-mono")}
+                />
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  loading={testing === target}
+                  onClick={() => void test(target, val)}
+                >
+                  Test
+                </Button>
+              </div>
+              <TestResultChip result={results[target]} />
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-line">
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              Server Log Level (live)
+              <EnvLockBadge locked={locked.logLevel} />
+            </span>
+            <select
+              disabled={locked.logLevel}
+              value={logLevel}
+              onChange={(e) => setLogLevel(e.target.value)}
+              className={inputCls}
+            >
+              <option value="debug">debug</option>
+              <option value="info">info</option>
+              <option value="warn">warn</option>
+              <option value="error">error</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      {/* Bootstrap read-only info */}
+      <div className="rounded-xl border border-line bg-panel p-3.5 text-[11px] text-ink-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-ink-3">Listen Address</div>
+          <div className="font-mono text-ink-2 mt-0.5">{settings.listen}</div>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-ink-3">SQLite Database</div>
+          <div className="font-mono text-ink-2 mt-0.5 truncate" title={settings.databasePath}>
+            {settings.databasePath}
+          </div>
+        </div>
+        <div>
+          <div className="text-[10px] uppercase tracking-wider text-ink-3">Config File</div>
+          <div className="font-mono text-ink-2 mt-0.5 truncate" title={settings.configPath || "None"}>
+            {settings.configPath || "Environment / defaults only"}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <Button size="sm" variant="primary" loading={saving} onClick={() => void save()}>
+          <Save className="h-3.5 w-3.5" />
+          Save Transcoding & Tools
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* =========================== 4. Scanner =========================== */
+
+function ScannerPanel({
+  settings,
+  onUpdated,
+}: {
+  settings: AdminSettings;
+  onUpdated: (next: AdminSettings) => void;
+}) {
+  const { toast } = useToast();
+  const [scanOnStart, setScanOnStart] = useState(settings.scanner.scanOnStart);
+  const [autoScan, setAutoScan] = useState(settings.scanner.autoScan);
+  const [autoScanInterval, setAutoScanInterval] = useState(settings.scanner.autoScanInterval);
+  const [reconcileInterval, setReconcileInterval] = useState(settings.scanner.reconcileInterval);
+  const [scanTimeout, setScanTimeout] = useState(settings.scanner.scanTimeout);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setScanOnStart(settings.scanner.scanOnStart);
+    setAutoScan(settings.scanner.autoScan);
+    setAutoScanInterval(settings.scanner.autoScanInterval);
+    setReconcileInterval(settings.scanner.reconcileInterval);
+    setScanTimeout(settings.scanner.scanTimeout);
+  }, [settings]);
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const next = await api<AdminSettings>("/api/admin/settings", {
+        method: "PUT",
+        body: {
+          scanner: { scanOnStart, autoScan, autoScanInterval, reconcileInterval, scanTimeout },
+        },
+      });
+      onUpdated(next);
+      toast("Scanner schedule updated live", "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const locked = settings.lockedByEnv || {};
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <h2 className="font-display text-base font-bold text-ink">Library Scanner Schedule</h2>
+        <p className="text-xs text-ink-3">
+          Changes reload the background scanner loop immediately without restarting popcornd.
+        </p>
+      </div>
+
+      <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-4">
+        <div className="flex flex-col gap-3">
+          <label className="flex items-start gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={locked.scanOnStart}
+              checked={scanOnStart}
+              onChange={(e) => setScanOnStart(e.target.checked)}
+              className="mt-0.5 accent-accent"
+            />
+            <div>
+              <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                Full scan on server startup
+                <EnvLockBadge locked={locked.scanOnStart} />
+              </div>
+              <div className="text-[11px] text-ink-3">
+                Walk all libraries when popcornd boots. Turn off if you use popcorn-watch or Studio Inbox.
+              </div>
+            </div>
+          </label>
+
+          <label className="flex items-start gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              disabled={locked.autoScan}
+              checked={autoScan}
+              onChange={(e) => setAutoScan(e.target.checked)}
+              className="mt-0.5 accent-accent"
+            />
+            <div>
+              <div className="text-xs font-semibold text-ink flex items-center gap-1.5">
+                Periodic auto-scan
+                <EnvLockBadge locked={locked.autoScan} />
+              </div>
+              <div className="text-[11px] text-ink-3">
+                Check library folders for modified directories at the interval below.
+              </div>
+            </div>
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-line">
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              Auto-scan Interval
+              <EnvLockBadge locked={locked.autoScanInterval} />
+            </span>
+            <input
+              disabled={locked.autoScanInterval}
+              value={autoScanInterval}
+              onChange={(e) => setAutoScanInterval(e.target.value)}
+              placeholder="e.g. 15m or 6h"
+              className={cx(inputCls, "font-mono")}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              Reconciliation Sweep (when auto-scan off)
+              <EnvLockBadge locked={locked.reconcileInterval} />
+            </span>
+            <input
+              disabled={locked.reconcileInterval}
+              value={reconcileInterval}
+              onChange={(e) => setReconcileInterval(e.target.value)}
+              placeholder="e.g. 1h (0s to disable)"
+              className={cx(inputCls, "font-mono")}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              Scan Timeout
+              <EnvLockBadge locked={locked.scanTimeout} />
+            </span>
+            <input
+              disabled={locked.scanTimeout}
+              value={scanTimeout}
+              onChange={(e) => setScanTimeout(e.target.value)}
+              placeholder="e.g. 30m"
+              className={cx(inputCls, "font-mono")}
+            />
+          </label>
+        </div>
+      </div>
+
+      <div className="flex justify-end">
+        <Button size="sm" variant="primary" loading={saving} onClick={() => void save()}>
+          <Save className="h-3.5 w-3.5" />
+          Save Scanner Settings
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/* =========================== 5. Users & Library Access =========================== */
+
+function UsersPanel({
+  me,
+  users,
+  libraries,
+  onReload,
+}: {
+  me: User;
+  users: User[];
+  libraries: AdminLibrary[];
+  onReload: () => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const [selected, setSelected] = useState<number | "new">(me.id);
+  const current = selected === "new" ? null : users.find((u) => u.id === selected) || users[0] || null;
+
+  // Edit user state
+  const [displayName, setDisplayName] = useState("");
+  const [password, setPassword] = useState("");
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [disabled, setDisabled] = useState(false);
+  const [restrictLibs, setRestrictLibs] = useState(false);
+  const [allowedLibs, setAllowedLibs] = useState<string[]>([]);
+
+  // New user state
+  const [newUsername, setNewUsername] = useState("");
+  const [newDisplay, setNewDisplay] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newIsAdmin, setNewIsAdmin] = useState(false);
+  const [newRestrict, setNewRestrict] = useState(false);
+  const [newAllowed, setNewAllowed] = useState<string[]>([]);
+
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!current) return;
+    setDisplayName(current.displayName || "");
+    setPassword("");
+    setIsAdmin(Boolean(current.isAdmin));
+    setDisabled(Boolean(current.disabled));
+    setRestrictLibs(Boolean(current.restrictLibraries));
+    setAllowedLibs(current.allowedLibraries ? [...current.allowedLibraries] : libraries.map((l) => l.id));
+  }, [current, libraries]);
+
+  const toggleLib = (list: string[], setter: (v: string[]) => void, id: string) => {
+    setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  };
+
+  const saveUser = async () => {
+    if (!current) return;
+    setSaving(true);
+    try {
+      await api(`/api/users/${current.id}`, {
+        method: "PUT",
+        body: {
+          displayName,
+          password,
+          isAdmin,
+          disabled: current.id === me.id ? false : disabled,
+          restrictLibraries: isAdmin ? false : restrictLibs,
+          allowedLibraries: isAdmin || !restrictLibs ? [] : allowedLibs,
+        },
+      });
+      setPassword("");
+      await onReload();
+      toast(`Saved ${current.username}`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createUser = async () => {
+    if (!newUsername.trim() || newPassword.length < 6) {
+      toast("Username and password (min 6 chars) are required", "error");
+      return;
+    }
+    setSaving(true);
+    try {
+      const created = await api<User>("/api/users", {
+        method: "POST",
+        body: {
+          username: newUsername.trim(),
+          displayName: newDisplay.trim(),
+          password: newPassword,
+          isAdmin: newIsAdmin,
+          restrictLibraries: newIsAdmin ? false : newRestrict,
+          allowedLibraries: newIsAdmin || !newRestrict ? [] : newAllowed,
+        },
+      });
+      setNewUsername("");
+      setNewDisplay("");
+      setNewPassword("");
+      setNewIsAdmin(false);
+      setNewRestrict(false);
+      setNewAllowed([]);
+      await onReload();
+      setSelected(created.id);
+      toast(`Created user ${created.username}`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <h2 className="font-display text-base font-bold text-ink">Users & Library Access</h2>
+        <p className="text-xs text-ink-3">
+          Create accounts, toggle admin access, or restrict non-admin users to specific libraries.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+        {/* User list */}
+        <div className="md:col-span-4 rounded-xl border border-line bg-surface p-2 flex flex-col gap-1 self-start">
+          {users.map((u) => (
+            <button
+              key={u.id}
+              type="button"
+              onClick={() => setSelected(u.id)}
+              className={cx(
+                "flex items-center justify-between gap-2 rounded-lg px-3 py-2 text-left transition-colors cursor-pointer",
+                selected === u.id ? "bg-accent-soft text-accent" : "text-ink hover:bg-surface-2",
+              )}
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-semibold truncate">{u.displayName || u.username}</div>
+                <div className="text-[10px] text-ink-3 truncate">
+                  {u.username} · {u.isAdmin ? "Admin" : u.restrictLibraries ? `${u.allowedLibraries?.length || 0} libs` : "All libs"}
+                  {u.disabled ? " · Disabled" : ""}
+                </div>
+              </div>
+              {u.id === me.id && (
+                <span className="rounded bg-surface-2 px-1.5 py-0.5 text-[9px] font-semibold text-ink-2">You</span>
+              )}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setSelected("new");
+              setNewAllowed(libraries.map((l) => l.id));
+            }}
+            className={cx(
+              "mt-1 flex items-center gap-1.5 rounded-lg border border-dashed border-line-strong px-3 py-2 text-xs font-medium cursor-pointer",
+              selected === "new" ? "border-accent bg-accent-soft text-accent" : "text-ink-2 hover:text-ink",
+            )}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            New user
+          </button>
+        </div>
+
+        {/* User form */}
+        <div className="md:col-span-8 rounded-xl border border-line bg-surface p-4 flex flex-col gap-4">
+          {selected === "new" ? (
+            <>
+              <div className="text-sm font-semibold text-ink">Create New User</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Username</span>
+                  <input value={newUsername} onChange={(e) => setNewUsername(e.target.value)} className={inputCls} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
+                  <input value={newDisplay} onChange={(e) => setNewDisplay(e.target.value)} className={inputCls} />
+                </label>
+                <label className="sm:col-span-2 flex flex-col gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Password (min 6 chars)</span>
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newIsAdmin}
+                  onChange={(e) => setNewIsAdmin(e.target.checked)}
+                  className="accent-accent"
+                />
+                Administrator (full access to all libraries & Popcorn Studio)
+              </label>
+              {!newIsAdmin && (
+                <div className="rounded-lg border border-line bg-panel p-3 flex flex-col gap-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={newRestrict}
+                      onChange={(e) => setNewRestrict(e.target.checked)}
+                      className="accent-accent"
+                    />
+                    Restrict access to specific libraries
+                  </label>
+                  {newRestrict && (
+                    <div className="flex flex-wrap gap-2 pl-5">
+                      {libraries.map((lib) => (
+                        <label
+                          key={lib.id}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-ink cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={newAllowed.includes(lib.id)}
+                            onChange={() => toggleLib(newAllowed, setNewAllowed, lib.id)}
+                            className="accent-accent"
+                          />
+                          {lib.name}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="flex justify-end">
+                <Button size="sm" variant="primary" loading={saving} onClick={() => void createUser()}>
+                  <Plus className="h-3.5 w-3.5" />
+                  Create User
+                </Button>
+              </div>
+            </>
+          ) : current ? (
+            <>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-sm font-semibold text-ink">{current.displayName || current.username}</div>
+                  <div className="text-[11px] text-ink-3 font-mono">@{current.username}</div>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Display Name</span>
+                  <input value={displayName} onChange={(e) => setDisplayName(e.target.value)} className={inputCls} />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">New Password</span>
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Leave blank to keep unchanged"
+                    className={inputCls}
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-4">
+                <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isAdmin}
+                    onChange={(e) => setIsAdmin(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  Administrator
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={current.id === me.id}
+                    checked={disabled}
+                    onChange={(e) => setDisabled(e.target.checked)}
+                    className="accent-accent"
+                  />
+                  Disabled {current.id === me.id ? "(cannot disable yourself)" : ""}
+                </label>
+              </div>
+
+              {/* Per-user library access */}
+              <div className="rounded-lg border border-line bg-panel p-3.5 flex flex-col gap-2.5">
+                <div className="text-xs font-semibold text-ink">Library Access</div>
+                {isAdmin ? (
+                  <div className="text-[11px] text-ink-3">
+                    Administrators always have unrestricted access to every library.
+                  </div>
+                ) : (
+                  <>
+                    <label className="inline-flex items-center gap-2 text-xs text-ink cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={restrictLibs}
+                        onChange={(e) => setRestrictLibs(e.target.checked)}
+                        className="accent-accent"
+                      />
+                      Restrict to selected libraries only
+                    </label>
+                    {restrictLibs ? (
+                      <div className="flex flex-wrap gap-2 pl-5">
+                        {libraries.map((lib) => (
+                          <label
+                            key={lib.id}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-line bg-surface px-2.5 py-1.5 text-xs text-ink cursor-pointer"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={allowedLibs.includes(lib.id)}
+                              onChange={() => toggleLib(allowedLibs, setAllowedLibs, lib.id)}
+                              className="accent-accent"
+                            />
+                            <span>{lib.name}</span>
+                            <span className="text-[10px] text-ink-3">({lib.type})</span>
+                          </label>
+                        ))}
+                        {allowedLibs.length === 0 && (
+                          <div className="w-full text-[11px] text-warn">
+                            No libraries selected — this user will see an empty library until you enable at least one.
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="pl-5 text-[11px] text-ink-3">
+                        This user can browse and watch all configured libraries.
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <Button size="sm" variant="primary" loading={saving} onClick={() => void saveUser()}>
+                  <Save className="h-3.5 w-3.5" />
+                  Save Changes
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* =========================== 6. App Builds =========================== */
+
+function AppsPanel({
+  apps,
+  onReload,
+}: {
+  apps: AppBuildsResponse | null;
+  onReload: () => Promise<void>;
+}) {
+  return (
+    <div className="flex flex-col gap-4">
+      <div>
+        <h2 className="font-display text-base font-bold text-ink">Android App Builds</h2>
+        <p className="text-xs text-ink-3">
+          Uploaded APKs are stored in SQLite and served directly to Popcorn Android TV & Companion devices without touching config.toml.
+        </p>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <AppBuildCard title="Android TV" appKey="tv" info={apps?.tv} onReload={onReload} />
+        <AppBuildCard title="Phone Companion" appKey="companion" info={apps?.companion} onReload={onReload} />
+      </div>
+    </div>
+  );
+}
+
+function AppBuildCard({
+  title,
+  appKey,
+  info,
+  onReload,
+}: {
+  title: string;
+  appKey: "tv" | "companion";
+  info?: AppBuildInfo;
+  onReload: () => Promise<void>;
+}) {
+  const { toast } = useToast();
+  const [file, setFile] = useState<File | null>(null);
+  const [notes, setNotes] = useState("");
+  const [uploading, setUploading] = useState(false);
+
+  const upload = async () => {
+    if (!file) {
+      toast("Select an APK file first", "error");
+      return;
+    }
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("apk", file);
+      if (notes.trim()) fd.append("notes", notes.trim());
+      await api(`/api/app/${appKey}/upload`, { method: "POST", body: fd });
+      setFile(null);
+      setNotes("");
+      await onReload();
+      toast(`Uploaded ${title} APK`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!window.confirm(`Remove the uploaded ${title} APK?`)) return;
+    setUploading(true);
+    try {
+      await api(`/api/app/${appKey}/update`, { method: "DELETE" });
+      await onReload();
+      toast(`Cleared uploaded ${title} APK`, "ok");
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-line bg-surface p-4 flex flex-col gap-3">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold text-ink">{title}</div>
+          <div className="text-xs text-ink-3 mt-0.5">
+            {info?.configured
+              ? `v${info.versionName || "?"} (code ${info.versionCode || "?"})${info.sizeBytes ? ` · ${formatBytes(info.sizeBytes)}` : ""}`
+              : "No build uploaded yet"}
+          </div>
+          {info?.error && <div className="text-[11px] text-danger mt-0.5">{info.error}</div>}
+        </div>
+        {info?.configured && info.source === "upload" && (
+          <Button size="xs" variant="danger" loading={uploading} onClick={() => void remove()}>
+            <Trash2 className="h-3 w-3" />
+          </Button>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2 pt-2 border-t border-line">
+        <input
+          type="file"
+          accept=".apk,application/vnd.android.package-archive"
+          onChange={(e) => setFile(e.target.files?.[0] || null)}
+          className="text-xs text-ink-2 file:mr-2 file:rounded file:border-0 file:bg-surface-2 file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-ink hover:file:bg-surface-hover"
+        />
+        <input
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Release notes (optional)"
+          className={inputCls}
+        />
+        <div className="flex justify-end">
+          <Button size="xs" variant="primary" disabled={!file} loading={uploading} onClick={() => void upload()}>
+            <Upload className="h-3 w-3" />
+            Upload APK
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

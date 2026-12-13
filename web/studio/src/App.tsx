@@ -6,6 +6,7 @@ import {
   Inbox,
   Library,
   Loader2,
+  Settings,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
@@ -19,13 +20,14 @@ import { InboxView } from "./views/InboxView";
 import { HealthView } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
 import { ActivityView } from "./views/ActivityView";
+import { SettingsView } from "./views/SettingsView";
 
-type StudioTab = "library" | "inbox" | "health" | "renamer" | "activity";
+type StudioTab = "library" | "inbox" | "health" | "renamer" | "activity" | "settings";
 
 function initialTab(): StudioTab {
   const path = window.location.pathname.replace(/^\/studio\/?/, "").split("/")[0];
   const sp = new URLSearchParams(window.location.search).get("view") || path;
-  if (sp === "inbox" || sp === "health" || sp === "upkeep" || sp === "renamer" || sp === "activity") {
+  if (sp === "inbox" || sp === "health" || sp === "upkeep" || sp === "renamer" || sp === "activity" || sp === "settings") {
     return sp === "upkeep" ? "health" : sp;
   }
   return "library";
@@ -312,6 +314,7 @@ function StudioShell() {
       badge: activeJobsCount || undefined,
       pulse: activeJobsCount > 0,
     },
+    { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
   ];
 
   return (
@@ -435,6 +438,16 @@ function StudioShell() {
             upkeep={upkeep}
             onReload={loadInbox}
             onCancelUpkeep={() => void postUpkeep("cancel", {})}
+          />
+        )}
+        {tab === "settings" && (
+          <SettingsView
+            me={user}
+            onLibrariesChanged={() => {
+              void loadCatalog();
+              void loadInbox();
+              void loadUpkeep();
+            }}
           />
         )}
       </main>

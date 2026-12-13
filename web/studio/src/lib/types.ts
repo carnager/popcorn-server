@@ -3,7 +3,10 @@ export interface User {
   username: string;
   displayName?: string;
   isAdmin: boolean;
+  disabled?: boolean;
   avatar?: string;
+  restrictLibraries?: boolean;
+  allowedLibraries?: string[];
 }
 
 export interface StudioLib {
@@ -458,4 +461,67 @@ export interface StudioRenameApplyResult {
   renamed: number;
   skipped: number;
   errors?: string[];
+}
+
+export interface AdminSettings {
+  configPath: string;
+  listen: string;
+  databasePath: string;
+  logLevel: string;
+  transcode: {
+    ffmpegPath: string;
+    ffprobePath: string;
+    ytDlpPath: string;
+    hwAccel: string;
+    hwDevice: string;
+  };
+  scanner: {
+    scanOnStart: boolean;
+    autoScan: boolean;
+    autoScanInterval: string;
+    scanTimeout: string;
+    reconcileInterval: string;
+  };
+  integrations: {
+    tmdbApiKeySet: boolean;
+    tmdbApiKeyPreview?: string;
+    tmdbReadAccessTokenSet: boolean;
+    tmdbReadAccessTokenPreview?: string;
+    fanartApiKeySet: boolean;
+    fanartApiKeyPreview?: string;
+    omdbApiKeySet: boolean;
+    omdbApiKeyPreview?: string;
+    traktClientId: string;
+    traktClientSecretSet: boolean;
+    traktClientSecretPreview?: string;
+    traktApiUrl: string;
+  };
+  lockedByEnv: Record<string, boolean>;
+}
+
+export interface AdminLibrary extends StudioLib {
+  itemCount: number;
+  exists: boolean;
+}
+
+export interface AdminLibrariesResponse {
+  libraries: AdminLibrary[];
+  lockedByEnv: boolean;
+}
+
+export interface AppBuildInfo {
+  app: string;
+  available: boolean;
+  configured: boolean;
+  versionCode?: number;
+  versionName?: string;
+  notes?: string;
+  sizeBytes?: number;
+  source?: string;
+  error?: string;
+}
+
+export interface AppBuildsResponse {
+  tv: AppBuildInfo;
+  companion: AppBuildInfo;
 }

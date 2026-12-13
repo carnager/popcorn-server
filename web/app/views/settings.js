@@ -578,19 +578,35 @@ function UserTrakt({ user, isCurrent }) {
   <//><${ActionResult} action=${action} />`;
 }
 
-function UserEditor({ user, me, onSaved }) {
+function UserEditor({ user, me, libraries, onSaved }) {
   const isCurrent = Number(user.id) === Number(me.id);
   const [displayName, setDisplayName] = useState(user.displayName || "");
   const [password, setPassword] = useState("");
   const [isAdmin, setIsAdmin] = useState(Boolean(user.isAdmin));
   const [disabled, setDisabled] = useState(Boolean(user.disabled));
+  const [restrictLibs, setRestrictLibs] = useState(Boolean(user.restrictLibraries));
+  const initialAllowed = user.restrictLibraries ? (user.allowedLibraries || []) : libraries.map((l) => l.id);
+  const [allowedLibs, setAllowedLibs] = useState(initialAllowed);
   const action = useAction();
   const fileRef = useRef(null);
-  const changed = displayName !== (user.displayName || "") || password !== "" || isAdmin !== Boolean(user.isAdmin) || disabled !== Boolean(user.disabled);
+  const toggleLib = (id) => setAllowedLibs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const libsChanged = restrictLibs !== Boolean(user.restrictLibraries) ||
+    (restrictLibs && JSON.stringify([...allowedLibs].sort()) !== JSON.stringify([...(user.allowedLibraries || [])].sort()));
+  const changed = displayName !== (user.displayName || "") || password !== "" || isAdmin !== Boolean(user.isAdmin) || disabled !== Boolean(user.disabled) || (!isAdmin && libsChanged);
   const save = (e) => {
     e.preventDefault();
     action.run("save", async () => {
-      await api(`/api/users/${user.id}`, { method: "PUT", body: { displayName, password, isAdmin, disabled: isCurrent ? false : disabled } });
+      await api(`/api/users/${user.id}`, {
+        method: "PUT",
+        body: {
+          displayName,
+          password,
+          isAdmin,
+          disabled: isCurrent ? false : disabled,
+          restrictLibraries: isAdmin ? false : restrictLibs,
+          allowedLibraries: isAdmin || !restrictLibs ? [] : allowedLibs,
+        },
+      });
       setPassword("");
       onSaved(isCurrent);
       return "Saved.";
@@ -620,6 +636,12 @@ function UserEditor({ user, me, onSaved }) {
     <div class="set-rows">
       <${Row} title="Admin" description="Can manage users, libraries and app builds."><${Switch} label="Admin" checked=${isAdmin} onChange=${setIsAdmin} /><//>
       <${Row} title="Disabled" description=${isCurrent ? "You can't disable your own account." : "Blocks sign-in without deleting anything."}><${Switch} label="Disabled" checked=${disabled} disabled=${isCurrent} onChange=${setDisabled} /><//>
+      ${!isAdmin && html`<${Row} title="Limit libraries" description=${restrictLibs ? "Only checked libraries below are visible to this user." : "This user can access all libraries."}>
+        <${Switch} label="Limit libraries" checked=${restrictLibs} onChange=${setRestrictLibs} />
+      <//>`}
+      ${!isAdmin && restrictLibs && html`<div class="set-row" style="flex-wrap:wrap;gap:10px 16px">
+        ${libraries.map((lib) => html`<label key=${lib.id} class="check-row"><input type="checkbox" checked=${allowedLibs.includes(lib.id)} onChange=${() => toggleLib(lib.id)} /> ${lib.name}</label>`)}
+      </div>`}
       <${UserTrakt} user=${user} isCurrent=${isCurrent} />
     </div>
     <div class="set-actions"><span class="set-spacer"></span>
@@ -629,8 +651,12 @@ function UserEditor({ user, me, onSaved }) {
   </form>`;
 }
 
-function UserCreate({ onCreated }) {
+function UserCreate({ libraries, onCreated }) {
   const action = useAction();
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [restrictLibs, setRestrictLibs] = useState(false);
+  const [allowedLibs, setAllowedLibs] = useState(() => libraries.map((l) => l.id));
+  const toggleLib = (id) => setAllowedLibs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   const submit = (e) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -638,9 +664,19 @@ function UserCreate({ onCreated }) {
     action.run("create", async () => {
       const created = await api("/api/users", {
         method: "POST",
-        body: { username: data.get("username"), displayName: data.get("displayName"), password: data.get("password"), isAdmin: data.get("isAdmin") === "on" },
+        body: {
+          username: data.get("username"),
+          displayName: data.get("displayName"),
+          password: data.get("password"),
+          isAdmin,
+          restrictLibraries: isAdmin ? false : restrictLibs,
+          allowedLibraries: isAdmin || !restrictLibs ? [] : allowedLibs,
+        },
       });
       form.reset();
+      setIsAdmin(false);
+      setRestrictLibs(false);
+      setAllowedLibs(libraries.map((l) => l.id));
       onCreated(created);
       return `Created ${created.username}.`;
     });
@@ -652,7 +688,11 @@ function UserCreate({ onCreated }) {
       <${TextField} label="Display name" name="displayName" autocomplete="off" />
       <${TextField} label="Password" name="password" type="password" required autocomplete="new-password" />
     </div>
-    <label class="check-row"><input type="checkbox" name="isAdmin" /> Admin</label>
+    <label class="check-row"><input type="checkbox" checked=${isAdmin} onChange=${(e) => setIsAdmin(e.currentTarget.checked)} /> Admin</label>
+    ${!isAdmin && html`<label class="check-row"><input type="checkbox" checked=${restrictLibs} onChange=${(e) => setRestrictLibs(e.currentTarget.checked)} /> Limit to specific libraries</label>`}
+    ${!isAdmin && restrictLibs && html`<div style="display:flex;flex-wrap:wrap;gap:10px 16px;padding-left:20px">
+      ${libraries.map((lib) => html`<label key=${lib.id} class="check-row"><input type="checkbox" checked=${allowedLibs.includes(lib.id)} onChange=${() => toggleLib(lib.id)} /> ${lib.name}</label>`)}
+    </div>`}
     <div class="set-actions"><span class="set-spacer"></span>
       <button type="submit" class="btn btn-primary" disabled=${Boolean(action.busy)}>Create user</button>
     </div>
@@ -662,9 +702,11 @@ function UserCreate({ onCreated }) {
 
 function UsersSection({ me }) {
   const { data: users, error } = useResource(R.users());
+  const { data: libraries } = useResource(R.libraries());
   const [selected, setSelected] = useState(me.id);
   if (error) return html`<${ErrorState} error=${error} />`;
   if (!users) return html`<div class="set-loading"></div>`;
+  const libs = libraries || [];
   const user = selected === "new" ? null : users.find((u) => Number(u.id) === Number(selected)) || users[0];
   const saved = (isCurrent) => {
     invalidate("settings:users");
@@ -674,14 +716,14 @@ function UsersSection({ me }) {
     <aside class="user-list">
       ${users.map((u) => html`<button type="button" key=${u.id} class=${cx("user-pick", user && Number(u.id) === Number(user.id) && "is-active")} onClick=${() => setSelected(u.id)}>
         <${AvatarImage} user=${u} size=${36} />
-        <span><strong>${u.displayName || u.username}</strong><small>${[u.isAdmin ? "Admin" : "User", u.disabled && "Disabled", Number(u.id) === Number(me.id) && "You"].filter(Boolean).join(" · ")}</small></span>
+        <span><strong>${u.displayName || u.username}</strong><small>${[u.isAdmin ? "Admin" : u.restrictLibraries ? `${(u.allowedLibraries || []).length} libs` : "User", u.disabled && "Disabled", Number(u.id) === Number(me.id) && "You"].filter(Boolean).join(" · ")}</small></span>
       </button>`)}
       <button type="button" class=${cx("user-pick", "is-new", selected === "new" && "is-active")} onClick=${() => setSelected("new")}>+ New user</button>
     </aside>
     <div class="user-pane">
       ${user
-        ? html`<${UserEditor} key=${`${user.id}:${user.avatar || ""}:${user.displayName || ""}:${user.isAdmin}:${user.disabled}`} user=${user} me=${me} onSaved=${saved} />`
-        : html`<${UserCreate} onCreated=${(created) => { invalidate("settings:users"); setSelected(created.id); }} />`}
+        ? html`<${UserEditor} key=${`${user.id}:${user.avatar || ""}:${user.displayName || ""}:${user.isAdmin}:${user.disabled}:${Boolean(user.restrictLibraries)}:${(user.allowedLibraries || []).join(",")}`} user=${user} me=${me} libraries=${libs} onSaved=${saved} />`
+        : html`<${UserCreate} libraries=${libs} onCreated=${(created) => { invalidate("settings:users"); setSelected(created.id); }} />`}
     </div>
   </div>`;
 }
