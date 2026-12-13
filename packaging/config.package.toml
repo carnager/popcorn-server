@@ -1,22 +1,29 @@
+[server]
 listen = ":8097"
 logLevel = "info"
 databasePath = "/var/lib/popcorn/popcorn.db"
+
+[transcode]
 ffmpegPath = "ffmpeg"
 ffprobePath = "ffprobe"
+ytDlpPath = "yt-dlp"
 hwAccel = "auto"
 hwDevice = "/dev/dri/renderD128"
-traktClientId = ""
-traktClientSecret = ""
+
+[scanner]
+scanOnStart = false
+autoScan = false
+autoScanInterval = "6h"
+scanTimeout = "30m"
+reconcileInterval = "1h"
+
+[integrations]
 tmdbApiKey = ""
 tmdbReadAccessToken = ""
 fanartApiKey = ""
 omdbApiKey = ""
-scanOnStart = false
-autoScan = false
-autoScanDebounce = "3s"
-autoScanInterval = "6h"
-autoScanWatchDepth = 0
-scanTimeout = "30m"
+traktClientId = ""
+traktClientSecret = ""
 
 [[libraries]]
 id = "movies"

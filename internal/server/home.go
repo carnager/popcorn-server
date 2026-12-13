@@ -43,12 +43,13 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) buildHomePayload(ctx context.Context, user auth.User) (homePayload, error) {
+	libs := a.config().Libraries
 	payload := homePayload{
 		User:      user,
-		Libraries: a.cfg.Libraries,
+		Libraries: libs,
 	}
-	movieLib := firstLibraryOfType(a.cfg.Libraries, "movies", "movie")
-	tvLib := firstLibraryOfType(a.cfg.Libraries, "tv")
+	movieLib := firstLibraryOfType(libs, "movies", "movie")
+	tvLib := firstLibraryOfType(libs, "tv")
 
 	progress, err := a.allProgress(ctx, user.ID)
 	if err != nil {

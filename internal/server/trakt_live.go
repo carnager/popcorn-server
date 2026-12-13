@@ -828,7 +828,7 @@ func artworkTMDbID(entry traktLiveEntry) int {
 // title, so it is cached permanently by id — a film's IMDb score moves in the
 // third decimal, not in a day.
 func (a *App) fillIMDbRatings(ctx context.Context, entries []traktLiveEntry) {
-	if strings.TrimSpace(a.cfg.OMDbAPIKey) == "" {
+	if strings.TrimSpace(a.config().OMDbAPIKey) == "" {
 		return
 	}
 	ids := make([]string, 0, len(entries))

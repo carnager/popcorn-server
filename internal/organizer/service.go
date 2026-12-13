@@ -246,6 +246,35 @@ func New(ctx context.Context, opts Options) *Service {
 	return s
 }
 
+// UpdateConfig hot-reloads libraries, TMDb, Fanart key, and external tool paths.
+func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmpeg, ffprobe, ytdlp string) {
+	if ffmpeg == "" {
+		ffmpeg = "ffmpeg"
+	}
+	if ffprobe == "" {
+		ffprobe = "ffprobe"
+	}
+	if ytdlp == "" {
+		ytdlp = "yt-dlp"
+	}
+	s.mu.Lock()
+	s.libs = append([]config.Library(nil), libs...)
+	s.tmdb = tmdb
+	s.ffmpeg = ffmpeg
+	s.ffprobe = ffprobe
+	s.ytdlp = ytdlp
+	if key := strings.TrimSpace(fanartKey); key != "" {
+		s.fetchFanart = func(ctx context.Context, kind string, id int) (fanartArt, error) {
+			return fetchFanart(ctx, key, kind, id)
+		}
+	} else {
+		s.fetchFanart = nil
+	}
+	s.incoming = incomingFolder(s)
+	s.index = nil
+	s.mu.Unlock()
+}
+
 // Folders returns the configured download folders.
 func (s *Service) Folders() []string {
 	s.mu.RLock()

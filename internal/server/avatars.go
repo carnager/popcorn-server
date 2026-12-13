@@ -24,10 +24,11 @@ var avatarExts = map[string]string{
 // avatarDir lives next to the database like the thumb cache and app updates,
 // so uploaded avatars survive reboots on hosts with a RAM-backed /tmp.
 func (a *App) avatarDir() string {
-	if a.cfg.DatabasePath == "" {
+	dbPath := a.config().DatabasePath
+	if dbPath == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(a.cfg.DatabasePath), "avatars")
+	return filepath.Join(filepath.Dir(dbPath), "avatars")
 }
 
 func avatarUserID(w http.ResponseWriter, r *http.Request) (int64, bool) {

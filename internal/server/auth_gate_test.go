@@ -221,7 +221,6 @@ func TestQRLoginCompletionIsOneShot(t *testing.T) {
 
 func TestAdminCanUploadAppAPKsAndUpdateConfig(t *testing.T) {
 	app := newAuthGateTestApp(t)
-	app.cfg.DatabasePath = filepath.Join(t.TempDir(), "popcorn.db")
 	configPath := filepath.Join(t.TempDir(), "config.toml")
 	if err := os.WriteFile(configPath, []byte(`
 [appUpdate]
@@ -237,10 +236,13 @@ type = "movies"
 `), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	app.cfgMu.Lock()
+	app.cfg.DatabasePath = filepath.Join(t.TempDir(), "popcorn.db")
 	app.cfg.ConfigPath = configPath
 	app.cfg.AppUpdate.TVAPKPath = "/tmp/popcorn-tv.apk"
 	app.cfg.AppUpdate.TVVersionCode = 7
 	app.cfg.AppUpdate.TVVersionName = "0.7.0"
+	app.cfgMu.Unlock()
 	user, err := app.auth.CreateUser(context.Background(), auth.CreateUserInput{
 		Username: "admin",
 		Password: "secret1",
@@ -269,17 +271,18 @@ type = "movies"
 	}
 	cfgText, err := os.ReadFile(configPath)
 	if err != nil {
-		t.Fatalf("read synced config: %v", err)
+		t.Fatalf("read config: %v", err)
 	}
-	for _, want := range []string{
-		`tvVersionCode = 7`,
-		`companionVersionCode = 42`,
-		`companionVersionName = '0.42.0'`,
-		`[[libraries]]`,
-	} {
-		if !strings.Contains(string(cfgText), want) {
-			t.Fatalf("synced config missing %q:\n%s", want, string(cfgText))
-		}
+	if strings.Contains(string(cfgText), "companionVersionCode = 42") {
+		t.Fatalf("upload should not mutate config.toml:\n%s", string(cfgText))
+	}
+
+	// Health endpoint reflects uploaded companion APK from SQLite.
+	healthReq := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	healthRec := httptest.NewRecorder()
+	app.Routes().ServeHTTP(healthRec, healthReq)
+	if !strings.Contains(healthRec.Body.String(), `"companionUpdateVersionCode":42`) {
+		t.Fatalf("health missing uploaded companion version: %s", healthRec.Body.String())
 	}
 
 	uploadTestAppAPK(t, app, token, "tv", "43", "0.43.0")
@@ -297,18 +300,16 @@ type = "movies"
 	}
 	cfgText, err = os.ReadFile(configPath)
 	if err != nil {
-		t.Fatalf("read synced config after tv upload: %v", err)
+		t.Fatalf("read config after tv upload: %v", err)
 	}
-	for _, want := range []string{
-		`tvVersionCode = 43`,
-		`tvVersionName = '0.43.0'`,
-		`companionVersionCode = 42`,
-		`companionVersionName = '0.42.0'`,
-		`[[libraries]]`,
-	} {
-		if !strings.Contains(string(cfgText), want) {
-			t.Fatalf("synced config after tv upload missing %q:\n%s", want, string(cfgText))
-		}
+	if strings.Contains(string(cfgText), "tvVersionCode = 43") {
+		t.Fatalf("tv upload should not mutate config.toml:\n%s", string(cfgText))
+	}
+	healthReq = httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	healthRec = httptest.NewRecorder()
+	app.Routes().ServeHTTP(healthRec, healthReq)
+	if !strings.Contains(healthRec.Body.String(), `"tvUpdateVersionCode":43`) {
+		t.Fatalf("health missing uploaded tv version: %s", healthRec.Body.String())
 	}
 }
 
@@ -320,7 +321,9 @@ func TestAdminCanUploadCompanionAPKWithVersionDetectedFromAPK(t *testing.T) {
 	}
 
 	app := newAuthGateTestApp(t)
+	app.cfgMu.Lock()
 	app.cfg.DatabasePath = filepath.Join(t.TempDir(), "popcorn.db")
+	app.cfgMu.Unlock()
 	user, err := app.auth.CreateUser(context.Background(), auth.CreateUserInput{
 		Username: "admin",
 		Password: "secret1",

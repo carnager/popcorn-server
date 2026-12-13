@@ -44,10 +44,11 @@ func normalizeThumbWidth(raw string) int {
 // scratch dir it lives next to the database on real disk so thumbnails
 // survive reboots instead of vanishing with a RAM-backed /tmp.
 func (a *App) thumbCacheDir() string {
-	if a.cfg.DatabasePath == "" {
+	dbPath := a.config().DatabasePath
+	if dbPath == "" {
 		return ""
 	}
-	dir := filepath.Join(filepath.Dir(a.cfg.DatabasePath), "thumb-cache")
+	dir := filepath.Join(filepath.Dir(dbPath), "thumb-cache")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		a.log.Warn("thumb cache dir unavailable, serving full-size images", "dir", dir, "error", err)
 		return ""
@@ -82,7 +83,7 @@ func (a *App) thumbnail(ctx context.Context, src string, width int) string {
 	defer os.Remove(tmp.Name())
 	genCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(genCtx, a.cfg.FFmpegPath,
+	cmd := exec.CommandContext(genCtx, a.config().FFmpegPath,
 		"-y", "-loglevel", "error",
 		"-i", src,
 		"-frames:v", "1",
@@ -114,10 +115,11 @@ func thumbCacheName(src string, info os.FileInfo, width int) string {
 }
 
 func (a *App) cleanThumbCache() {
-	if a.cfg.DatabasePath == "" {
+	dbPath := a.config().DatabasePath
+	if dbPath == "" {
 		return
 	}
-	dir := filepath.Join(filepath.Dir(a.cfg.DatabasePath), "thumb-cache")
+	dir := filepath.Join(filepath.Dir(dbPath), "thumb-cache")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return

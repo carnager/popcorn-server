@@ -19,10 +19,11 @@ func (a *App) traktExchangeDeviceCode(ctx context.Context, code string) (traktTo
 	if code == "" {
 		return traktToken{}, http.StatusBadRequest, fmt.Errorf("deviceCode is required")
 	}
+	cfg := a.config()
 	resp, err := a.traktRequest(ctx, "", http.MethodPost, "/oauth/device/token", map[string]any{
 		"code":          code,
-		"client_id":     a.cfg.TraktClientID,
-		"client_secret": a.cfg.TraktClientSecret,
+		"client_id":     cfg.TraktClientID,
+		"client_secret": cfg.TraktClientSecret,
 	})
 	if err != nil {
 		return traktToken{}, http.StatusBadGateway, err
@@ -72,10 +73,11 @@ func (a *App) traktAccountForRequest(ctx context.Context, userID int64) (media.T
 }
 
 func (a *App) traktRefreshToken(ctx context.Context, refreshToken string) (traktToken, error) {
+	cfg := a.config()
 	resp, err := a.traktRequest(ctx, "", http.MethodPost, "/oauth/token", map[string]any{
 		"refresh_token": refreshToken,
-		"client_id":     a.cfg.TraktClientID,
-		"client_secret": a.cfg.TraktClientSecret,
+		"client_id":     cfg.TraktClientID,
+		"client_secret": cfg.TraktClientSecret,
 		"redirect_uri":  "urn:ietf:wg:oauth:2.0:oob",
 		"grant_type":    "refresh_token",
 	})
@@ -489,14 +491,15 @@ func (a *App) traktRequest(ctx context.Context, bearer, method, path string, bod
 		}
 		reader = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(a.cfg.TraktAPIURL, "/")+path, reader)
+	cfg := a.config()
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(cfg.TraktAPIURL, "/")+path, reader)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "Popcorn/0.1")
 	req.Header.Set("trakt-api-version", "2")
-	req.Header.Set("trakt-api-key", a.cfg.TraktClientID)
+	req.Header.Set("trakt-api-key", cfg.TraktClientID)
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
@@ -506,5 +509,6 @@ func (a *App) traktRequest(ctx context.Context, bearer, method, path string, bod
 var traktHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 func (a *App) traktConfigured() bool {
-	return strings.TrimSpace(a.cfg.TraktClientID) != "" && strings.TrimSpace(a.cfg.TraktClientSecret) != ""
+	cfg := a.config()
+	return strings.TrimSpace(cfg.TraktClientID) != "" && strings.TrimSpace(cfg.TraktClientSecret) != ""
 }

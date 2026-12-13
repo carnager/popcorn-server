@@ -29,7 +29,9 @@ func main() {
 		slog.Error("load config", "error", err)
 		os.Exit(1)
 	}
-	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}))
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(logLevel(cfg.LogLevel))
+	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: levelVar}))
 
 	db, err := database.Open(cfg.DatabasePath)
 	if err != nil {
@@ -60,20 +62,20 @@ func main() {
 		}
 	}
 	app := server.New(server.Options{
-		Config: cfg,
-		Log:    log,
-		Store:  store,
-		Auth:   authStore,
+		Config:      cfg,
+		Log:         log,
+		LogLevelVar: levelVar,
+		Store:       store,
+		Auth:        authStore,
 	})
 	defer app.Close()
 
 	scanCtx, stopScanner := context.WithCancel(context.Background())
 	defer stopScanner()
-	if cfg.ScanOnStart || cfg.AutoScan || cfg.ReconcileInterval > 0 {
-		autoScanner := media.NewAutoScanner(cfg, store, log)
-		autoScanner.OnItemsAdded(app.ItemsAdded)
-		go autoScanner.Run(scanCtx)
-	}
+	autoScanner := media.NewAutoScanner(app.CurrentConfig(), store, log)
+	autoScanner.OnItemsAdded(app.ItemsAdded)
+	app.SetConfigChangeHook(autoScanner.Reload)
+	go autoScanner.Run(scanCtx)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Listen,

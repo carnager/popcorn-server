@@ -47,10 +47,11 @@ func (s *hlsSession) idleFor() time.Duration {
 // sessions hold gigabytes of segments, so they live next to the database on
 // real disk instead of /tmp, which is usually a RAM-backed tmpfs.
 func (a *App) hlsScratchDir() string {
-	if a.cfg.DatabasePath == "" {
+	dbPath := a.config().DatabasePath
+	if dbPath == "" {
 		return ""
 	}
-	dir := filepath.Join(filepath.Dir(a.cfg.DatabasePath), "hls-cache")
+	dir := filepath.Join(filepath.Dir(dbPath), "hls-cache")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		a.log.Warn("hls scratch dir unavailable, falling back to system temp", "dir", dir, "error", err)
 		return ""
@@ -119,11 +120,12 @@ func (a *App) transcode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "media unavailable", http.StatusNotFound)
 		return
 	}
-	args := transcodeArgs(a.cfg, path, bandwidth, start, audio, subtitle, item.VideoCodec)
+	cfg := a.config()
+	args := transcodeArgs(cfg, path, bandwidth, start, audio, subtitle, item.VideoCodec)
 	w.Header().Set("Content-Type", "video/mp4")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Popcorn-Start", strconv.FormatFloat(start, 'f', 3, 64))
-	cmd := exec.CommandContext(r.Context(), a.cfg.FFmpegPath, args...)
+	cmd := exec.CommandContext(r.Context(), cfg.FFmpegPath, args...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -222,7 +224,7 @@ func (a *App) subtitle(w http.ResponseWriter, r *http.Request) {
 	args := subtitleTranscodeArgs(path, index, start, asSSA)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, a.cfg.FFmpegPath, args...)
+	cmd := exec.CommandContext(ctx, a.config().FFmpegPath, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
@@ -497,7 +499,7 @@ func (a *App) ensureHLSSession(ctx context.Context, sessionID string, userID int
 	if path == "" {
 		return nil, fmt.Errorf("media unavailable")
 	}
-	args := hlsArgs(a.cfg, path, "", "", bandwidth, start, audio, subtitle, item.VideoCodec)
+	args := hlsArgs(a.config(), path, "", "", bandwidth, start, audio, subtitle, item.VideoCodec)
 	return a.ensureHLSSessionWithArgs(ctx, sessionID, userID, hlsSessionOwner(sessionID), item.ID, start, bandwidth, args)
 }
 
@@ -507,7 +509,7 @@ func (a *App) ensureHLSSessionForPlan(ctx context.Context, sessionID string, use
 	if path == "" {
 		return nil, fmt.Errorf("media unavailable")
 	}
-	args := hlsPlanArgs(a.cfg, path, "", "", plan)
+	args := hlsPlanArgs(a.config(), path, "", "", plan)
 	return a.ensureHLSSessionWithArgs(ctx, sessionID, userID, hlsSessionOwner(sessionID), plan.ItemID, start, plan.BandwidthKbps, args)
 }
 
@@ -530,7 +532,7 @@ func (a *App) ensureHLSSessionWithArgs(ctx context.Context, sessionID string, us
 		return nil, err
 	}
 	args = completeHLSOutputArgs(args, filepath.Join(dir, "seg_%05d.m4s"), filepath.Join(dir, "index.m3u8"))
-	cmd := exec.CommandContext(a.ctx, a.cfg.FFmpegPath, args...)
+	cmd := exec.CommandContext(a.ctx, a.config().FFmpegPath, args...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		a.hlsMu.Unlock()
@@ -668,7 +670,7 @@ func (a *App) textSubtitleStream(ctx context.Context, item media.Item, subtitle 
 		a.log.Warn("subtitle probe failed", "item", item.ID, "subtitle", *subtitle, "target", target, "error", "media unavailable")
 		return nil
 	}
-	streams, err := probeStreams(ctx, a.cfg.FFprobePath, path)
+	streams, err := probeStreams(ctx, a.config().FFprobePath, path)
 	if err != nil {
 		a.log.Warn("subtitle probe failed", "item", item.ID, "subtitle", *subtitle, "target", target, "error", err)
 		return nil

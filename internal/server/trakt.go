@@ -48,7 +48,7 @@ func (a *App) traktDeviceCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := a.traktRequest(r.Context(), "", http.MethodPost, "/oauth/device/code", map[string]any{
-		"client_id": a.cfg.TraktClientID,
+		"client_id": a.config().TraktClientID,
 	})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)

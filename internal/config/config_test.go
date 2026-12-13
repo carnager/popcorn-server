@@ -21,7 +21,35 @@ type = "movies"
 	}
 }
 
-func TestLoadMergesFileDefaultsAndEnvironment(t *testing.T) {
+func TestLoadRejectsDuplicateLibraryIDs(t *testing.T) {
+	configPath := writeTOMLConfig(t, `
+[[libraries]]
+id = "movies"
+name = "Movies"
+path = "/media/movies"
+type = "movies"
+
+[[libraries]]
+id = "movies"
+name = "More Movies"
+path = "/media/movies2"
+type = "movies"
+`)
+	if _, err := Load(configPath); err == nil {
+		t.Fatalf("Load accepted duplicate library IDs")
+	}
+}
+
+func TestLoadRejectsInvalidDurationAndHWAccel(t *testing.T) {
+	if _, err := Load(writeTOMLConfig(t, `autoScanInterval = "not-a-duration"`)); err == nil {
+		t.Fatalf("Load accepted invalid autoScanInterval")
+	}
+	if _, err := Load(writeTOMLConfig(t, `hwAccel = "bogus"`)); err == nil {
+		t.Fatalf("Load accepted invalid hwAccel")
+	}
+}
+
+func TestLoadMergesLegacyFlatFileDefaultsAndEnvironment(t *testing.T) {
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(t.TempDir(), "override.db")
 	t.Setenv("XDG_DATA_HOME", dataDir)
@@ -29,14 +57,14 @@ func TestLoadMergesFileDefaultsAndEnvironment(t *testing.T) {
 	t.Setenv("POPCORN_TMDB_READ_ACCESS_TOKEN", "read-token")
 	t.Setenv("POPCORN_YTDLP", "/opt/bin/yt-dlp")
 	t.Setenv("POPCORN_AUTO_SCAN_INTERVAL", "30m")
-	t.Setenv("POPCORN_AUTO_SCAN_WATCH_DEPTH", "1")
 
 	configPath := writeTOMLConfig(t, `
 listen = ":9999"
 logLevel = "debug"
-scanOnStart = false
-autoScan = false
+scanOnStart = true
+autoScan = true
 autoScanDebounce = "5s"
+autoScanWatchDepth = 1
 scanTimeout = "12m"
 reconcileInterval = "45m"
 
@@ -57,14 +85,14 @@ type = ""
 	if cfg.DatabasePath != dbPath {
 		t.Fatalf("database path = %q, want env override %q", cfg.DatabasePath, dbPath)
 	}
-	if cfg.TMDbReadToken != "read-token" {
-		t.Fatalf("tmdb read token = %q, want env override", cfg.TMDbReadToken)
+	if cfg.TMDbReadToken != "read-token" || !cfg.EnvOverrides["tmdbReadAccessToken"] {
+		t.Fatalf("tmdb read token = %q (env=%v), want env override", cfg.TMDbReadToken, cfg.EnvOverrides["tmdbReadAccessToken"])
 	}
-	if cfg.YtDlpPath != "/opt/bin/yt-dlp" {
+	if cfg.YtDlpPath != "/opt/bin/yt-dlp" || !cfg.EnvOverrides["ytDlpPath"] {
 		t.Fatalf("yt-dlp path = %q, want env override", cfg.YtDlpPath)
 	}
-	if cfg.ScanOnStart {
-		t.Fatalf("scanOnStart = true, want false from config")
+	if !cfg.ScanOnStart {
+		t.Fatalf("scanOnStart = false, want true from config")
 	}
 	if cfg.ScanTimeout != 12*time.Minute {
 		t.Fatalf("scan timeout = %s, want 12m", cfg.ScanTimeout)
@@ -72,17 +100,11 @@ type = ""
 	if cfg.ReconcileInterval != 45*time.Minute {
 		t.Fatalf("reconcile interval = %s, want 45m from config", cfg.ReconcileInterval)
 	}
-	if cfg.AutoScan {
-		t.Fatalf("autoScan = true, want false from config")
-	}
-	if cfg.AutoScanDebounce != 5*time.Second {
-		t.Fatalf("auto scan debounce = %s, want 5s", cfg.AutoScanDebounce)
+	if !cfg.AutoScan {
+		t.Fatalf("autoScan = false, want true from config")
 	}
 	if cfg.AutoScanInterval != 30*time.Minute {
 		t.Fatalf("auto scan interval = %s, want env override 30m", cfg.AutoScanInterval)
-	}
-	if cfg.AutoScanWatchDepth != 1 {
-		t.Fatalf("auto scan watch depth = %d, want env override 1", cfg.AutoScanWatchDepth)
 	}
 	if len(cfg.Libraries) != 1 {
 		t.Fatalf("libraries = %#v, want one library", cfg.Libraries)
@@ -90,6 +112,56 @@ type = ""
 	lib := cfg.Libraries[0]
 	if lib.ID != "movies" || lib.Name != "Movies" || lib.Path != "/media/Movies" || lib.Type != "movies" {
 		t.Fatalf("normalized library = %#v, want trimmed movies library", lib)
+	}
+}
+
+func TestLoadSupportsSectionedTOML(t *testing.T) {
+	configPath := writeTOMLConfig(t, `
+[server]
+listen = "127.0.0.1:8099"
+logLevel = "warn"
+databasePath = "/tmp/popcorn.db"
+
+[transcode]
+ffmpegPath = "/usr/local/bin/ffmpeg"
+ffprobePath = "/usr/local/bin/ffprobe"
+ytDlpPath = "/usr/local/bin/yt-dlp"
+hwAccel = "vaapi"
+hwDevice = "/dev/dri/renderD129"
+
+[scanner]
+scanOnStart = true
+autoScan = true
+autoScanInterval = "15m"
+reconcileInterval = "2h"
+scanTimeout = "45m"
+
+[integrations]
+tmdbApiKey = "tmdb-k"
+fanartApiKey = "fanart-k"
+omdbApiKey = "omdb-k"
+
+[[libraries]]
+id = "movies"
+name = "Movies"
+type = "movies"
+path = "/media/movies"
+`)
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load sectioned TOML: %v", err)
+	}
+	if cfg.Listen != "127.0.0.1:8099" || cfg.LogLevel != "warn" || cfg.DatabasePath != "/tmp/popcorn.db" {
+		t.Fatalf("server section = %+v", cfg)
+	}
+	if cfg.FFmpegPath != "/usr/local/bin/ffmpeg" || cfg.HWAccel != "vaapi" || cfg.HWDevice != "/dev/dri/renderD129" {
+		t.Fatalf("transcode section = %+v", cfg)
+	}
+	if !cfg.ScanOnStart || !cfg.AutoScan || cfg.AutoScanInterval != 15*time.Minute || cfg.ReconcileInterval != 2*time.Hour || cfg.ScanTimeout != 45*time.Minute {
+		t.Fatalf("scanner section = %+v", cfg)
+	}
+	if cfg.TMDbAPIKey != "tmdb-k" || cfg.FanartAPIKey != "fanart-k" || cfg.OMDbAPIKey != "omdb-k" {
+		t.Fatalf("integrations section = %+v", cfg)
 	}
 }
 

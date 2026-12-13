@@ -123,7 +123,7 @@ func (a *App) libraryForPath(p string) (config.Library, string, bool) {
 	abs = filepath.Clean(abs)
 	var best config.Library
 	bestLen := -1
-	for _, lib := range a.cfg.Libraries {
+	for _, lib := range a.config().Libraries {
 		root, err := filepath.Abs(lib.Path)
 		if err != nil {
 			continue
@@ -143,10 +143,11 @@ func (a *App) libraryForPath(p string) (config.Library, string, bool) {
 // manual full scan can hold it for a while). Returns false when the lease
 // stayed busy for the whole wait so the caller can requeue the paths.
 func (a *App) runScopedScan(lib config.Library, paths []string) bool {
-	scanner := media.NewScanner(a.cfg, a.store, a.log)
+	cfg := a.config()
+	scanner := media.NewScanner(cfg, a.store, a.log)
 	scanner.OnItemsAdded = a.ItemsAdded
 	for attempt := 0; attempt < 30; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), a.cfg.ScanTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), cfg.ScanTimeout)
 		err := scanner.ScanPaths(ctx, lib, paths)
 		cancel()
 		if errors.Is(err, media.ErrScanAlreadyRunning) {

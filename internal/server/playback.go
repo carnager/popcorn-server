@@ -357,7 +357,8 @@ func (a *App) finishHLSPlan(ctx context.Context, plan PlaybackPlan, item media.I
 // targetMS. It reads packet headers only — no decoding — over a bounded window,
 // which costs tens of milliseconds even on a large file.
 func (a *App) keyframeStartMS(ctx context.Context, item media.Item, videoIndex int, targetMS int64) (int64, bool) {
-	if a.cfg.FFprobePath == "" {
+	ffprobePath := a.config().FFprobePath
+	if ffprobePath == "" {
 		return 0, false
 	}
 	path := media.ResolveExistingPath(item.Path)
@@ -371,7 +372,7 @@ func (a *App) keyframeStartMS(ctx context.Context, item media.Item, videoIndex i
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, a.cfg.FFprobePath,
+	out, err := exec.CommandContext(ctx, ffprobePath,
 		"-v", "error",
 		"-select_streams", strconv.Itoa(videoIndex),
 		"-show_entries", "packet=pts_time,flags",

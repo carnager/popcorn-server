@@ -54,7 +54,7 @@ func (a *App) ratingsForItem(ctx context.Context, item media.Item) (externalRati
 		TMDbID:         item.TMDbID,
 		LocalRating:    item.Rating,
 		TMDbConfigured: a.tmdbConfigured(),
-		OMDbConfigured: strings.TrimSpace(a.cfg.OMDbAPIKey) != "",
+		OMDbConfigured: strings.TrimSpace(a.config().OMDbAPIKey) != "",
 	}
 	a.fillRatingsFromNFO(item, &out)
 	if cached, ok := a.cachedRatings(ctx, item.ID); ok && !ratingsCacheExpired(cached.FetchedAt) {
@@ -364,7 +364,7 @@ func (a *App) fillMovieRatingFromTMDb(ctx context.Context, ratings *externalRati
 }
 
 func (a *App) fillRatingsFromOMDb(ctx context.Context, imdbID string, ratings *externalRatings) {
-	values := url.Values{"apikey": {a.cfg.OMDbAPIKey}, "i": {imdbID}, "tomatoes": {"true"}}
+	values := url.Values{"apikey": {a.config().OMDbAPIKey}, "i": {imdbID}, "tomatoes": {"true"}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, omdbAPIBaseURL+"?"+values.Encode(), nil)
 	if err != nil {
 		return
@@ -420,14 +420,15 @@ func (a *App) tmdbGet(ctx context.Context, path string, values url.Values, dest 
 	if values == nil {
 		values = url.Values{}
 	}
-	if strings.TrimSpace(a.cfg.TMDbReadToken) == "" {
-		values.Set("api_key", a.cfg.TMDbAPIKey)
+	cfg := a.config()
+	if strings.TrimSpace(cfg.TMDbReadToken) == "" {
+		values.Set("api_key", cfg.TMDbAPIKey)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(tmdbAPIBaseURL, "/")+path+"?"+values.Encode(), nil)
 	if err != nil {
 		return err
 	}
-	if token := strings.TrimSpace(a.cfg.TMDbReadToken); token != "" {
+	if token := strings.TrimSpace(cfg.TMDbReadToken); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/json")
 	}
@@ -445,7 +446,8 @@ func (a *App) tmdbGet(ctx context.Context, path string, values url.Values, dest 
 }
 
 func (a *App) tmdbConfigured() bool {
-	return strings.TrimSpace(a.cfg.TMDbAPIKey) != "" || strings.TrimSpace(a.cfg.TMDbReadToken) != ""
+	cfg := a.config()
+	return strings.TrimSpace(cfg.TMDbAPIKey) != "" || strings.TrimSpace(cfg.TMDbReadToken) != ""
 }
 
 func appendSource(current, next string) string {

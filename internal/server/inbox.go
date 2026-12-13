@@ -35,21 +35,22 @@ func (a *App) startOrganizer() {
 	if a.tmdbConfigured() {
 		tmdb = organizerTMDb{a}
 	}
+	cfg := a.config()
 	a.organizer = organizer.New(a.ctx, organizer.Options{
 		DB:        a.store.DB(),
 		Log:       a.log,
 		TMDb:      tmdb,
-		Libraries: a.cfg.Libraries,
+		Libraries: cfg.Libraries,
 		Items:     func(ctx context.Context) ([]media.Item, error) { return a.store.AllItems(ctx) },
 		ShowNFO: func(ctx context.Context, libraryID, show string) string {
 			path, _ := a.store.ShowNFOPath(ctx, libraryID, show)
 			return path
 		},
 		Lister:    organizer.NewShellLister(),
-		FanartKey: a.cfg.FanartAPIKey,
-		FFmpeg:    a.cfg.FFmpegPath,
-		FFprobe:   a.cfg.FFprobePath,
-		YtDlp:     a.cfg.YtDlpPath,
+		FanartKey: cfg.FanartAPIKey,
+		FFmpeg:    cfg.FFmpegPath,
+		FFprobe:   cfg.FFprobePath,
+		YtDlp:     cfg.YtDlpPath,
 		ScanPaths: func(lib config.Library, paths []string) { a.enqueueScopedScan(lib, paths) },
 		Indexed: func(ctx context.Context, paths []string) bool {
 			items, err := a.store.ItemsByPaths(ctx, paths)

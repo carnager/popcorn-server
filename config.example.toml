@@ -1,40 +1,36 @@
+# Popcorn server configuration.
+# Most settings below (libraries, API keys, transcoding, scanner schedule) can
+# also be edited live inside Popcorn Studio (/studio/settings) without restarts.
+
+[server]
 listen = ":8097"
 logLevel = "info"
 databasePath = "./popcorn.db"
+
+[transcode]
 ffmpegPath = "ffmpeg"
 ffprobePath = "ffprobe"
 ytDlpPath = "yt-dlp"
-hwAccel = "vaapi"
+hwAccel = "auto"
 hwDevice = "/dev/dri/renderD128"
-traktClientId = ""
-traktClientSecret = ""
-tmdbApiKey = ""
-tmdbReadAccessToken = ""
-fanartApiKey = ""
-omdbApiKey = ""
+
+[scanner]
 scanOnStart = false
 autoScan = false
-autoScanDebounce = "3s"
 autoScanInterval = "6h"
-autoScanWatchDepth = 0
 scanTimeout = "30m"
 # Safety net: even with autoScan off (e.g. popcorn-watch drives imports), a
 # cheap mtime-diff sweep runs at this interval so anything a lost event missed
 # still appears. "0s" disables it.
 reconcileInterval = "1h"
 
-# Optional static Android self-update support for deployments where the server
-# can read APK files from local paths. For normal use, upload release APKs from
-# the web admin App Updates screen instead.
-# [appUpdate]
-# tvApkPath = "/opt/popcorn/popcorn-tv-latest.apk"
-# tvVersionCode = 26060305
-# tvVersionName = "0.2.0"
-# tvReleaseNotes = "Popcorn 0.2.0"
-# companionApkPath = "/opt/popcorn/popcorn-companion-latest.apk"
-# companionVersionCode = 26060305
-# companionVersionName = "0.2.0"
-# companionReleaseNotes = "Popcorn 0.2.0"
+[integrations]
+tmdbApiKey = ""
+tmdbReadAccessToken = ""
+fanartApiKey = ""
+omdbApiKey = ""
+traktClientId = ""
+traktClientSecret = ""
 
 [[libraries]]
 id = "movies"

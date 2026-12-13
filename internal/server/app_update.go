@@ -15,10 +15,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
-
-	"popcorn/internal/config"
 )
 
 type appUpdateRecord struct {
@@ -61,6 +57,32 @@ func (a *App) uploadTVApp(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) uploadCompanionApp(w http.ResponseWriter, r *http.Request) {
 	a.uploadApp(w, r, "companion")
+}
+
+func (a *App) deleteAppUpdate(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.requireAdmin(w, r); !ok {
+		return
+	}
+	app := strings.TrimSpace(r.PathValue("app"))
+	if app != "tv" && app != "companion" {
+		http.Error(w, "unknown app", http.StatusBadRequest)
+		return
+	}
+	record, ok, err := a.dbAppUpdate(r.Context(), app)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if ok {
+		if _, err := a.store.DB().ExecContext(r.Context(), `DELETE FROM app_updates WHERE app = ?`, app); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if record.APKPath != "" && pathWithinDir(a.appUpdateDir(), record.APKPath) {
+			_ = os.Remove(record.APKPath)
+		}
+	}
+	writeJSON(w, http.StatusOK, a.appUpdatePayload(r, app))
 }
 
 func (a *App) appUpdate(w http.ResponseWriter, r *http.Request, app string) {
@@ -136,7 +158,7 @@ func (a *App) uploadApp(w http.ResponseWriter, r *http.Request, app string) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256*1024*1024)
-	if err := r.ParseMultipartForm(256 * 1024 * 1024); err != nil {
+	if err := r.ParseMultipartForm(32 * 1024 * 1024); err != nil {
 		http.Error(w, "invalid upload: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -221,12 +243,7 @@ func (a *App) uploadApp(w http.ResponseWriter, r *http.Request, app string) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	payload := a.appUpdatePayload(r, app)
-	if err := a.syncAppUpdateConfig(r.Context()); err != nil {
-		a.log.Warn("app update config sync failed", "app", app, "error", err)
-		payload["warning"] = "uploaded APK is active, but config.toml was not updated: " + err.Error()
-	}
-	writeJSON(w, http.StatusOK, payload)
+	writeJSON(w, http.StatusOK, a.appUpdatePayload(r, app))
 }
 
 func (a *App) effectiveAppUpdate(ctx context.Context, app string) (appUpdateRecord, bool, error) {
@@ -239,7 +256,7 @@ func (a *App) effectiveAppUpdate(ctx context.Context, app string) (appUpdateReco
 			return record, true, nil
 		}
 	}
-	update := a.cfg.AppUpdate
+	update := a.config().AppUpdate
 	switch app {
 	case "tv":
 		if update.TVAPKPath == "" {
@@ -322,146 +339,8 @@ func apkVersionFromBadging(output string) (int, string, error) {
 	return code, name, nil
 }
 
-func (a *App) syncAppUpdateConfig(ctx context.Context) error {
-	if strings.TrimSpace(a.cfg.ConfigPath) == "" {
-		return nil
-	}
-	update := a.cfg.AppUpdate
-	if a.store != nil {
-		for _, app := range []string{"tv", "companion"} {
-			record, ok, err := a.dbAppUpdate(ctx, app)
-			if err != nil {
-				return err
-			}
-			if ok {
-				applyAppUpdateRecord(&update, record)
-			}
-		}
-	}
-	return writeAppUpdateConfig(a.cfg.ConfigPath, update)
-}
-
-func applyAppUpdateRecord(update *config.AppUpdate, record appUpdateRecord) {
-	switch record.App {
-	case "tv":
-		update.TVAPKPath = record.APKPath
-		update.TVVersionCode = record.VersionCode
-		update.TVVersionName = record.VersionName
-		update.TVReleaseNotes = record.ReleaseNotes
-	case "companion":
-		update.CompanionAPKPath = record.APKPath
-		update.CompanionVersionCode = record.VersionCode
-		update.CompanionVersionName = record.VersionName
-		update.CompanionReleaseNotes = record.ReleaseNotes
-	}
-}
-
-func writeAppUpdateConfig(path string, update config.AppUpdate) error {
-	if strings.ToLower(filepath.Ext(path)) != ".toml" {
-		return fmt.Errorf("app update config sync only supports TOML config files")
-	}
-	existing, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var parsed map[string]any
-	if err := toml.Unmarshal(existing, &parsed); err != nil {
-		return fmt.Errorf("parse TOML config before update: %w", err)
-	}
-	section, err := toml.Marshal(struct {
-		AppUpdate config.AppUpdate `toml:"appUpdate"`
-	}{AppUpdate: update})
-	if err != nil {
-		return err
-	}
-	next := replaceTOMLTable(string(existing), "appUpdate", string(section))
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".config-*.toml")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	if _, err := tmp.WriteString(next); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Chmod(tmpPath, info.Mode().Perm()); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
-}
-
-func replaceTOMLTable(doc, table, replacement string) string {
-	replacement = strings.TrimSpace(replacement) + "\n"
-	lines := splitLines(doc)
-	start := -1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "["+table+"]" {
-			start = i
-			break
-		}
-	}
-	replacementLines := splitLines(replacement)
-	if start >= 0 {
-		end := len(lines)
-		for i := start + 1; i < len(lines); i++ {
-			if isTOMLTableHeader(strings.TrimSpace(lines[i])) {
-				end = i
-				break
-			}
-		}
-		next := append([]string{}, lines[:start]...)
-		next = append(next, replacementLines...)
-		next = append(next, lines[end:]...)
-		return strings.Join(next, "")
-	}
-
-	insert := len(lines)
-	for i, line := range lines {
-		if strings.TrimSpace(line) == "[[libraries]]" {
-			insert = i
-			break
-		}
-	}
-	next := append([]string{}, lines[:insert]...)
-	if len(next) > 0 && strings.TrimSpace(next[len(next)-1]) != "" {
-		next = append(next, "\n")
-	}
-	next = append(next, replacementLines...)
-	if insert < len(lines) && strings.TrimSpace(lines[insert]) != "" {
-		next = append(next, "\n")
-	}
-	next = append(next, lines[insert:]...)
-	return strings.Join(next, "")
-}
-
-func splitLines(s string) []string {
-	lines := strings.SplitAfter(s, "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
-}
-
-func isTOMLTableHeader(line string) bool {
-	return strings.HasPrefix(line, "[") && strings.Contains(line, "]")
-}
-
 func (a *App) appUpdateDir() string {
-	base := filepath.Dir(a.cfg.DatabasePath)
+	base := filepath.Dir(a.config().DatabasePath)
 	if base == "." || base == "" {
 		if abs, err := filepath.Abs("."); err == nil {
 			base = abs

@@ -25,15 +25,20 @@ import (
 )
 
 type Options struct {
-	Config config.Config
-	Log    *slog.Logger
-	Store  *media.Store
-	Auth   *auth.Store
+	Config      config.Config
+	Log         *slog.Logger
+	LogLevelVar *slog.LevelVar
+	Store       *media.Store
+	Auth        *auth.Store
 }
 
 type App struct {
+	cfgMu             sync.RWMutex
+	baseCfg           config.Config
 	cfg               config.Config
 	log               *slog.Logger
+	logLevelVar       *slog.LevelVar
+	onConfigChange    func(config.Config)
 	store             *media.Store
 	auth              *auth.Store
 	ctx               context.Context
@@ -92,8 +97,10 @@ type loginAttempt struct {
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
-		cfg:         opts.Config,
+		baseCfg:     opts.Config.Clone(),
+		cfg:         opts.Config.Clone(),
 		log:         opts.Log,
+		logLevelVar: opts.LogLevelVar,
 		store:       opts.Store,
 		auth:        opts.Auth,
 		ctx:         ctx,
@@ -110,6 +117,7 @@ func New(opts Options) *App {
 		scopedPending: map[string]map[string]bool{},
 		scopedRunning: map[string]bool{},
 	}
+	app.loadRuntimeSettings(ctx)
 	app.startOrganizer()
 	app.cleanHLSScratch()
 	app.cleanThumbCache()
@@ -142,6 +150,14 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/app/updates", a.appUpdates)
 	mux.HandleFunc("POST /api/app/tv/upload", a.uploadTVApp)
 	mux.HandleFunc("POST /api/app/companion/upload", a.uploadCompanionApp)
+	mux.HandleFunc("DELETE /api/app/{app}/update", a.deleteAppUpdate)
+	mux.HandleFunc("GET /api/admin/settings", a.adminGetSettings)
+	mux.HandleFunc("PUT /api/admin/settings", a.adminPutSettings)
+	mux.HandleFunc("POST /api/admin/settings/test", a.adminTestSetting)
+	mux.HandleFunc("GET /api/admin/libraries", a.adminListLibraries)
+	mux.HandleFunc("POST /api/admin/libraries", a.adminCreateLibrary)
+	mux.HandleFunc("PUT /api/admin/libraries/{id}", a.adminUpdateLibrary)
+	mux.HandleFunc("DELETE /api/admin/libraries/{id}", a.adminDeleteLibrary)
 	mux.HandleFunc("GET /api/libraries", a.libraries)
 	mux.HandleFunc("GET /api/home", a.home)
 	mux.HandleFunc("POST /api/scan", a.scan)
@@ -284,6 +300,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/studio/hygiene/apply", a.studioHygieneApply)
 	mux.HandleFunc("POST /api/studio/rename/preview", a.studioRenamePreview)
 	mux.HandleFunc("POST /api/studio/rename/apply", a.studioRenameApply)
+	mux.HandleFunc("GET /api/studio/rename/templates", a.studioGetRenameTemplates)
+	mux.HandleFunc("PUT /api/studio/rename/templates", a.studioSaveRenameTemplates)
 	mux.Handle("/", webClient())
 	return logging(a.log, a.authGate(mux))
 }
@@ -322,22 +340,24 @@ func publicAPIRoute(r *http.Request) bool {
 }
 
 func (a *App) health(w http.ResponseWriter, r *http.Request) {
+	tv, tvOK, _ := a.effectiveAppUpdate(r.Context(), "tv")
+	comp, compOK, _ := a.effectiveAppUpdate(r.Context(), "companion")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                         true,
 		"version":                    version.Version,
 		"commit":                     version.Commit,
 		"buildTime":                  version.BuildTime,
-		"tvUpdateConfigured":         a.cfg.AppUpdate.TVAPKPath != "",
-		"tvUpdateVersionCode":        a.cfg.AppUpdate.TVVersionCode,
-		"tvUpdateVersionName":        a.cfg.AppUpdate.TVVersionName,
-		"companionUpdateConfigured":  a.cfg.AppUpdate.CompanionAPKPath != "",
-		"companionUpdateVersionCode": a.cfg.AppUpdate.CompanionVersionCode,
-		"companionUpdateVersionName": a.cfg.AppUpdate.CompanionVersionName,
+		"tvUpdateConfigured":         tvOK,
+		"tvUpdateVersionCode":        tv.VersionCode,
+		"tvUpdateVersionName":        tv.VersionName,
+		"companionUpdateConfigured":  compOK,
+		"companionUpdateVersionCode": comp.VersionCode,
+		"companionUpdateVersionName": comp.VersionName,
 	})
 }
 
 func (a *App) libraries(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.cfg.Libraries)
+	writeJSON(w, http.StatusOK, a.config().Libraries)
 }
 
 func (a *App) scan(w http.ResponseWriter, r *http.Request) {
@@ -350,10 +370,11 @@ func (a *App) scan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.invalidateResponseCache()
+	cfg := a.config()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), a.cfg.ScanTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), cfg.ScanTimeout)
 		defer cancel()
-		scanner := media.NewScanner(a.cfg, a.store, a.log)
+		scanner := media.NewScanner(cfg, a.store, a.log)
 		scanner.OnItemsAdded = a.ItemsAdded
 		if err := scanner.ScanWithLease(ctx, release); err != nil {
 			a.log.Error("library update failed", "error", err)
@@ -634,7 +655,7 @@ func (a *App) itemStreams(ctx context.Context, item media.Item) ([]media.MediaSt
 	if path == "" {
 		return legacyItemStreams(item), nil
 	}
-	probe := media.ProbeMedia(ctx, a.cfg.FFprobePath, path)
+	probe := media.ProbeMedia(ctx, a.config().FFprobePath, path)
 	for i := range probe.Streams {
 		probe.Streams[i].ItemID = item.ID
 	}
@@ -746,7 +767,7 @@ func (a *App) image(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) libraryRoot(id string) string {
-	for _, lib := range a.cfg.Libraries {
+	for _, lib := range a.config().Libraries {
 		if lib.ID == id {
 			return lib.Path
 		}
@@ -934,7 +955,7 @@ func (a *App) localActorThumbPath(thumb string) string {
 		return ""
 	}
 	clean := filepath.Clean(thumb)
-	for _, lib := range a.cfg.Libraries {
+	for _, lib := range a.config().Libraries {
 		if pathWithinDir(lib.Path, clean) {
 			return clean
 		}

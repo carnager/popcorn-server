@@ -423,7 +423,56 @@ CREATE TABLE IF NOT EXISTS app_updates (
 	release_notes TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);`)
+);
+CREATE TABLE IF NOT EXISTS app_settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS organizer_cache (
+	key TEXT PRIMARY KEY,
+	payload TEXT NOT NULL,
+	fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS organizer_choices (
+	release_id TEXT PRIMARY KEY,
+	choice_json TEXT NOT NULL,
+	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS organizer_jobs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	release_id TEXT NOT NULL,
+	title TEXT NOT NULL,
+	status TEXT NOT NULL,
+	stage TEXT,
+	error TEXT,
+	warnings TEXT,
+	target TEXT,
+	release_size INTEGER NOT NULL DEFAULT 0,
+	release_mod INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS organizer_manual (
+	path TEXT PRIMARY KEY,
+	added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS user_libraries (
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	library_id TEXT NOT NULL,
+	PRIMARY KEY(user_id, library_id)
+);
+CREATE INDEX IF NOT EXISTS idx_media_show ON media_items(library_id, show_title, season_number, episode_number);
+CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_auth_qr_expires ON auth_qr_codes(expires_at);
+CREATE INDEX IF NOT EXISTS idx_playback_progress_user ON playback_progress(user_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_user_watchlist_user ON user_watchlist(user_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_user_ratings_user ON user_ratings(user_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_recommendation_exclusions_user ON recommendation_exclusions(user_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_remote_commands_device ON remote_commands(device_id, id);
+CREATE INDEX IF NOT EXISTS idx_remote_pairing_expires ON remote_pairing_codes(expires_at);
+CREATE INDEX IF NOT EXISTS idx_app_updates_updated ON app_updates(updated_at);`)
 	if err != nil {
 		return err
 	}
@@ -467,212 +516,21 @@ CREATE TABLE IF NOT EXISTS app_updates (
 		`CREATE INDEX IF NOT EXISTS idx_media_thumbhash_pending ON media_items(id)
 			WHERE (poster_path IS NOT NULL AND poster_path != '' AND (poster_thumbhash IS NULL OR poster_thumbhash_src != poster_mtime_unix))
 			   OR (backdrop_path IS NOT NULL AND backdrop_path != '' AND (backdrop_thumbhash IS NULL OR backdrop_thumbhash_src != backdrop_mtime_unix))`,
-		`CREATE INDEX IF NOT EXISTS idx_media_show ON media_items(library_id, show_title, season_number, episode_number)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_library_kind_sort ON media_items(library_id, kind, sort_title, season_number, episode_number)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_library_kind_updated ON media_items(library_id, kind, updated_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_library_kind_mtime ON media_items(library_id, kind, mtime_unix)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_library_kind_rating ON media_items(library_id, kind, rating)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_path_library ON media_items(path, library_id)`,
-		`CREATE TABLE IF NOT EXISTS media_streams (
-			item_id INTEGER NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
-			stream_index INTEGER NOT NULL,
-			type TEXT NOT NULL,
-			codec TEXT NOT NULL,
-			codec_long_name TEXT,
-			profile TEXT,
-			level INTEGER,
-			width INTEGER,
-			height INTEGER,
-			pix_fmt TEXT,
-			color_range TEXT,
-			color_space TEXT,
-			color_transfer TEXT,
-			color_primaries TEXT,
-			hdr_format TEXT,
-			bit_rate INTEGER,
-			channels INTEGER,
-			channel_layout TEXT,
-			sample_rate INTEGER,
-			language TEXT,
-			title TEXT,
-			is_default INTEGER NOT NULL DEFAULT 0,
-			is_forced INTEGER NOT NULL DEFAULT 0,
-			disposition_json TEXT,
-			raw_json TEXT NOT NULL DEFAULT '{}',
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(item_id, stream_index)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_streams_item_type ON media_streams(item_id, type)`,
-		`CREATE TABLE IF NOT EXISTS media_shows (
-			library_id TEXT NOT NULL,
-			show_title TEXT NOT NULL,
-			sort_title TEXT NOT NULL,
-			original_title TEXT,
-			year INTEGER,
-			nfo_path TEXT,
-			nfo_mtime_unix INTEGER NOT NULL DEFAULT 0,
-			overview TEXT,
-			genres TEXT,
-			rating REAL,
-			premiered TEXT,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(library_id, show_title)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_shows_sort ON media_shows(library_id, sort_title)`,
-		`CREATE TABLE IF NOT EXISTS media_seasons (
-			library_id TEXT NOT NULL,
-			show_title TEXT NOT NULL,
-			season_number INTEGER NOT NULL,
-			title TEXT,
-			nfo_path TEXT,
-			nfo_mtime_unix INTEGER NOT NULL DEFAULT 0,
-			poster_path TEXT,
-			poster_mtime_unix INTEGER NOT NULL DEFAULT 0,
-			overview TEXT,
-			rating REAL,
-			premiered TEXT,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(library_id, show_title, season_number)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_seasons_show ON media_seasons(library_id, show_title, season_number)`,
-		`CREATE TABLE IF NOT EXISTS media_actors (
-			id INTEGER PRIMARY KEY,
-			scope TEXT NOT NULL,
-			item_id INTEGER REFERENCES media_items(id) ON DELETE CASCADE,
-			library_id TEXT,
-			show_title TEXT,
-			season_number INTEGER,
-			name TEXT NOT NULL,
-			role TEXT,
-			thumb TEXT,
-			sort_order INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_actors_item ON media_actors(scope, item_id, sort_order)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_actors_show ON media_actors(scope, library_id, show_title, sort_order)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_actors_season ON media_actors(scope, library_id, show_title, season_number, sort_order)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_actors_name_item ON media_actors(name, scope, item_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_media_actors_name_show ON media_actors(name, scope, library_id, show_title)`,
-		`CREATE TABLE IF NOT EXISTS actor_metadata_cache (
-			name TEXT PRIMARY KEY,
-			tmdb_id TEXT,
-			imdb_id TEXT,
-			biography TEXT,
-			birthday TEXT,
-			deathday TEXT,
-			place_of_birth TEXT,
-			known_for_department TEXT,
-			profile_path TEXT,
-			source TEXT NOT NULL DEFAULT '',
-			fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE IF NOT EXISTS metadata_backfills (
-			library_id TEXT NOT NULL,
-			name TEXT NOT NULL,
-			completed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(library_id, name)
-		)`,
-		`CREATE TABLE IF NOT EXISTS app_settings (
-			key TEXT PRIMARY KEY,
-			value TEXT NOT NULL
-		)`,
-		`CREATE TABLE IF NOT EXISTS organizer_cache (
-			key TEXT PRIMARY KEY,
-			payload TEXT NOT NULL,
-			fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE IF NOT EXISTS organizer_choices (
-			release_id TEXT PRIMARY KEY,
-			choice_json TEXT NOT NULL,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE IF NOT EXISTS organizer_jobs (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			release_id TEXT NOT NULL,
-			title TEXT NOT NULL,
-			status TEXT NOT NULL,
-			stage TEXT,
-			error TEXT,
-			warnings TEXT,
-			target TEXT,
-			release_size INTEGER NOT NULL DEFAULT 0,
-			release_mod INTEGER NOT NULL DEFAULT 0,
-			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			finished_at TEXT
-		)`,
-		`CREATE TABLE IF NOT EXISTS organizer_manual (
-			path TEXT PRIMARY KEY,
-			added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`ALTER TABLE scan_state ADD COLUMN files_seen INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE scan_state ADD COLUMN media_found INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE scan_state ADD COLUMN items_imported INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE scan_state ADD COLUMN files_skipped INTEGER NOT NULL DEFAULT 0`,
-		`ALTER TABLE scan_state ADD COLUMN errors INTEGER NOT NULL DEFAULT 0`,
-		`CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)`,
-		`CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_auth_qr_expires ON auth_qr_codes(expires_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_playback_progress_user ON playback_progress(user_id, updated_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_user_watchlist_user ON user_watchlist(user_id, updated_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_user_ratings_user ON user_ratings(user_id, updated_at)`,
-		`CREATE TABLE IF NOT EXISTS recommendation_exclusions (
-			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			exclusion_key TEXT NOT NULL,
-			kind TEXT NOT NULL,
-			item_id INTEGER REFERENCES media_items(id) ON DELETE CASCADE,
-			library_id TEXT,
-			show_title TEXT,
-			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(user_id, exclusion_key)
-		)`,
-		`CREATE INDEX IF NOT EXISTS idx_recommendation_exclusions_user ON recommendation_exclusions(user_id, updated_at)`,
-		`CREATE TABLE IF NOT EXISTS imdb_ratings (
-			imdb_id TEXT PRIMARY KEY,
-			rating REAL,
-			rotten_tomatoes INTEGER,
-			metacritic INTEGER,
-			fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE IF NOT EXISTS trakt_live_cache (
-			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			name TEXT NOT NULL,
-			payload_json TEXT NOT NULL,
-			fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(user_id, name)
-		)`,
-		`CREATE TABLE IF NOT EXISTS tmdb_titles (
-			kind TEXT NOT NULL,
-			tmdb_id INTEGER NOT NULL,
-			title TEXT,
-			overview TEXT,
-			poster_path TEXT,
-			backdrop_path TEXT,
-			rating REAL,
-			runtime INTEGER,
-			genres TEXT,
-			fetched_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(kind, tmdb_id)
-		)`,
-		`CREATE TABLE IF NOT EXISTS trakt_collection_entries (
-			user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-			entry_key TEXT NOT NULL,
-			kind TEXT NOT NULL,
-			payload_json TEXT NOT NULL,
-			synced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-			PRIMARY KEY(user_id, entry_key)
-		)`,
+		// Recreate home_layouts if dropProfiledHomeLayouts dropped an older schema.
 		`CREATE TABLE IF NOT EXISTS home_layouts (
 			user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
 			sections_json TEXT NOT NULL,
 			created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`ALTER TABLE scan_state ADD COLUMN files_seen INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE scan_state ADD COLUMN media_found INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE scan_state ADD COLUMN items_imported INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE scan_state ADD COLUMN files_skipped INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE scan_state ADD COLUMN errors INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE external_ratings_cache ADD COLUMN tmdb_rating REAL`,
-		`CREATE INDEX IF NOT EXISTS idx_remote_commands_device ON remote_commands(device_id, id)`,
-		`CREATE INDEX IF NOT EXISTS idx_remote_pairing_expires ON remote_pairing_codes(expires_at)`,
-		`CREATE INDEX IF NOT EXISTS idx_app_updates_updated ON app_updates(updated_at)`,
 		`ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN restrict_libraries INTEGER NOT NULL DEFAULT 0`,
 	} {
 		if _, err := db.Exec(stmt); err != nil && !isDuplicateColumn(err) {
 			return err

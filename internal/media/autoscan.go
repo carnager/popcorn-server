@@ -14,10 +14,12 @@ import (
 )
 
 type AutoScanner struct {
-	cfg     config.Config
-	log     *slog.Logger
-	scanner *Scanner
-	mu      sync.Mutex
+	cfg      config.Config
+	store    *Store
+	log      *slog.Logger
+	scanner  *Scanner
+	mu       sync.Mutex
+	reloadCh chan struct{}
 	// dirMTimes tracks the last-seen modification time of every directory in
 	// each library so a periodic pass can cheaply find directories that gained,
 	// lost, or had files renamed without stat-ing every media file. This is the
@@ -28,9 +30,11 @@ type AutoScanner struct {
 
 func NewAutoScanner(cfg config.Config, store *Store, log *slog.Logger) *AutoScanner {
 	return &AutoScanner{
-		cfg:       cfg,
+		cfg:       cfg.Clone(),
+		store:     store,
 		log:       log,
 		scanner:   NewScanner(cfg, store, log),
+		reloadCh:  make(chan struct{}, 1),
 		dirMTimes: map[string]int64{},
 	}
 }
@@ -38,54 +42,84 @@ func NewAutoScanner(cfg config.Config, store *Store, log *slog.Logger) *AutoScan
 // OnItemsAdded installs a hook the scans report new items to. Set it before
 // Run.
 func (a *AutoScanner) OnItemsAdded(fn ItemsAddedFunc) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.scanner.OnItemsAdded = fn
 }
 
-func (a *AutoScanner) Run(ctx context.Context) {
-	if len(a.cfg.Libraries) == 0 {
-		return
+// Reload updates the scanner configuration live and resets the watch timer.
+func (a *AutoScanner) Reload(cfg config.Config) {
+	a.mu.Lock()
+	hook := a.scanner.OnItemsAdded
+	a.cfg = cfg.Clone()
+	a.scanner = NewScanner(a.cfg, a.store, a.log)
+	a.scanner.OnItemsAdded = hook
+	a.mu.Unlock()
+	select {
+	case a.reloadCh <- struct{}{}:
+	default:
 	}
-	if a.cfg.ScanOnStart {
+}
+
+func (a *AutoScanner) Run(ctx context.Context) {
+	a.mu.Lock()
+	startupScan := a.cfg.ScanOnStart && len(a.cfg.Libraries) > 0
+	a.mu.Unlock()
+	if startupScan {
 		a.scanFull(ctx, "startup")
 		// We just walked everything, so record the baseline and let the periodic
 		// loop only react to directories that change from here on.
 		a.primeBaseline()
 	}
-	if !a.cfg.AutoScan {
-		// Event-driven imports (popcorn-watch) are the fast path, but any
-		// dropped notification used to mean the media never appeared at all.
-		// A slow reconciliation sweep guarantees the library converges even
-		// when an event is lost anywhere in the pipeline.
-		if a.cfg.ReconcileInterval > 0 {
-			a.log.Info("auto scan disabled; reconciliation sweeps enabled", "interval", a.cfg.ReconcileInterval)
-			ticker := time.NewTicker(a.cfg.ReconcileInterval)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					a.scanChanged(ctx)
+
+	for {
+		a.mu.Lock()
+		cfg := a.cfg.Clone()
+		a.mu.Unlock()
+
+		var interval time.Duration
+		mode := "disabled"
+		if len(cfg.Libraries) > 0 {
+			if cfg.AutoScan {
+				interval = cfg.AutoScanInterval
+				if interval <= 0 {
+					interval = 30 * time.Second
 				}
+				mode = "autoscan"
+			} else if cfg.ReconcileInterval > 0 {
+				interval = cfg.ReconcileInterval
+				mode = "reconcile"
 			}
 		}
-		a.log.Info("auto scan disabled; use manual library update")
-		<-ctx.Done()
-		return
-	}
-	interval := a.cfg.AutoScanInterval
-	if interval <= 0 {
-		interval = 30 * time.Second
-	}
-	a.log.Info("auto scan watching libraries", "interval", interval)
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			a.scanChanged(ctx)
+
+		if interval <= 0 {
+			a.log.Info("auto scan idle; use manual library update or configure schedule in Studio")
+			select {
+			case <-ctx.Done():
+				return
+			case <-a.reloadCh:
+				continue
+			}
+		}
+
+		if mode == "autoscan" {
+			a.log.Info("auto scan watching libraries", "interval", interval)
+		} else {
+			a.log.Info("auto scan disabled; reconciliation sweeps enabled", "interval", interval)
+		}
+		ticker := time.NewTicker(interval)
+		reloaded := false
+		for !reloaded {
+			select {
+			case <-ctx.Done():
+				ticker.Stop()
+				return
+			case <-a.reloadCh:
+				ticker.Stop()
+				reloaded = true
+			case <-ticker.C:
+				a.scanChanged(ctx)
+			}
 		}
 	}
 }
