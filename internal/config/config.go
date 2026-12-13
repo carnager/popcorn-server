@@ -14,11 +14,6 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-const (
-	defaultTraktClientID     = "e84d64c923818f347e0bccc0cd187e93ae137e29d177c046d712cec1a0931c66"
-	defaultTraktClientSecret = "3b789282d9f0551f49ba033a99523662e6410dcda3190789a91c7b49d0163c30"
-)
-
 type Config struct {
 	ConfigPath        string          `json:"-" toml:"-"`
 	Listen            string          `json:"listen" toml:"listen"`
@@ -209,8 +204,6 @@ func defaults() Config {
 		YtDlpPath:         "yt-dlp",
 		HWAccel:           "auto",
 		HWDevice:          "/dev/dri/renderD128",
-		TraktClientID:     defaultTraktClientID,
-		TraktClientSecret: defaultTraktClientSecret,
 		TraktAPIURL:       "https://api.trakt.tv",
 		ScanOnStart:       false,
 		AutoScan:          false,

@@ -804,7 +804,7 @@ function IntegrationsPanel({
         <div>
           <div className="text-xs font-semibold text-ink">Trakt App Credentials</div>
           <div className="text-[11px] text-ink-3">
-            Popcorn ships with built-in Trakt credentials; override only if you register your own Trakt OAuth app.
+            Create an OAuth app at trakt.tv/oauth/applications and enter its Client ID and Client Secret to enable Trakt sync.
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -817,23 +817,35 @@ function IntegrationsPanel({
               disabled={locked.traktClientId}
               value={traktClientId}
               onChange={(e) => setTraktClientId(e.target.value)}
+              placeholder="Paste Trakt Client ID"
               className={cx(inputCls, "font-mono")}
             />
           </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
-              Client Secret
-              <EnvLockBadge locked={locked.traktClientSecret} />
-            </span>
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                Client Secret
+                <EnvLockBadge locked={locked.traktClientSecret} />
+              </span>
+              {integ.traktClientSecretSet && !locked.traktClientSecret && (
+                <button
+                  type="button"
+                  onClick={() => void save({ clearTraktClientSecret: true })}
+                  className="text-[10px] text-danger hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
             <input
               type="password"
               disabled={locked.traktClientSecret}
               value={traktClientSecret}
               onChange={(e) => setTraktClientSecret(e.target.value)}
-              placeholder={integ.traktClientSecretSet ? `Configured (${integ.traktClientSecretPreview})` : "Client secret"}
+              placeholder={integ.traktClientSecretSet ? `Configured (${integ.traktClientSecretPreview})` : "Paste Trakt Client Secret"}
               className={cx(inputCls, "font-mono")}
             />
-          </label>
+          </div>
           <label className="flex flex-col gap-1">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
               API URL

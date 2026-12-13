@@ -77,7 +77,7 @@ if [[ ! "$device_status" =~ ^2[0-9][0-9]$ ]]; then
   printf '%s\n' "$device_response" >&2
   if [[ "$device_status" == "503" ]]; then
     echo >&2
-    echo "Restart popcornd so it picks up the built-in Trakt credentials." >&2
+    echo "Configure Trakt Client ID and Client Secret in Popcorn Studio (Settings -> Integrations) or popcornd.toml first." >&2
   fi
   exit 1
 fi
