@@ -23,6 +23,7 @@ type Config struct {
 	FFmpegPath        string          `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath       string          `json:"ffprobePath" toml:"ffprobePath"`
 	YtDlpPath         string          `json:"ytDlpPath" toml:"ytDlpPath"`
+	YtDlpCookiesPath  string          `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
 	HWAccel           string          `json:"hwAccel" toml:"hwAccel"`
 	HWDevice          string          `json:"hwDevice" toml:"hwDevice"`
 	TraktClientID     string          `json:"traktClientId" toml:"traktClientId"`
@@ -81,11 +82,12 @@ type serverSection struct {
 }
 
 type transcodeSection struct {
-	FFmpegPath  string `json:"ffmpegPath" toml:"ffmpegPath"`
-	FFprobePath string `json:"ffprobePath" toml:"ffprobePath"`
-	YtDlpPath   string `json:"ytDlpPath" toml:"ytDlpPath"`
-	HWAccel     string `json:"hwAccel" toml:"hwAccel"`
-	HWDevice    string `json:"hwDevice" toml:"hwDevice"`
+	FFmpegPath       string `json:"ffmpegPath" toml:"ffmpegPath"`
+	FFprobePath      string `json:"ffprobePath" toml:"ffprobePath"`
+	YtDlpPath        string `json:"ytDlpPath" toml:"ytDlpPath"`
+	YtDlpCookiesPath string `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
+	HWAccel          string `json:"hwAccel" toml:"hwAccel"`
+	HWDevice         string `json:"hwDevice" toml:"hwDevice"`
 }
 
 type scannerSection struct {
@@ -121,6 +123,7 @@ type diskConfig struct {
 	FFmpegPath        string    `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath       string    `json:"ffprobePath" toml:"ffprobePath"`
 	YtDlpPath         string    `json:"ytDlpPath" toml:"ytDlpPath"`
+	YtDlpCookiesPath  string    `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
 	HWAccel           string    `json:"hwAccel" toml:"hwAccel"`
 	HWDevice          string    `json:"hwDevice" toml:"hwDevice"`
 	TraktClientID     string    `json:"traktClientId" toml:"traktClientId"`
@@ -254,6 +257,12 @@ func merge(cfg *Config, raw diskConfig) error {
 	}
 	if raw.Transcode.YtDlpPath != "" {
 		cfg.YtDlpPath = raw.Transcode.YtDlpPath
+	}
+	if raw.YtDlpCookiesPath != "" {
+		cfg.YtDlpCookiesPath = raw.YtDlpCookiesPath
+	}
+	if raw.Transcode.YtDlpCookiesPath != "" {
+		cfg.YtDlpCookiesPath = raw.Transcode.YtDlpCookiesPath
 	}
 	if raw.HWAccel != "" {
 		cfg.HWAccel = raw.HWAccel
@@ -414,6 +423,10 @@ func applyEnv(cfg *Config) error {
 		cfg.YtDlpPath = v
 		mark("ytDlpPath")
 	}
+	if v := os.Getenv("POPCORN_YTDLP_COOKIES"); v != "" {
+		cfg.YtDlpCookiesPath = v
+		mark("ytDlpCookiesPath")
+	}
 	if v := os.Getenv("POPCORN_HWACCEL"); v != "" {
 		cfg.HWAccel = v
 		mark("hwAccel")
@@ -541,6 +554,7 @@ func Normalize(cfg *Config) {
 	cfg.FFmpegPath = strings.TrimSpace(cfg.FFmpegPath)
 	cfg.FFprobePath = strings.TrimSpace(cfg.FFprobePath)
 	cfg.YtDlpPath = strings.TrimSpace(cfg.YtDlpPath)
+	cfg.YtDlpCookiesPath = strings.TrimSpace(cfg.YtDlpCookiesPath)
 	cfg.TraktClientID = strings.TrimSpace(cfg.TraktClientID)
 	cfg.TraktClientSecret = strings.TrimSpace(cfg.TraktClientSecret)
 	cfg.TraktAPIURL = strings.TrimSpace(cfg.TraktAPIURL)

@@ -30,7 +30,7 @@ import type {
 import { Button, Pill } from "../components/ui";
 import { useToast } from "../components/Toast";
 
-type SettingsSection = "libraries" | "integrations" | "transcode" | "scanner" | "users" | "apps";
+export type SettingsSection = "libraries" | "integrations" | "transcode" | "scanner" | "users" | "apps";
 
 const inputCls =
   "h-8 w-full rounded-md border border-line-strong bg-panel px-2.5 text-xs text-ink outline-none focus:border-accent disabled:opacity-50";
@@ -69,13 +69,18 @@ function TestResultChip({ result }: { result?: { ok: boolean; detail: string } }
 
 export function SettingsView({
   me,
+  initialSection,
   onLibrariesChanged,
 }: {
   me: User;
+  initialSection?: SettingsSection;
   onLibrariesChanged: () => void;
 }) {
   const { toast } = useToast();
-  const [section, setSection] = useState<SettingsSection>("libraries");
+  const [section, setSection] = useState<SettingsSection>(initialSection || "libraries");
+  useEffect(() => {
+    if (initialSection) setSection(initialSection);
+  }, [initialSection]);
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [libsResp, setLibsResp] = useState<AdminLibrariesResponse | null>(null);
   const [users, setUsers] = useState<User[]>([]);
@@ -886,6 +891,10 @@ function TranscodePanel({
   const [ffmpegPath, setFfmpegPath] = useState(settings.transcode.ffmpegPath);
   const [ffprobePath, setFfprobePath] = useState(settings.transcode.ffprobePath);
   const [ytDlpPath, setYtDlpPath] = useState(settings.transcode.ytDlpPath);
+  const [ytDlpCookiesPath, setYtDlpCookiesPath] = useState(settings.transcode.ytDlpCookiesPath);
+  const [cookiesText, setCookiesText] = useState("");
+  const [savingCookies, setSavingCookies] = useState(false);
+  const cookiesFileRef = useRef<HTMLInputElement>(null);
   const [logLevel, setLogLevel] = useState(settings.logLevel);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState("");
@@ -897,6 +906,7 @@ function TranscodePanel({
     setFfmpegPath(settings.transcode.ffmpegPath);
     setFfprobePath(settings.transcode.ffprobePath);
     setYtDlpPath(settings.transcode.ytDlpPath);
+    setYtDlpCookiesPath(settings.transcode.ytDlpCookiesPath);
     setLogLevel(settings.logLevel);
   }, [settings]);
 
@@ -907,7 +917,7 @@ function TranscodePanel({
         method: "PUT",
         body: {
           logLevel,
-          transcode: { hwAccel, hwDevice, ffmpegPath, ffprobePath, ytDlpPath },
+          transcode: { hwAccel, hwDevice, ffmpegPath, ffprobePath, ytDlpPath, ytDlpCookiesPath },
         },
       });
       onUpdated(next);
@@ -931,6 +941,48 @@ function TranscodePanel({
       setResults((p) => ({ ...p, [target]: { ok: false, detail: (e as Error).message } }));
     } finally {
       setTesting("");
+    }
+  };
+
+  const savePastedCookies = async () => {
+    if (!cookiesText.trim()) {
+      toast("Paste Netscape cookies.txt content first", "error");
+      return;
+    }
+    setSavingCookies(true);
+    try {
+      const next = await api<AdminSettings>("/api/admin/settings/ytdlp-cookies", {
+        method: "POST",
+        body: { content: cookiesText },
+      });
+      onUpdated(next);
+      setCookiesText("");
+      toast("YouTube cookies saved — verifying…", "ok");
+      void test("ytdlpCookies", next.transcode.ytDlpCookiesPath);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSavingCookies(false);
+    }
+  };
+
+  const uploadCookiesFile = async (file: File) => {
+    setSavingCookies(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const next = await api<AdminSettings>("/api/admin/settings/ytdlp-cookies", {
+        method: "POST",
+        body: form,
+      });
+      onUpdated(next);
+      toast("YouTube cookies uploaded — verifying…", "ok");
+      void test("ytdlpCookies", next.transcode.ytDlpCookiesPath);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSavingCookies(false);
+      if (cookiesFileRef.current) cookiesFileRef.current.value = "";
     }
   };
 
@@ -1021,6 +1073,83 @@ function TranscodePanel({
               <TestResultChip result={results[target]} />
             </div>
           ))}
+        </div>
+
+        <div className="flex flex-col gap-2 pt-2 border-t border-line">
+          <div className="flex flex-col gap-1">
+            <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+              yt-dlp Cookies File (YouTube trailers &amp; themes)
+              <EnvLockBadge locked={locked.ytDlpCookiesPath} />
+            </span>
+            <p className="text-[11px] text-ink-3">
+              Optional Netscape <span className="font-mono">cookies.txt</span> used by <span className="font-mono">yt-dlp</span> to avoid YouTube bot checks and age-gate errors. Copy from a browser extension (e.g. <em>Get cookies.txt LOCALLY</em>) and paste below, or point to a file on the server.
+            </p>
+            <div className="flex gap-1.5 mt-1">
+              <input
+                disabled={locked.ytDlpCookiesPath}
+                value={ytDlpCookiesPath}
+                onChange={(e) => setYtDlpCookiesPath(e.target.value)}
+                placeholder="~/.config/popcorn/youtube-cookies.txt"
+                className={cx(inputCls, "font-mono")}
+              />
+              <Button
+                size="xs"
+                variant="secondary"
+                loading={testing === "ytdlpCookies"}
+                onClick={() => void test("ytdlpCookies", ytDlpCookiesPath)}
+              >
+                Test
+              </Button>
+            </div>
+            <TestResultChip result={results.ytdlpCookies} />
+          </div>
+          {!locked.ytDlpCookiesPath && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-panel p-2.5">
+              <textarea
+                rows={4}
+                value={cookiesText}
+                onChange={(e) => setCookiesText(e.target.value)}
+                placeholder="# Netscape HTTP Cookie File — paste exported YouTube cookies here…"
+                spellCheck={false}
+                className="w-full rounded-md border border-line-strong bg-surface p-2 font-mono text-[11px] text-ink outline-none focus:border-accent resize-y"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] text-ink-3">
+                  Saved with mode <span className="font-mono">0600</span> and immediately verified against YouTube.
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={cookiesFileRef}
+                    type="file"
+                    accept=".txt,text/plain"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void uploadCookiesFile(f);
+                    }}
+                  />
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    disabled={savingCookies}
+                    onClick={() => cookiesFileRef.current?.click()}
+                  >
+                    <Upload className="h-3 w-3" />
+                    Upload file…
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    loading={savingCookies}
+                    disabled={!cookiesText.trim()}
+                    onClick={() => void savePastedCookies()}
+                  >
+                    Save &amp; verify pasted cookies
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-line">

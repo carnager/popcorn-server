@@ -20,7 +20,7 @@ import { InboxView } from "./views/InboxView";
 import { HealthView } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
 import { ActivityView } from "./views/ActivityView";
-import { SettingsView } from "./views/SettingsView";
+import { SettingsView, type SettingsSection } from "./views/SettingsView";
 
 type StudioTab = "library" | "inbox" | "health" | "renamer" | "activity" | "settings";
 
@@ -44,6 +44,7 @@ function StudioShell() {
   const [upkeep, setUpkeep] = useState<UpkeepState | null>(null);
   const [focusTitleId, setFocusTitleId] = useState<string>("");
   const [renameScope, setRenameScope] = useState<string[]>([]);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
 
   const switchTab = (next: StudioTab) => {
     setTab(next);
@@ -423,6 +424,10 @@ function StudioShell() {
               setFocusTitleId(id);
               switchTab("library");
             }}
+            onOpenCookiesSettings={() => {
+              setSettingsSection("transcode");
+              switchTab("settings");
+            }}
           />
         )}
         {tab === "renamer" && (
@@ -443,6 +448,7 @@ function StudioShell() {
         {tab === "settings" && (
           <SettingsView
             me={user}
+            initialSection={settingsSection}
             onLibrariesChanged={() => {
               void loadCatalog();
               void loadInbox();

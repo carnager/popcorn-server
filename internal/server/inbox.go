@@ -48,9 +48,10 @@ func (a *App) startOrganizer() {
 		},
 		Lister:    organizer.NewShellLister(),
 		FanartKey: cfg.FanartAPIKey,
-		FFmpeg:    cfg.FFmpegPath,
-		FFprobe:   cfg.FFprobePath,
-		YtDlp:     cfg.YtDlpPath,
+		FFmpeg:       cfg.FFmpegPath,
+		FFprobe:      cfg.FFprobePath,
+		YtDlp:        cfg.YtDlpPath,
+		YtDlpCookies: cfg.YtDlpCookiesPath,
 		ScanPaths: func(lib config.Library, paths []string) { a.enqueueScopedScan(lib, paths) },
 		Indexed: func(ctx context.Context, paths []string) bool {
 			items, err := a.store.ItemsByPaths(ctx, paths)

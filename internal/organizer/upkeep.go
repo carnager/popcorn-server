@@ -751,31 +751,48 @@ func (s *Service) StartFill(ids []string, kinds ...string) error {
 	return nil
 }
 
-const maxUpkeepIssues = 50
+const (
+	maxUpkeepIssues        = 50
+	youtubeBotCheckStopAt  = 2
+)
 
 func (s *Service) runFill(ctx context.Context, todo []*upkeepTitle, kinds map[string]bool) {
+	runCtx, runCancel := context.WithCancel(ctx)
+	defer runCancel()
 	queue := make(chan *upkeepTitle)
 	changed := map[string]map[string]bool{}
 	var mu sync.Mutex
+	var consecutiveBotChecks int
+	var abortErr error
 	var wg sync.WaitGroup
 	for w := 0; w < 3; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
 			for t := range queue {
+				if runCtx.Err() != nil {
+					continue
+				}
 				s.bump(func(k *UpkeepTask) { k.Current = t.Title })
-				added, expected, issues, err := s.fillTitle(ctx, t, w, kinds)
+				added, expected, issues, err := s.fillTitle(runCtx, t, w, kinds)
+				botBlocked := (err != nil && isYouTubeBotCheck(err.Error()))
+				for _, msg := range issues {
+					if isYouTubeBotCheck(msg) {
+						botBlocked = true
+						break
+					}
+				}
 				s.bump(func(k *UpkeepTask) {
 					k.Done++
 					k.Added += added
-					if err != nil && ctx.Err() == nil {
+					if err != nil && runCtx.Err() == nil {
 						if rem := expected - added; rem > 0 {
 							k.Failed += rem
 						}
 						if len(k.Issues) < maxUpkeepIssues {
 							k.Issues = append(k.Issues, UpkeepIssue{Title: t.Title, Message: err.Error()})
 						}
-					} else if ctx.Err() == nil {
+					} else if runCtx.Err() == nil {
 						if len(issues) > 0 {
 							k.Failed += len(issues)
 							if rem := expected - added - len(issues); rem > 0 {
@@ -791,17 +808,32 @@ func (s *Service) runFill(ctx context.Context, todo []*upkeepTitle, kinds map[st
 						}
 					}
 				})
-				if err != nil && ctx.Err() == nil {
+				if err != nil && runCtx.Err() == nil {
 					s.log.Warn("library upkeep: could not fill in", "title", t.Title, "error", err)
 				}
+				mu.Lock()
 				if added > 0 {
-					mu.Lock()
 					if changed[t.lib.ID] == nil {
 						changed[t.lib.ID] = map[string]bool{}
 					}
 					changed[t.lib.ID][t.dir] = true
-					mu.Unlock()
 				}
+				if botBlocked && runCtx.Err() == nil {
+					consecutiveBotChecks++
+					if consecutiveBotChecks >= youtubeBotCheckStopAt && abortErr == nil {
+						_, _, cookies := s.ytdlpTools()
+						if cookies != "" {
+							abortErr = errors.New("YouTube requested bot verification — your yt-dlp cookies appear to be expired. Paste fresh cookies in Settings → Transcoding & Tools, then retry.")
+						} else {
+							abortErr = errors.New("YouTube requested bot verification. Paste YouTube cookies in Settings → Transcoding & Tools (or wait before retrying).")
+						}
+						s.log.Warn("library upkeep: aborting fill after repeated YouTube bot checks", "consecutive", consecutiveBotChecks, "cookiesConfigured", cookies != "")
+						runCancel()
+					}
+				} else if added > 0 || (err == nil && len(issues) == 0) {
+					consecutiveBotChecks = 0
+				}
+				mu.Unlock()
 			}
 		}(w)
 	}
@@ -809,7 +841,7 @@ send:
 	for _, t := range todo {
 		select {
 		case queue <- t:
-		case <-ctx.Done():
+		case <-runCtx.Done():
 			break send
 		}
 	}
@@ -818,7 +850,7 @@ send:
 	s.removeFillStaging()
 	s.rescan(changed)
 	s.refreshAuditTitles(context.WithoutCancel(ctx), todo)
-	s.endTask(ctx, nil)
+	s.endTask(ctx, abortErr)
 }
 
 func (s *Service) rescan(changed map[string]map[string]bool) {

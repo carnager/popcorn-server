@@ -29,8 +29,9 @@ const (
 )
 
 var (
-	themerrBase   = "https://themerr.lizardbyte.dev/ThemerrDB"
-	themeCooldown = 2 * time.Second
+	themerrBase     = "https://themerr.lizardbyte.dev/ThemerrDB"
+	themeCooldown   = 2 * time.Second
+	trailerCooldown = 4 * time.Second
 )
 
 // saveLogo stores the best PNG logo. TMDb also offers SVGs, which nothing here
@@ -169,6 +170,36 @@ func ytdlpError(out []byte, err error) error {
 	return fmt.Errorf("yt-dlp failed: %w", err)
 }
 
+func resolveCookiesFile(raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			p = filepath.Join(home, p[2:])
+		}
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return "", fmt.Errorf("yt-dlp cookies file not found: %s", p)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("yt-dlp cookies path is a directory: %s", p)
+	}
+	return p, nil
+}
+
+// isYouTubeBotCheck reports whether a yt-dlp error indicates YouTube's
+// IP/session-level bot verification or rate-limit rather than a per-video issue.
+func isYouTubeBotCheck(msg string) bool {
+	s := strings.ToLower(msg)
+	if strings.Contains(s, "not a bot") && strings.Contains(s, "confirm you") {
+		return true
+	}
+	return strings.Contains(s, "http error 429") || strings.Contains(s, "too many requests")
+}
+
 func resolveTool(name string) (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
@@ -191,7 +222,12 @@ func (s *Service) downloadTheme(ctx context.Context, tmdb int) ([]byte, error) {
 	if err != nil || link == "" {
 		return nil, err
 	}
-	ytdlpBin, err := resolveTool(s.ytdlp)
+	ytdlpPath, ffmpegPath, rawCookies := s.ytdlpTools()
+	ytdlpBin, err := resolveTool(ytdlpPath)
+	if err != nil {
+		return nil, err
+	}
+	cookiesPath, err := resolveCookiesFile(rawCookies)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +265,10 @@ func (s *Service) downloadTheme(ctx context.Context, tmdb int) ([]byte, error) {
 		"--audio-quality", "192K",
 		"-o", filepath.Join(tmp, "theme.%(ext)s"),
 	}
-	if ffmpegBin, err := exec.LookPath(s.ffmpeg); err == nil {
+	if cookiesPath != "" {
+		args = append(args, "--cookies", cookiesPath)
+	}
+	if ffmpegBin, err := exec.LookPath(ffmpegPath); err == nil {
 		args = append(args, "--ffmpeg-location", ffmpegBin)
 	}
 	args = append(args, "--", link)
@@ -367,14 +406,19 @@ func (s *Service) downloadTrailer(ctx context.Context, tmdb int, dest string) (b
 	if err != nil || link == "" {
 		return false, err
 	}
-	ytdlpBin, err := resolveTool(s.ytdlp)
+	ytdlpPath, ffmpegPath, rawCookies := s.ytdlpTools()
+	ytdlpBin, err := resolveTool(ytdlpPath)
+	if err != nil {
+		return false, err
+	}
+	cookiesPath, err := resolveCookiesFile(rawCookies)
 	if err != nil {
 		return false, err
 	}
 	s.themeMu.Lock()
 	defer s.themeMu.Unlock()
-	if themeCooldown > 0 && !s.lastThemeAt.IsZero() {
-		if wait := themeCooldown - time.Since(s.lastThemeAt); wait > 0 {
+	if trailerCooldown > 0 && !s.lastThemeAt.IsZero() {
+		if wait := trailerCooldown - time.Since(s.lastThemeAt); wait > 0 {
 			timer := time.NewTimer(wait)
 			select {
 			case <-timer.C:
@@ -403,7 +447,10 @@ func (s *Service) downloadTrailer(ctx context.Context, tmdb int, dest string) (b
 		"--merge-output-format", "mp4",
 		"-o", filepath.Join(tmp, "trailer.%(ext)s"),
 	}
-	if ffmpegBin, err := exec.LookPath(s.ffmpeg); err == nil {
+	if cookiesPath != "" {
+		args = append(args, "--cookies", cookiesPath)
+	}
+	if ffmpegBin, err := exec.LookPath(ffmpegPath); err == nil {
 		args = append(args, "--ffmpeg-location", ffmpegBin)
 	}
 	args = append(args, "--", link)

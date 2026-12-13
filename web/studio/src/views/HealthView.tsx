@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Download,
   RefreshCw,
@@ -25,15 +26,18 @@ export function HealthView({
   upkeep,
   onPostUpkeep,
   onOpenTitle,
+  onOpenCookiesSettings,
 }: {
   upkeep: UpkeepState | null;
   onPostUpkeep: (action: string, body?: unknown) => Promise<void>;
   onOpenTitle: (id: string) => void;
+  onOpenCookiesSettings?: () => void;
 }) {
   const { toast } = useToast();
   const [kind, setKind] = useState<string>("");
   const [showUnavail, setShowUnavail] = useState(false);
   const [search, setSearch] = useState("");
+  const [dismissedTaskId, setDismissedTaskId] = useState<number | null>(null);
 
   // Hygiene scanner state
   const [hygiene, setHygiene] = useState<StudioHygieneReport | null>(null);
@@ -244,7 +248,11 @@ export function HealthView({
         <div className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
           <div className="flex-1 min-w-0">
             <ProgressBar
-              label={`${task.stage || "Working"}${task.current ? ` · ${task.current}` : ""}`}
+              label={`${task.stage || "Working"}${task.current ? ` · ${task.current}` : ""}${
+                task.kind === "extras" && (task.added > 0 || task.failed > 0)
+                  ? ` (${task.added} added${task.failed > 0 ? `, ${task.failed} failed` : ""})`
+                  : ""
+              }`}
               done={task.done}
               total={task.total}
               indeterminate={!task.total}
@@ -256,6 +264,71 @@ export function HealthView({
           </Button>
         </div>
       )}
+
+      {/* Finished task error / issues banner */}
+      {!running &&
+        task &&
+        task.id !== dismissedTaskId &&
+        (task.error || (task.kind === "extras" && (task.failed > 0 || (task.issues && task.issues.length > 0)))) && (
+          <div
+            className={`rounded-xl border p-3.5 flex flex-col gap-2.5 ${
+              task.error ? "border-danger/45 bg-danger/10" : "border-warn/40 bg-warn/10"
+            }`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertTriangle
+                  className={`h-4 w-4 shrink-0 mt-0.5 ${task.error ? "text-danger" : "text-warn"}`}
+                />
+                <div className="min-w-0">
+                  <div className={`text-xs font-semibold ${task.error ? "text-danger" : "text-warn"}`}>
+                    {task.error
+                      ? task.error.toLowerCase().includes("cookie") || task.error.toLowerCase().includes("bot")
+                        ? "YouTube cookies missing or expired"
+                        : "Upkeep stopped with an error"
+                      : `${task.failed.toLocaleString()} item${task.failed === 1 ? "" : "s"} failed during last fill`}
+                  </div>
+                  {task.error && <div className="mt-0.5 text-xs text-ink">{task.error}</div>}
+                  {task.kind === "extras" && (
+                    <div className="mt-0.5 text-[11px] text-ink-2">
+                      {task.added.toLocaleString()} added
+                      {task.unavailable > 0 ? ` · ${task.unavailable.toLocaleString()} unavailable` : ""}
+                      {task.failed > 0 ? ` · ${task.failed.toLocaleString()} failed` : ""}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onOpenCookiesSettings &&
+                  (task.error?.toLowerCase().includes("cookie") ||
+                    task.error?.toLowerCase().includes("bot") ||
+                    task.issues?.some(
+                      (i) =>
+                        i.message.toLowerCase().includes("not a bot") ||
+                        i.message.toLowerCase().includes("cookies") ||
+                        i.message.toLowerCase().includes("confirm your age"),
+                    )) && (
+                    <Button size="xs" variant="primary" onClick={onOpenCookiesSettings}>
+                      Update YouTube cookies
+                    </Button>
+                  )}
+                <Button size="xs" variant="ghost" onClick={() => setDismissedTaskId(task.id)}>
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+            {task.issues && task.issues.length > 0 && (
+              <div className="max-h-40 overflow-y-auto divide-y divide-line rounded-lg border border-line bg-panel text-xs">
+                {task.issues.map((iss, idx) => (
+                  <div key={idx} className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2 px-3 py-1.5">
+                    <span className="font-medium text-ink shrink-0">{iss.title}</span>
+                    <span className="text-[11px] text-ink-2 break-words">{iss.message}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Hygiene details drawer when issues or results exist */}
       {(hygiene && hygiene.items.length > 0) || hygieneResult ? (

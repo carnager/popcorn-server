@@ -154,6 +154,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/settings", a.adminGetSettings)
 	mux.HandleFunc("PUT /api/admin/settings", a.adminPutSettings)
 	mux.HandleFunc("POST /api/admin/settings/test", a.adminTestSetting)
+	mux.HandleFunc("POST /api/admin/settings/ytdlp-cookies", a.adminUploadYtDlpCookies)
 	mux.HandleFunc("GET /api/admin/libraries", a.adminListLibraries)
 	mux.HandleFunc("POST /api/admin/libraries", a.adminCreateLibrary)
 	mux.HandleFunc("PUT /api/admin/libraries/{id}", a.adminUpdateLibrary)

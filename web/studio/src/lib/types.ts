@@ -472,6 +472,7 @@ export interface AdminSettings {
     ffmpegPath: string;
     ffprobePath: string;
     ytDlpPath: string;
+    ytDlpCookiesPath: string;
     hwAccel: string;
     hwDevice: string;
   };

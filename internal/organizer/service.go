@@ -126,9 +126,10 @@ type Options struct {
 	// FetchTrailer saves a movie's trailer to dest, reporting whether one existed.
 	FetchTrailer func(ctx context.Context, tmdb int, dest string) (bool, error)
 	// FFmpeg, FFprobe, and YtDlp are the external tool binaries.
-	FFmpeg  string
-	FFprobe string
-	YtDlp   string
+	FFmpeg       string
+	FFprobe      string
+	YtDlp        string
+	YtDlpCookies string
 	// FetchIMDb returns IMDb's gzipped ratings export.
 	FetchIMDb func(ctx context.Context) (io.ReadCloser, error)
 	// FanartKey enables fanart.tv as the first source for logos.
@@ -155,9 +156,10 @@ type Service struct {
 	fetchFanart  func(ctx context.Context, kind string, id int) (fanartArt, error)
 	wake        chan struct{}
 	running     *runningJob
-	ffmpeg      string
-	ffprobe     string
-	ytdlp       string
+	ffmpeg       string
+	ffprobe      string
+	ytdlp        string
+	ytdlpCookies string
 	themeMu     sync.Mutex
 	lastThemeAt time.Time
 	info        infoCache
@@ -215,6 +217,7 @@ func New(ctx context.Context, opts Options) *Service {
 	if s.ytdlp == "" {
 		s.ytdlp = "yt-dlp"
 	}
+	s.ytdlpCookies = strings.TrimSpace(opts.YtDlpCookies)
 	if s.probe == nil {
 		s.probe = func(ctx context.Context, path string) (time.Duration, error) {
 			s.mu.RLock()
@@ -247,7 +250,7 @@ func New(ctx context.Context, opts Options) *Service {
 }
 
 // UpdateConfig hot-reloads libraries, TMDb, Fanart key, and external tool paths.
-func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmpeg, ffprobe, ytdlp string) {
+func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmpeg, ffprobe, ytdlp, ytdlpCookies string) {
 	if ffmpeg == "" {
 		ffmpeg = "ffmpeg"
 	}
@@ -263,6 +266,7 @@ func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmp
 	s.ffmpeg = ffmpeg
 	s.ffprobe = ffprobe
 	s.ytdlp = ytdlp
+	s.ytdlpCookies = strings.TrimSpace(ytdlpCookies)
 	if key := strings.TrimSpace(fanartKey); key != "" {
 		s.fetchFanart = func(ctx context.Context, kind string, id int) (fanartArt, error) {
 			return fetchFanart(ctx, key, kind, id)
@@ -273,6 +277,13 @@ func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmp
 	s.incoming = incomingFolder(s)
 	s.index = nil
 	s.mu.Unlock()
+}
+
+func (s *Service) ytdlpTools() (ytdlp, ffmpeg, cookies string) {
+	s.mu.RLock()
+	ytdlp, ffmpeg, cookies = s.ytdlp, s.ffmpeg, s.ytdlpCookies
+	s.mu.RUnlock()
+	return ytdlp, ffmpeg, cookies
 }
 
 // Folders returns the configured download folders.

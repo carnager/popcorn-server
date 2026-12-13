@@ -118,6 +118,9 @@ func (a *App) buildRuntimeConfig(db map[string]string) (config.Config, error) {
 	if v, ok := db["transcode.ytDlpPath"]; ok && !locked("ytDlpPath") {
 		base.YtDlpPath = v
 	}
+	if v, ok := db["transcode.ytDlpCookiesPath"]; ok && !locked("ytDlpCookiesPath") {
+		base.YtDlpCookiesPath = v
+	}
 	if v, ok := db["transcode.hwAccel"]; ok && !locked("hwAccel") {
 		base.HWAccel = v
 	}
@@ -200,7 +203,7 @@ func (a *App) applyRuntimeConfig(next config.Config) {
 		if strings.TrimSpace(next.TMDbAPIKey) != "" || strings.TrimSpace(next.TMDbReadToken) != "" {
 			tmdb = organizerTMDb{a}
 		}
-		org.UpdateConfig(next.Libraries, tmdb, next.FanartAPIKey, next.FFmpegPath, next.FFprobePath, next.YtDlpPath)
+		org.UpdateConfig(next.Libraries, tmdb, next.FanartAPIKey, next.FFmpegPath, next.FFprobePath, next.YtDlpPath, next.YtDlpCookiesPath)
 	}
 	if hook != nil {
 		hook(next.Clone())
@@ -260,11 +263,12 @@ type adminSettingsResponse struct {
 }
 
 type adminTranscodeSettings struct {
-	FFmpegPath  string `json:"ffmpegPath"`
-	FFprobePath string `json:"ffprobePath"`
-	YtDlpPath   string `json:"ytDlpPath"`
-	HWAccel     string `json:"hwAccel"`
-	HWDevice    string `json:"hwDevice"`
+	FFmpegPath       string `json:"ffmpegPath"`
+	FFprobePath      string `json:"ffprobePath"`
+	YtDlpPath        string `json:"ytDlpPath"`
+	YtDlpCookiesPath string `json:"ytDlpCookiesPath"`
+	HWAccel          string `json:"hwAccel"`
+	HWDevice         string `json:"hwDevice"`
 }
 
 type adminScannerSettings struct {
@@ -303,11 +307,12 @@ func (a *App) buildAdminSettingsResponse(cfg config.Config) adminSettingsRespons
 		DatabasePath: cfg.DatabasePath,
 		LogLevel:     cfg.LogLevel,
 		Transcode: adminTranscodeSettings{
-			FFmpegPath:  cfg.FFmpegPath,
-			FFprobePath: cfg.FFprobePath,
-			YtDlpPath:   cfg.YtDlpPath,
-			HWAccel:     cfg.HWAccel,
-			HWDevice:    cfg.HWDevice,
+			FFmpegPath:       cfg.FFmpegPath,
+			FFprobePath:      cfg.FFprobePath,
+			YtDlpPath:        cfg.YtDlpPath,
+			YtDlpCookiesPath: cfg.YtDlpCookiesPath,
+			HWAccel:          cfg.HWAccel,
+			HWDevice:         cfg.HWDevice,
 		},
 		Scanner: adminScannerSettings{
 			ScanOnStart:       cfg.ScanOnStart,
@@ -348,11 +353,12 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		LogLevel  *string `json:"logLevel"`
 		Transcode *struct {
-			FFmpegPath  *string `json:"ffmpegPath"`
-			FFprobePath *string `json:"ffprobePath"`
-			YtDlpPath   *string `json:"ytDlpPath"`
-			HWAccel     *string `json:"hwAccel"`
-			HWDevice    *string `json:"hwDevice"`
+			FFmpegPath       *string `json:"ffmpegPath"`
+			FFprobePath      *string `json:"ffprobePath"`
+			YtDlpPath        *string `json:"ytDlpPath"`
+			YtDlpCookiesPath *string `json:"ytDlpCookiesPath"`
+			HWAccel          *string `json:"hwAccel"`
+			HWDevice         *string `json:"hwDevice"`
 		} `json:"transcode"`
 		Scanner *struct {
 			ScanOnStart       *bool   `json:"scanOnStart"`
@@ -418,6 +424,7 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 		setStr("ffmpegPath", "transcode.ffmpegPath", in.Transcode.FFmpegPath)
 		setStr("ffprobePath", "transcode.ffprobePath", in.Transcode.FFprobePath)
 		setStr("ytDlpPath", "transcode.ytDlpPath", in.Transcode.YtDlpPath)
+		setStr("ytDlpCookiesPath", "transcode.ytDlpCookiesPath", in.Transcode.YtDlpCookiesPath)
 		setStr("hwAccel", "transcode.hwAccel", in.Transcode.HWAccel)
 		setStr("hwDevice", "transcode.hwDevice", in.Transcode.HWDevice)
 	}
@@ -456,6 +463,130 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+	}
+	a.applyRuntimeConfig(next)
+	writeJSON(w, http.StatusOK, a.buildAdminSettingsResponse(next))
+}
+
+func (a *App) adminUploadYtDlpCookies(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.requireAdmin(w, r); !ok {
+		return
+	}
+	cfg := a.config()
+	if cfg.EnvOverrides != nil && cfg.EnvOverrides["ytDlpCookiesPath"] {
+		http.Error(w, "ytDlpCookiesPath is locked by POPCORN_YTDLP_COOKIES", http.StatusConflict)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 5<<20)
+	var data []byte
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "application/json") {
+		var in struct {
+			Content string `json:"content"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		data = []byte(in.Content)
+	} else {
+		if err := r.ParseMultipartForm(5 << 20); err != nil {
+			http.Error(w, "invalid upload (max 5 MB)", http.StatusBadRequest)
+			return
+		}
+		file, _, err := r.FormFile("file")
+		if err != nil {
+			http.Error(w, "missing cookies file", http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		var errRead error
+		data, errRead = io.ReadAll(io.LimitReader(file, 5<<20))
+		if errRead != nil {
+			http.Error(w, "could not read cookies file", http.StatusBadRequest)
+			return
+		}
+	}
+	cookieLines := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		cookieLines++
+	}
+	if cookieLines == 0 {
+		http.Error(w, "pasted/uploaded cookies contain no cookie entries", http.StatusBadRequest)
+		return
+	}
+
+	dest := strings.TrimSpace(cfg.YtDlpCookiesPath)
+	if dest != "" {
+		if strings.HasPrefix(dest, "~/") {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				dest = filepath.Join(home, dest[2:])
+			}
+		}
+		dest = filepath.Clean(dest)
+	} else {
+		targetDir := ""
+		if cfg.ConfigPath != "" {
+			targetDir = filepath.Dir(cfg.ConfigPath)
+		} else if cfg.DatabasePath != "" {
+			targetDir = filepath.Dir(cfg.DatabasePath)
+		} else {
+			targetDir = "."
+		}
+		dest = filepath.Join(targetDir, "youtube-cookies.txt")
+	}
+	targetDir := filepath.Dir(dest)
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tmp, err := os.CreateTemp(targetDir, "youtube-cookies-*.tmp")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tmpPath := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := os.Rename(tmpPath, dest); err != nil {
+		_ = os.Remove(tmpPath)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	cur, err := a.readAllAppSettings(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	cur["transcode.ytDlpCookiesPath"] = dest
+	next, err := a.buildRuntimeConfig(cur)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := a.saveAppSetting(r.Context(), "transcode.ytDlpCookiesPath", dest); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	a.applyRuntimeConfig(next)
 	writeJSON(w, http.StatusOK, a.buildAdminSettingsResponse(next))
@@ -512,6 +643,78 @@ func (a *App) adminTestSetting(w http.ResponseWriter, r *http.Request) {
 		}
 		line := strings.TrimSpace(strings.Split(string(out), "\n")[0])
 		respond(true, fmt.Sprintf("%s (%s)", line, resolved))
+
+	case "ytdlpCookies":
+		p := strings.TrimSpace(in.Value)
+		if p == "" {
+			p = cfg.YtDlpCookiesPath
+		}
+		if p == "" {
+			respond(false, "no cookies file path configured")
+			return
+		}
+		if strings.HasPrefix(p, "~/") {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				p = filepath.Join(home, p[2:])
+			}
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			respond(false, err.Error())
+			return
+		}
+		if info.IsDir() {
+			respond(false, fmt.Sprintf("%s is a directory", p))
+			return
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			respond(false, fmt.Sprintf("not readable: %v", err))
+			return
+		}
+		cookieLines := 0
+		for _, line := range strings.Split(string(b), "\n") {
+			s := strings.TrimSpace(line)
+			if s == "" || strings.HasPrefix(s, "#") {
+				continue
+			}
+			cookieLines++
+		}
+		if cookieLines == 0 {
+			respond(false, fmt.Sprintf("%s contains no cookie entries", p))
+			return
+		}
+		ytBin := cfg.YtDlpPath
+		if ytBin == "" {
+			ytBin = "yt-dlp"
+		}
+		resolved, err := exec.LookPath(ytBin)
+		if err != nil {
+			respond(true, fmt.Sprintf("%s readable (%d cookies; yt-dlp not in PATH to live-verify)", p, cookieLines))
+			return
+		}
+		testCtx, testCancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer testCancel()
+		out, err := exec.CommandContext(testCtx, resolved,
+			"--no-playlist", "--simulate", "--no-warnings", "--no-cache-dir",
+			"--cookies", p, "--print", "title", "--",
+			"https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		).CombinedOutput()
+		if err != nil {
+			detail := strings.TrimSpace(string(out))
+			for _, ln := range strings.Split(detail, "\n") {
+				if strings.HasPrefix(strings.TrimSpace(ln), "ERROR:") {
+					detail = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "ERROR:"))
+					break
+				}
+			}
+			if detail == "" {
+				detail = err.Error()
+			}
+			respond(false, fmt.Sprintf("YouTube check failed: %s", detail))
+			return
+		}
+		respond(true, fmt.Sprintf("Valid (%d cookies, YouTube verified)", cookieLines))
 
 	case "hwDevice":
 		dev := strings.TrimSpace(in.Value)
