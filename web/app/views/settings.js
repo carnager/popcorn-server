@@ -141,7 +141,7 @@ function AccountSection({ user }) {
     <//>
     ${user?.isAdmin && html`<${Group} title="Server administration">
       <${Row} title="Popcorn Studio" description="Manage libraries, API keys, transcoding, scanner, users, and Android builds.">
-        <a class="btn btn-primary" href="/studio/settings" target="_blank" rel="noopener noreferrer">Open Studio Settings</a>
+        <a class="btn btn-primary" href="/studio/settings">Open Studio Settings</a>
       <//>
     <//>`}`;
 }

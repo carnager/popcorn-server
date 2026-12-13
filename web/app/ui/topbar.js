@@ -118,7 +118,7 @@ export function TopBar({ user, overlay = false }) {
     <${Brand} />
     <nav class="sections" aria-label="Sections">
       ${links.map((l) => l.external
-        ? html`<a key=${l.key} href=${l.href} target="_blank" rel="noopener noreferrer" class="section-link">${l.label}</a>`
+        ? html`<a key=${l.key} href=${l.href} class="section-link">${l.label}</a>`
         : html`<${Link} key=${l.key} href=${l.href} class=${cx("section-link", section === l.key && "is-active")} aria-current=${section === l.key ? "page" : undefined}>${l.label}<//>`)}
     </nav>
     <div class="topbar-end">
