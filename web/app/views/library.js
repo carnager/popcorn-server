@@ -106,9 +106,9 @@ function Toolbar({ library, filters, total }) {
 }
 
 export function LibraryView({ libraryId, query }) {
-  const { data: libraries } = useResource(R.libraries());
+  const { data: libraries, loading } = useResource(R.libraries());
   const library = (libraries || []).find((l) => l.id === libraryId);
-  if (!libraries) return html`<main class="page library"><div class="grid">${Array.from({ length: 18 }, (_, i) => html`<${SkeletonCard} key=${i} />`)}</div></main>`;
+  if (loading) return html`<main class="page library"><div class="grid">${Array.from({ length: 18 }, (_, i) => html`<${SkeletonCard} key=${i} />`)}</div></main>`;
   if (!library) return html`<main class="page"><${Empty} title="Library not found" /></main>`;
   return html`<${LibraryGrid} key=${library.id} library=${library} filters=${readFilters(query)} />`;
 }
@@ -164,9 +164,10 @@ function LibraryGrid({ library, filters }) {
   for (let i = 0; i < results.length; i++) {
     const r = results[i];
     if (r.error) { error = r.error; break; }
-    if (!r.data) { pending = true; break; }
-    rows.push(...r.data);
-    if (r.data.length < chunks[i].limit) { complete = true; break; }
+    if (r.loading || r.data === undefined) { pending = true; break; }
+    const list = Array.isArray(r.data) ? r.data : [];
+    rows.push(...list);
+    if (list.length < chunks[i].limit) { complete = true; break; }
   }
 
   // Load the next chunk before the user reaches the end.

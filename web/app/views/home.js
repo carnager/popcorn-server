@@ -10,7 +10,7 @@ import { Artwork, hasArtwork } from "../ui/artwork.js";
 import { ItemCard, ShowCard, SkeletonCard } from "../ui/cards.js";
 import { Shelf } from "../ui/shelf.js";
 import { Icon } from "../ui/icons.js";
-import { ErrorState } from "../ui/controls.js";
+import { ErrorState, Empty } from "../ui/controls.js";
 import { playItem } from "../lib/play.js";
 
 const HERO_ROTATE_MS = 9000;
@@ -26,11 +26,17 @@ function heroEntries(home) {
 function Hero({ entries }) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [hidden, setHidden] = useState(() => Boolean(document.hidden));
   useEffect(() => {
-    if (paused || entries.length < 2) return undefined;
+    const onVis = () => setHidden(Boolean(document.hidden));
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+  useEffect(() => {
+    if (paused || hidden || entries.length < 2) return undefined;
     const t = setTimeout(() => setIndex((i) => (i + 1) % entries.length), HERO_ROTATE_MS);
     return () => clearTimeout(t);
-  }, [index, paused, entries.length]);
+  }, [index, paused, hidden, entries.length]);
   if (!entries.length) return null;
   const entry = entries[Math.min(index, entries.length - 1)];
   const s = entry.subject;
@@ -108,7 +114,7 @@ function HomeSection({ section }) {
   <//>`;
 }
 
-export function HomeView() {
+export function HomeView({ user }) {
   const { data: home, error, loading } = useResource(R.home());
   if (error) return html`<main class="page"><${ErrorState} error=${error} /></main>`;
   if (loading) {
@@ -119,7 +125,17 @@ export function HomeView() {
     </main>`;
   }
   const hero = heroEntries(home);
-  const sections = (home.sections || []).filter((s) => s.layout === "poster" || s.layout === "progress");
+  const sections = (home?.sections || []).filter((s) => s.layout === "poster" || s.layout === "progress");
+  const hasVisibleContent = hero.length > 0 || sections.some((s) => (s.items?.length || 0) + (s.shows?.length || 0) > 0);
+  if (!hasVisibleContent) {
+    return html`<main class="page home">
+      <${Empty} title="Your library is empty">
+        ${user?.isAdmin
+          ? html`Add movie or TV folders in Popcorn Studio and run a scan to populate your home screen.<br/><br/><a class="btn btn-primary" href="/studio/settings">Open Popcorn Studio</a>`
+          : "No titles have been added to this server yet."}
+      <//>
+    </main>`;
+  }
   return html`<main class=${cx("page", "home", hero.length && "has-hero")}>
     <${Hero} entries=${hero} />
     <div class="shelves">${sections.map((s) => html`<${HomeSection} key=${s.id} section=${s} />`)}</div>

@@ -105,6 +105,8 @@ function slotStateOf(
   return present ? "ok" : "missing";
 }
 
+const EMPTY_TITLES: StudioTitle[] = [];
+
 export function LibraryView({
   catalog,
   loading,
@@ -142,7 +144,7 @@ export function LibraryView({
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const allTitles = catalog?.titles || [];
+  const allTitles = catalog?.titles || EMPTY_TITLES;
 
   const kindCounts = useMemo(() => {
     let movies = 0;

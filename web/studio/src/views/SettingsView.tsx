@@ -67,6 +67,8 @@ function TestResultChip({ result }: { result?: { ok: boolean; detail: string } }
   );
 }
 
+const EMPTY_LIBS: AdminLibrary[] = [];
+
 export function SettingsView({
   me,
   initialSection,
@@ -170,7 +172,7 @@ export function SettingsView({
             <UsersPanel
               me={me}
               users={users}
-              libraries={libsResp?.libraries || []}
+              libraries={libsResp?.libraries || EMPTY_LIBS}
               onReload={async () => {
                 const u = await api<User[]>("/api/users");
                 setUsers(u);

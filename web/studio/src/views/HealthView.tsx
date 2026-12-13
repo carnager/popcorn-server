@@ -22,6 +22,8 @@ import type {
 import { Button, EmptyBox, Pill, ProgressBar } from "../components/ui";
 import { useToast } from "../components/Toast";
 
+const EMPTY_UPKEEP_LIST: UpkeepTitle[] = [];
+
 export function HealthView({
   upkeep,
   onPostUpkeep,
@@ -57,7 +59,7 @@ export function HealthView({
   const running = Boolean(task?.running);
   const busy = running || Boolean(audit?.auditing);
 
-  const list = audit?.list || [];
+  const list = audit?.list || EMPTY_UPKEEP_LIST;
   const actionableTitles = useMemo(() => list.filter((t) => countMissing(t.missing) > 0), [list]);
   const unavailTitles = useMemo(() => list.filter((t) => countMissing(t.unavailable) > 0), [list]);
 

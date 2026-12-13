@@ -7,6 +7,7 @@ import { Button, Pill } from "../components/ui";
 import { useToast } from "../components/Toast";
 
 type ArtKind = "poster" | "fanart" | "logo" | "season";
+const EMPTY_SEASONS: NonNullable<StudioTitleDetail["seasons"]> = [];
 
 export function ArtworkPicker({
   detail,
@@ -29,7 +30,7 @@ export function ArtworkPicker({
   const [source, setSource] = useState<"all" | "tmdb" | "fanart">("all");
   const [cacheV, setCacheV] = useState<number>(Date.now());
 
-  const seasons = detail.seasons || [];
+  const seasons = detail.seasons || EMPTY_SEASONS;
   const isShow = detail.title.kind === "tv";
 
   useEffect(() => {

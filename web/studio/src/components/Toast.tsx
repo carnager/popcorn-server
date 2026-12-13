@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from "react";
+import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
 import { CheckCircle2, AlertCircle, Info, X } from "lucide-react";
 import { cx } from "../lib/format";
 
@@ -38,8 +38,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [dismiss],
   );
 
+  const value = useMemo(() => ({ toast }), [toast]);
+
   return (
-    <Ctx.Provider value={{ toast }}>
+    <Ctx.Provider value={value}>
       {children}
       <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex flex-col gap-2 max-w-sm">
         {items.map((t) => (
@@ -47,10 +49,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             key={t.id}
             role="status"
             className={cx(
-              "pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs shadow-2xl backdrop-blur-md",
-              t.tone === "error" && "border-danger/45 bg-surface/95 text-ink",
-              t.tone === "ok" && "border-ok/40 bg-surface/95 text-ink",
-              t.tone === "info" && "border-line-strong bg-surface/95 text-ink",
+              "pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs shadow-2xl",
+              t.tone === "error" && "border-danger/45 bg-surface text-ink",
+              t.tone === "ok" && "border-ok/40 bg-surface text-ink",
+              t.tone === "info" && "border-line-strong bg-surface text-ink",
             )}
           >
             {t.tone === "ok" && <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ok" />}

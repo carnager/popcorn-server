@@ -372,7 +372,11 @@ func (a *App) libraries(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, a.librariesForUser(user))
 		return
 	}
-	writeJSON(w, http.StatusOK, a.config().Libraries)
+	libs := a.config().Libraries
+	if libs == nil {
+		libs = []config.Library{}
+	}
+	writeJSON(w, http.StatusOK, libs)
 }
 
 func (a *App) scan(w http.ResponseWriter, r *http.Request) {

@@ -20,7 +20,7 @@ setRoutes([
   {
     name: "home",
     match: (p) => (p.length === 0 ? {} : null),
-    view: () => html`<${HomeView} />`,
+    view: (_, _loc, user) => html`<${HomeView} user=${user} />`,
   },
   {
     name: "detail",

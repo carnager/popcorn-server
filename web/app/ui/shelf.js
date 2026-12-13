@@ -12,10 +12,11 @@ export function Shelf({ title, count, moreHref, children, class: className }) {
   useEffect(() => {
     const row = rowRef.current;
     if (!row) return undefined;
-    const update = () => setEdges({
-      start: row.scrollLeft <= 4,
-      end: row.scrollLeft + row.clientWidth >= row.scrollWidth - 4,
-    });
+    const update = () => {
+      const start = row.scrollLeft <= 4;
+      const end = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
+      setEdges((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+    };
     update();
     row.addEventListener("scroll", update, { passive: true });
     const observer = new ResizeObserver(update);

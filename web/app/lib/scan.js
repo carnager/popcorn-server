@@ -7,6 +7,7 @@ import { loadUserState } from "./userstate.js";
 const POLL_MS = 10_000;
 const LIBRARY_DATA = ["lib:", "home", "genres:", "decades:", "alphabet:", "show:", "seasons:", "episodes:", "item:", "search:", "watchlist", "actor:"];
 let timer = 0;
+let active = false;
 let last = "";
 
 export function scanSignature(statuses) {
@@ -24,24 +25,49 @@ export function refreshLibraryData() {
   loadUserState({ force: true }).catch(() => {});
 }
 
+function scheduleNext() {
+  clearTimeout(timer);
+  timer = 0;
+  if (!active || document.hidden) return;
+  timer = setTimeout(poll, POLL_MS);
+}
+
 async function poll() {
-  if (document.hidden) return;
-  const statuses = await api("/api/scan").catch(() => null);
-  if (!statuses || scanRunning(statuses)) return;
-  const signature = scanSignature(statuses);
-  if (!signature) return;
-  if (last && signature !== last) refreshLibraryData();
-  last = signature;
+  timer = 0;
+  if (!active || document.hidden) return;
+  try {
+    const statuses = await api("/api/scan").catch(() => null);
+    if (!active || !statuses || scanRunning(statuses)) return;
+    const signature = scanSignature(statuses);
+    if (!signature) return;
+    if (last && signature !== last) refreshLibraryData();
+    last = signature;
+  } finally {
+    scheduleNext();
+  }
+}
+
+function onVisibilityChange() {
+  if (!active) return;
+  if (document.hidden) {
+    clearTimeout(timer);
+    timer = 0;
+  } else if (!timer) {
+    poll();
+  }
 }
 
 export function startScanPolling() {
-  if (timer) return;
+  if (active) return;
+  active = true;
+  document.addEventListener("visibilitychange", onVisibilityChange);
   poll();
-  timer = setInterval(poll, POLL_MS);
 }
 
 export function stopScanPolling() {
-  clearInterval(timer);
+  active = false;
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  clearTimeout(timer);
   timer = 0;
   last = "";
 }

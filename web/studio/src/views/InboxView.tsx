@@ -61,6 +61,8 @@ function jobActive(j: JobView) {
   return j.status === "queued" || j.status === "running";
 }
 
+const EMPTY_RELEASES: InboxSummary[] = [];
+
 export function InboxView({
   inbox,
   onReload,
@@ -95,7 +97,7 @@ export function InboxView({
   const [browsing, setBrowsing] = useState(false);
   const [addingPath, setAddingPath] = useState("");
 
-  const releases = inbox?.releases || [];
+  const releases = inbox?.releases || EMPTY_RELEASES;
   const counts = inbox?.counts || {};
   const activeJobs = (inbox?.jobs || []).filter(jobActive);
   const readyCount = (counts.new || 0) + (counts.partial || 0);

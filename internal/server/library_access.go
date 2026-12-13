@@ -36,6 +36,9 @@ func (a *App) currentUser(r *http.Request) (auth.User, bool) {
 
 func (a *App) librariesForUser(user auth.User) []config.Library {
 	all := a.config().Libraries
+	if len(all) == 0 {
+		return []config.Library{}
+	}
 	if user.IsAdmin || !user.RestrictLibraries {
 		return all
 	}
@@ -61,6 +64,9 @@ func (a *App) checkLibraryAccess(w http.ResponseWriter, r *http.Request, library
 }
 
 func filterItemsForUser(user auth.User, items []media.Item) []media.Item {
+	if len(items) == 0 {
+		return []media.Item{}
+	}
 	if user.IsAdmin || !user.RestrictLibraries {
 		return items
 	}
@@ -74,6 +80,9 @@ func filterItemsForUser(user auth.User, items []media.Item) []media.Item {
 }
 
 func filterShowsForUser(user auth.User, shows []media.ShowSummary) []media.ShowSummary {
+	if len(shows) == 0 {
+		return []media.ShowSummary{}
+	}
 	if user.IsAdmin || !user.RestrictLibraries {
 		return shows
 	}

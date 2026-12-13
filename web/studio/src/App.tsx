@@ -151,6 +151,53 @@ function ThemeSwitcher() {
   );
 }
 
+function useVisibilityPoll(enabled: boolean, intervalMs: number, fn: () => Promise<void> | void) {
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let cancelled = false;
+    let timer: number | undefined;
+    let running = false;
+
+    const schedule = () => {
+      if (cancelled || document.hidden) return;
+      timer = window.setTimeout(tick, intervalMs);
+    };
+
+    const tick = async () => {
+      timer = undefined;
+      if (cancelled || document.hidden || running) return;
+      running = true;
+      try {
+        await fnRef.current();
+      } finally {
+        running = false;
+        schedule();
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timer = undefined;
+        }
+      } else if (timer === undefined && !running) {
+        void tick();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    schedule();
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [enabled, intervalMs]);
+}
+
 function StudioShell() {
   const { toast } = useToast();
   const [user, setUser] = useState<User | null | undefined>(undefined);
@@ -282,60 +329,34 @@ function StudioShell() {
     [postUpkeep, toast],
   );
 
-  // Poll while inbox or upkeep is busy
+  // Poll while inbox or upkeep is busy (visibility-aware, non-overlapping)
   const upkeepBusy = Boolean(upkeep?.task?.running || upkeep?.audit?.auditing);
   const inboxBusy = Boolean(
     inbox?.scanning ||
       inbox?.matching ||
       (inbox?.jobs || []).some((j) => j.status === "queued" || j.status === "running"),
   );
-
-  useEffect(() => {
-    if (!upkeepBusy) return;
-    const t = setInterval(() => {
-      void loadUpkeep();
-    }, 600);
-    return () => clearInterval(t);
-  }, [upkeepBusy, loadUpkeep]);
-
-  useEffect(() => {
-    if (!inboxBusy) return;
-    const t = setInterval(() => {
-      void loadInbox();
-    }, 1000);
-    return () => clearInterval(t);
-  }, [inboxBusy, loadInbox]);
-
-  // Poll settling ("Still downloading") releases every 5s until popcornd's 60s settle window clears
   const inboxSettling = (inbox?.counts?.busy || 0) > 0;
-  useEffect(() => {
-    if (!inboxSettling || inboxBusy) return;
-    const t = setInterval(() => {
-      void loadInbox();
-    }, 5000);
-    return () => clearInterval(t);
-  }, [inboxSettling, inboxBusy, loadInbox]);
+
+  useVisibilityPoll(upkeepBusy && !showSetup, 1000, loadUpkeep);
+  useVisibilityPoll(inboxBusy && !showSetup, 1500, loadInbox);
+  useVisibilityPoll(inboxSettling && !inboxBusy && !showSetup, 5000, loadInbox);
 
   // Watch /api/inbox/pulse so newly dropped files in _incoming and background updates appear live
   const pulseRev = useRef<number | null>(null);
-  useEffect(() => {
-    if (!user?.isAdmin) return;
-    const t = setInterval(async () => {
-      if (document.hidden) return;
-      try {
-        const { revision } = await api<{ revision: number }>("/api/inbox/pulse");
-        if (pulseRev.current !== null && revision !== pulseRev.current) {
-          void loadInbox();
-          void loadUpkeep();
-          void loadCatalog();
-        }
-        pulseRev.current = revision;
-      } catch {
-        /* ignore transient */
+  useVisibilityPoll(Boolean(user?.isAdmin) && !showSetup, 4000, async () => {
+    try {
+      const { revision } = await api<{ revision: number }>("/api/inbox/pulse");
+      if (pulseRev.current !== null && revision !== pulseRev.current) {
+        void loadInbox();
+        void loadUpkeep();
+        void loadCatalog();
       }
-    }, 4000);
-    return () => clearInterval(t);
-  }, [user?.isAdmin, loadInbox, loadUpkeep, loadCatalog]);
+      pulseRev.current = revision;
+    } catch {
+      /* ignore transient */
+    }
+  });
 
   // Refresh catalog whenever an inbox import job finishes
   const prevInboxBusy = useRef(false);
@@ -443,7 +464,7 @@ function StudioShell() {
     badge?: number;
     pulse?: boolean;
   }> = [
-    { id: "library", label: "Library", icon: <Library className="h-4 w-4" />, badge: catalog?.titles.length },
+    { id: "library", label: "Library", icon: <Library className="h-4 w-4" />, badge: catalog?.titles?.length },
     { id: "inbox", label: "Inbox", icon: <Inbox className="h-4 w-4" />, badge: inboxBadge || undefined },
     { id: "health", label: "Health", icon: <Sparkles className="h-4 w-4" />, badge: healthBadge || undefined },
     { id: "renamer", label: "Renamer", icon: <FolderEdit className="h-4 w-4" /> },

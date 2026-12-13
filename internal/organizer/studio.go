@@ -231,7 +231,7 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 		nfoPath string
 	}
 	shows := map[string]*showAgg{}
-	var titles []StudioTitle
+	titles := make([]StudioTitle, 0)
 
 	for _, it := range items {
 		lib, ok := libs[it.LibraryID]
