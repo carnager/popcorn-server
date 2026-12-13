@@ -11,6 +11,8 @@ databasePath = "./popcorn.db"
 ffmpegPath = "ffmpeg"
 ffprobePath = "ffprobe"
 ytDlpPath = "yt-dlp"
+# Optional Netscape cookies.txt for YouTube trailers & TV themes (also editable in Studio).
+# ytDlpCookiesPath = "~/.config/popcorn/youtube-cookies.txt"
 hwAccel = "auto"
 hwDevice = "/dev/dri/renderD128"
 
