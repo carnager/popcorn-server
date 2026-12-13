@@ -209,3 +209,51 @@ func TestWatchedShowsBuiltFromHistoryWhenSeasonsMissing(t *testing.T) {
 		t.Fatalf("expected all 3 local episodes matched, got %v", matched)
 	}
 }
+
+func TestMatchMovieRejectsConflictingTMDbOrYear(t *testing.T) {
+	items := []media.Item{
+		{
+			ID:            101,
+			Kind:          "movie",
+			Title:         "The Cycle - Die Wiederkehr",
+			OriginalTitle: "The Cycle",
+			Year:          2026,
+			TMDbID:        "900001",
+		},
+		{
+			ID:    102,
+			Kind:  "movie",
+			Title: "Unmatched Local Classic",
+			Year:  1999,
+		},
+	}
+	idx := newTraktImportIndex(items)
+
+	// Exact TMDb ID match works.
+	if it, reason := idx.matchMovie("The Cycle - Die Wiederkehr", 2026, traktIDsPayload{TMDb: 900001}); it == nil || it.ID != 101 || reason != "tmdb" {
+		t.Fatalf("expected exact TMDb match for owned movie, got item=%+v reason=%q", it, reason)
+	}
+	// Different movie with same original title and different TMDb ID (2014, 2026, or undated) must NOT match.
+	for _, tc := range []struct {
+		year int
+		tmdb int
+	}{
+		{2014, 900002},
+		{2026, 900003},
+		{0, 900004},
+	} {
+		if it, reason := idx.matchMovie("The Cycle", tc.year, traktIDsPayload{TMDb: tc.tmdb}); it != nil {
+			t.Errorf("false positive match for The Cycle (%d, tmdb=%d): got item=%d reason=%q", tc.year, tc.tmdb, it.ID, reason)
+		}
+	}
+	// Movie without local TMDb ID: same year matches, wildly different year or undated TMDb hit does NOT match.
+	if it, _ := idx.matchMovie("Unmatched Local Classic", 1999, traktIDsPayload{TMDb: 555}); it == nil || it.ID != 102 {
+		t.Fatalf("expected title+year fallback match when local movie lacks TMDb ID, got %+v", it)
+	}
+	if it, reason := idx.matchMovie("Unmatched Local Classic", 2024, traktIDsPayload{TMDb: 556}); it != nil {
+		t.Errorf("false positive match across different years: item=%d reason=%q", it.ID, reason)
+	}
+	if it, reason := idx.matchMovie("Unmatched Local Classic", 0, traktIDsPayload{TMDb: 557}); it != nil {
+		t.Errorf("false positive match for undated TMDb entry: item=%d reason=%q", it.ID, reason)
+	}
+}

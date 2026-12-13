@@ -90,8 +90,9 @@ type traktLiveScope struct {
 	showIMDb    map[string]bool
 	showTVDb    map[int]bool
 	movieTMDb   map[int]int64
-	movieIMDb   map[string]int64
+	movieIMDb       map[string]int64
 	showTitleByTMDb map[int]string
+	showTMDbByTitle map[string]map[int]bool
 }
 
 func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) traktLiveScope {
@@ -108,6 +109,7 @@ func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) trakt
 		movieTMDb:       map[int]int64{},
 		movieIMDb:       map[string]int64{},
 		showTitleByTMDb: map[int]string{},
+		showTMDbByTitle: map[string]map[int]bool{},
 	}
 	for _, it := range items {
 		if it.Kind == "movie" {
@@ -141,9 +143,21 @@ func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) trakt
 					}
 					if k := strings.ToLower(strings.TrimSpace(t.Title)); k != "" {
 						scope.shows[k] = true
+						if t.TMDbID > 0 {
+							if scope.showTMDbByTitle[k] == nil {
+								scope.showTMDbByTitle[k] = map[int]bool{}
+							}
+							scope.showTMDbByTitle[k][t.TMDbID] = true
+						}
 					}
 					if k := strings.ToLower(strings.TrimSpace(t.OriginalTitle)); k != "" {
 						scope.shows[k] = true
+						if t.TMDbID > 0 {
+							if scope.showTMDbByTitle[k] == nil {
+								scope.showTMDbByTitle[k] = map[int]bool{}
+							}
+							scope.showTMDbByTitle[k][t.TMDbID] = true
+						}
 					}
 				} else if t.Kind == "movie" {
 					if t.TMDbID > 0 {
@@ -167,6 +181,28 @@ func (s traktLiveScope) ownsShowByID(tmdbID int, imdbID string, tvdbID int) bool
 		return true
 	}
 	if tvdbID > 0 && s.showTVDb[tvdbID] {
+		return true
+	}
+	return false
+}
+
+// ownsShowForTMDb checks whether a specific TMDb TV show is in the library,
+// refusing title-only fallback if our owned show with that title is known to
+// have a different TMDb ID (e.g. remakes or same-named series).
+func (s traktLiveScope) ownsShowForTMDb(tmdbID int, titles ...string) bool {
+	if s.ownsShowByID(tmdbID, "", 0) {
+		return true
+	}
+	for _, title := range titles {
+		norm := strings.ToLower(strings.TrimSpace(title))
+		if norm == "" || !s.ownsShow(norm) {
+			continue
+		}
+		if tmdbID > 0 {
+			if knownIDs := s.showTMDbByTitle[norm]; len(knownIDs) > 0 && !knownIDs[tmdbID] {
+				continue
+			}
+		}
 		return true
 	}
 	return false

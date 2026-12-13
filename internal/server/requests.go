@@ -698,21 +698,18 @@ func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		} else {
-			if scope.ownsShowByID(row.ID, "", 0) || scope.ownsShow(title) || (hit.OriginalTitle != "" && scope.ownsShow(hit.OriginalTitle)) {
+			if scope.ownsShowForTMDb(row.ID, title, hit.OriginalTitle) {
 				hit.InLibrary = true
-			}
-			var seasonSet map[int]bool
-			if mapped := scope.showTitleByTMDb[row.ID]; mapped != "" {
-				seasonSet = showSeasonsByTitle[strings.ToLower(strings.TrimSpace(mapped))]
-			}
-			if len(seasonSet) == 0 {
-				seasonSet = showSeasonsByTitle[strings.ToLower(title)]
-			}
-			if len(seasonSet) == 0 && hit.OriginalTitle != "" {
-				seasonSet = showSeasonsByTitle[strings.ToLower(hit.OriginalTitle)]
-			}
-			if len(seasonSet) > 0 {
-				hit.InLibrary = true
+				var seasonSet map[int]bool
+				if mapped := scope.showTitleByTMDb[row.ID]; mapped != "" {
+					seasonSet = showSeasonsByTitle[strings.ToLower(strings.TrimSpace(mapped))]
+				}
+				if len(seasonSet) == 0 {
+					seasonSet = showSeasonsByTitle[strings.ToLower(title)]
+				}
+				if len(seasonSet) == 0 && hit.OriginalTitle != "" {
+					seasonSet = showSeasonsByTitle[strings.ToLower(hit.OriginalTitle)]
+				}
 				for s := range seasonSet {
 					hit.LibrarySeasons = append(hit.LibrarySeasons, s)
 				}

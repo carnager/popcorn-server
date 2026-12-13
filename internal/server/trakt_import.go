@@ -203,7 +203,7 @@ type traktExportSource struct {
 type traktImportIndex struct {
 	moviesByIMDb   map[string]media.Item
 	moviesByTMDb   map[int]media.Item
-	moviesByTitle  map[string]media.Item
+	moviesByTitle  map[string][]media.Item
 	episodesByIMDb map[string]media.Item
 	episodesByTMDb map[int]media.Item
 	episodesByTVDb map[int]media.Item
@@ -247,7 +247,7 @@ func newTraktImportIndex(items []media.Item) traktImportIndex {
 	index := traktImportIndex{
 		moviesByIMDb:   map[string]media.Item{},
 		moviesByTMDb:   map[int]media.Item{},
-		moviesByTitle:  map[string]media.Item{},
+		moviesByTitle:  map[string][]media.Item{},
 		episodesByIMDb: map[string]media.Item{},
 		episodesByTMDb: map[int]media.Item{},
 		episodesByTVDb: map[int]media.Item{},
@@ -261,6 +261,8 @@ func newTraktImportIndex(items []media.Item) traktImportIndex {
 			if imdbID == "" && tmdbID == "" && item.NFOPath != "" {
 				imdbID, tmdbID = media.ReadNFOIDs(item.NFOPath)
 			}
+			item.IMDbID = imdbID
+			item.TMDbID = tmdbID
 			hadID := false
 			if imdbID != "" {
 				index.moviesByIMDb[strings.ToLower(imdbID)] = item
@@ -274,9 +276,7 @@ func newTraktImportIndex(items []media.Item) traktImportIndex {
 				index.movieIDs++
 			}
 			for _, key := range titleKeys(item.Title, item.OriginalTitle, item.Year) {
-				if _, exists := index.moviesByTitle[key]; !exists {
-					index.moviesByTitle[key] = item
-				}
+				index.moviesByTitle[key] = append(index.moviesByTitle[key], item)
 			}
 		case "episode":
 			index.localEpisodes++
@@ -332,11 +332,36 @@ func (i traktImportIndex) matchMovie(title string, year int, ids traktIDsPayload
 		}
 	}
 	for _, key := range titleKeys(title, "", year) {
-		if item, ok := i.moviesByTitle[key]; ok {
-			if strings.Contains(key, ":") {
-				return &item, "title-year"
+		candidates := i.moviesByTitle[key]
+		for _, item := range candidates {
+			// Never match by title if both sides carry conflicting external IDs.
+			if ids.TMDb > 0 {
+				if itemTMDb, err := strconv.Atoi(strings.TrimSpace(item.TMDbID)); err == nil && itemTMDb > 0 && itemTMDb != ids.TMDb {
+					continue
+				}
 			}
-			return &item, "title"
+			if ids.IMDb != "" && item.IMDbID != "" && !strings.EqualFold(strings.TrimSpace(item.IMDbID), strings.TrimSpace(ids.IMDb)) {
+				continue
+			}
+			// Reject clearly different release years (allow +/-1 yr for international release drift).
+			if year > 0 && item.Year > 0 {
+				diff := year - item.Year
+				if diff < 0 {
+					diff = -diff
+				}
+				if diff > 1 {
+					continue
+				}
+			}
+			// Don't match an undated TMDb entry against a dated library movie on bare title alone.
+			if !strings.Contains(key, ":") && ids.TMDb > 0 && year == 0 && item.Year > 0 {
+				continue
+			}
+			matched := item
+			if strings.Contains(key, ":") {
+				return &matched, "title-year"
+			}
+			return &matched, "title"
 		}
 	}
 	return nil, ""
