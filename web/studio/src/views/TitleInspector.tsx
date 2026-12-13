@@ -358,7 +358,7 @@ export function TitleInspector({
             ) : (
               <Film className="h-5 w-5 text-ink-3" />
             )}
-            <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity text-[10px] font-medium text-ink">
+            <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity text-[10px] font-medium text-white">
               Swap
             </span>
           </button>

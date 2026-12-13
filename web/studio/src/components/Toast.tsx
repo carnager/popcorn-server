@@ -48,8 +48,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             role="status"
             className={cx(
               "pointer-events-auto flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs shadow-2xl backdrop-blur-md",
-              t.tone === "error" && "border-danger/40 bg-[#1a0f12]/95 text-ink",
-              t.tone === "ok" && "border-ok/35 bg-[#0e1b16]/95 text-ink",
+              t.tone === "error" && "border-danger/45 bg-surface/95 text-ink",
+              t.tone === "ok" && "border-ok/40 bg-surface/95 text-ink",
               t.tone === "info" && "border-line-strong bg-surface/95 text-ink",
             )}
           >

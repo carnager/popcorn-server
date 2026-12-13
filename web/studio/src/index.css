@@ -41,6 +41,117 @@
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
 }
 
+/* Studio color themes (applied via data-theme on <html>) */
+:root[data-theme="catppuccin"] {
+  color-scheme: dark;
+  --color-canvas: #11111b;
+  --color-rail: #181825;
+  --color-panel: #1a1a28;
+  --color-surface: #1e1e2e;
+  --color-surface-2: #26263a;
+  --color-surface-hover: #313244;
+  --color-line: rgba(205, 214, 244, 0.09);
+  --color-line-strong: rgba(205, 214, 244, 0.18);
+  --color-ink: #cdd6f4;
+  --color-ink-2: #a6adc8;
+  --color-ink-3: #7f849c;
+  --color-accent: #cba6f7;
+  --color-accent-hover: #d8bcfa;
+  --color-accent-ink: #11111b;
+  --color-accent-soft: rgba(203, 166, 247, 0.16);
+  --color-ok: #a6e3a1;
+  --color-warn: #f9e2af;
+  --color-danger: #f38ba8;
+}
+
+:root[data-theme="nord"] {
+  color-scheme: dark;
+  --color-canvas: #1e222a;
+  --color-rail: #232832;
+  --color-panel: #272c37;
+  --color-surface: #2e3440;
+  --color-surface-2: #353c4a;
+  --color-surface-hover: #3b4252;
+  --color-line: rgba(216, 222, 233, 0.1);
+  --color-line-strong: rgba(216, 222, 233, 0.2);
+  --color-ink: #eceff4;
+  --color-ink-2: #d8dee9;
+  --color-ink-3: #8c98ad;
+  --color-accent: #88c0d0;
+  --color-accent-hover: #9bd0df;
+  --color-accent-ink: #182026;
+  --color-accent-soft: rgba(136, 192, 208, 0.16);
+  --color-ok: #a3be8c;
+  --color-warn: #ebcb8b;
+  --color-danger: #bf616a;
+}
+
+:root[data-theme="gruvbox"] {
+  color-scheme: dark;
+  --color-canvas: #1d2021;
+  --color-rail: #222222;
+  --color-panel: #252423;
+  --color-surface: #282828;
+  --color-surface-2: #32302f;
+  --color-surface-hover: #3c3836;
+  --color-line: rgba(235, 219, 178, 0.1);
+  --color-line-strong: rgba(235, 219, 178, 0.2);
+  --color-ink: #ebdbb2;
+  --color-ink-2: #d5c4a1;
+  --color-ink-3: #928374;
+  --color-accent: #fe8019;
+  --color-accent-hover: #ff943b;
+  --color-accent-ink: #1d2021;
+  --color-accent-soft: rgba(254, 128, 25, 0.16);
+  --color-ok: #b8bb26;
+  --color-warn: #fabd2f;
+  --color-danger: #fb4934;
+}
+
+:root[data-theme="noir"] {
+  color-scheme: dark;
+  --color-canvas: #000000;
+  --color-rail: #070709;
+  --color-panel: #0b0b0e;
+  --color-surface: #111115;
+  --color-surface-2: #18181f;
+  --color-surface-hover: #22222b;
+  --color-line: rgba(255, 255, 255, 0.09);
+  --color-line-strong: rgba(255, 255, 255, 0.18);
+  --color-ink: #f5f5f7;
+  --color-ink-2: #a8a8b3;
+  --color-ink-3: #6c6c78;
+  --color-accent: #f43f5e;
+  --color-accent-hover: #fb5c76;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: rgba(244, 63, 94, 0.16);
+  --color-ok: #34d399;
+  --color-warn: #fbbf24;
+  --color-danger: #f87171;
+}
+
+:root[data-theme="paper"] {
+  color-scheme: light;
+  --color-canvas: #f2f1ec;
+  --color-rail: #e9e7e0;
+  --color-panel: #f7f6f2;
+  --color-surface: #ffffff;
+  --color-surface-2: #efeee8;
+  --color-surface-hover: #e5e3da;
+  --color-line: rgba(23, 25, 28, 0.1);
+  --color-line-strong: rgba(23, 25, 28, 0.2);
+  --color-ink: #17191c;
+  --color-ink-2: #4b525c;
+  --color-ink-3: #767f8c;
+  --color-accent: #d95d18;
+  --color-accent-hover: #c24f10;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: rgba(217, 93, 24, 0.13);
+  --color-ok: #15803d;
+  --color-warn: #b45309;
+  --color-danger: #dc2626;
+}
+
 @layer base {
   html,
   body,
@@ -75,21 +186,21 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
+    background: var(--color-line-strong);
     border-radius: 999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.22);
+    background: var(--color-ink-3);
   }
 }
 
 .checkerboard {
-  background-color: #10161e;
+  background-color: var(--color-panel);
   background-image:
-    linear-gradient(45deg, rgba(255, 255, 255, 0.04) 25%, transparent 25%),
-    linear-gradient(-45deg, rgba(255, 255, 255, 0.04) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.04) 75%),
-    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.04) 75%);
+    linear-gradient(45deg, var(--color-line) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--color-line) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--color-line) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--color-line) 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
 }

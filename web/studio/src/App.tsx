@@ -2,16 +2,19 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
+  Check,
   FolderEdit,
   Inbox,
   Library,
   Loader2,
+  Palette,
   Settings,
   ShieldAlert,
   Sparkles,
 } from "lucide-react";
 import { api, ApiError } from "./lib/api";
 import { countMissing, cx } from "./lib/format";
+import { useStudioTheme } from "./lib/themes";
 import type { InboxState, StudioCatalog, UpkeepState, User } from "./lib/types";
 import { ToastProvider, useToast } from "./components/Toast";
 import { Button } from "./components/ui";
@@ -31,6 +34,108 @@ function initialTab(): StudioTab {
     return sp === "upkeep" ? "health" : sp;
   }
   return "library";
+}
+
+function ThemeSwitcher() {
+  const { themeId, current, setTheme, themes } = useStudioTheme();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className={cx(
+          "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs transition-colors cursor-pointer",
+          open ? "bg-surface text-ink" : "text-ink-3 hover:bg-surface hover:text-ink",
+        )}
+      >
+        <span className="flex items-center gap-2 min-w-0">
+          <Palette className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{current.name}</span>
+        </span>
+        <span className="flex items-center -space-x-1 shrink-0" aria-hidden="true">
+          {current.swatches.map((hex, i) => (
+            <span
+              key={i}
+              className="h-2.5 w-2.5 rounded-full ring-1 ring-rail"
+              style={{ backgroundColor: hex }}
+            />
+          ))}
+        </span>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          className="absolute bottom-full left-0 mb-1.5 z-50 w-56 rounded-xl border border-line-strong bg-surface p-1.5 shadow-2xl"
+        >
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+            Studio Theme
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {themes.map((t) => {
+              const active = t.id === themeId;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  onClick={() => {
+                    setTheme(t.id);
+                    setOpen(false);
+                  }}
+                  className={cx(
+                    "flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer",
+                    active ? "bg-accent-soft text-accent" : "text-ink hover:bg-surface-2",
+                  )}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line-strong overflow-hidden"
+                      style={{ backgroundColor: t.swatches[0] }}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: t.swatches[2] }}
+                      />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium leading-tight">{t.name}</span>
+                      <span className={cx("block text-[10px] leading-tight mt-0.5", active ? "text-accent/80" : "text-ink-3")}>
+                        {t.tagline}
+                      </span>
+                    </span>
+                  </span>
+                  {active && <Check className="h-3.5 w-3.5 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function StudioShell() {
@@ -393,6 +498,7 @@ function StudioShell() {
               </span>
             </button>
           )}
+          <ThemeSwitcher />
           <a
             href="/"
             className="flex items-center gap-2 rounded-md px-2.5 py-2 text-xs text-ink-3 hover:bg-surface hover:text-ink transition-colors"
