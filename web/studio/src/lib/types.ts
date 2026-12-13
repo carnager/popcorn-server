@@ -373,7 +373,7 @@ export interface UpkeepTitle {
 
 export interface UpkeepTask {
   id: number;
-  kind: "extras" | "ratings";
+  kind: "extras" | "ratings" | "rescrape";
   dry?: boolean;
   running: boolean;
   stage?: string;

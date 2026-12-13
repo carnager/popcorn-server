@@ -81,17 +81,29 @@ func (s *Scanner) ScanWithLease(ctx context.Context, release func()) error {
 	return s.scan(ctx)
 }
 
+func (s *Scanner) ScanLibraryWithLease(ctx context.Context, lib config.Library, release func()) error {
+	defer release()
+	s.clearScanCaches()
+	return s.scanLibrary(ctx, lib)
+}
+
 func (s *Scanner) scan(ctx context.Context) error {
 	s.clearScanCaches()
 	if len(s.cfg.Libraries) == 0 {
 		return nil
 	}
+	var errs []error
 	for _, lib := range s.cfg.Libraries {
+		if ctx.Err() != nil {
+			errs = append(errs, ctx.Err())
+			break
+		}
 		if err := s.scanLibrary(ctx, lib); err != nil {
-			return err
+			s.log.Error("scan library failed; continuing remaining libraries", "library", lib.ID, "error", err)
+			errs = append(errs, fmt.Errorf("%s: %w", lib.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (s *Scanner) ScanPaths(ctx context.Context, lib config.Library, paths []string) error {
@@ -386,9 +398,14 @@ func (s *Scanner) scanFileChanged(lib config.Library, path string, info os.FileI
 }
 
 func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
+	if s.cfg.ScanTimeout > 0 {
+		var libCancel context.CancelFunc
+		ctx, libCancel = context.WithTimeout(ctx, s.cfg.ScanTimeout)
+		defer libCancel()
+	}
 	started := time.Now().UTC().Format(time.RFC3339)
 	stats := &scanStats{}
-	lastProgress := &atomic.Int64{}
+	lastProgressAt := &atomic.Int64{}
 	status := func(state, message string) ScanStatus {
 		filesSeen := stats.filesSeen.Load()
 		mediaFound := stats.mediaFound.Load()
@@ -466,6 +483,7 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 			if imported <= 10 || imported%250 == 0 {
 				s.log.Debug("scan items imported", "library", lib.ID, "imported", imported)
 			}
+			s.storeProgress(context.Background(), lib.ID, started, stats, lastProgressAt)
 			batch = batch[:0]
 			return true
 		}
@@ -538,8 +556,8 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 		if mediaFound <= 10 || mediaFound%250 == 0 {
 			s.log.Debug("scan media found", "library", lib.ID, "mediaFound", mediaFound, "path", path)
 		}
-		if mediaFound%500 == 0 {
-			s.storeProgress(context.Background(), lib.ID, started, stats, lastProgress)
+		if mediaFound%25 == 0 {
+			s.storeProgress(context.Background(), lib.ID, started, stats, lastProgressAt)
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -625,12 +643,16 @@ func (s *Scanner) reportAdded(lib config.Library, added []string) {
 	s.OnItemsAdded(added)
 }
 
-func (s *Scanner) storeProgress(ctx context.Context, libraryID, started string, stats *scanStats, last *atomic.Int64) {
-	imported := stats.itemsImported.Load()
-	if imported == last.Load() {
+func (s *Scanner) storeProgress(ctx context.Context, libraryID, started string, stats *scanStats, lastAt *atomic.Int64) {
+	now := time.Now().UnixNano()
+	prev := lastAt.Load()
+	if prev > 0 && now-prev < int64(2*time.Second) {
 		return
 	}
-	last.Store(imported)
+	if !lastAt.CompareAndSwap(prev, now) {
+		return
+	}
+	imported := stats.itemsImported.Load()
 	filesSeen := stats.filesSeen.Load()
 	mediaFound := stats.mediaFound.Load()
 	_ = s.store.SetScanStatus(ctx, ScanStatus{

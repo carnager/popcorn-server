@@ -10,7 +10,6 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
-import { api } from "../lib/api";
 import { countMissing, EXTRA_KINDS, formatBytes, formatMissingSummary, formatRelTime } from "../lib/format";
 import type {
   MissingCounts,
@@ -20,39 +19,52 @@ import type {
   UpkeepTitle,
 } from "../lib/types";
 import { Button, EmptyBox, Pill, ProgressBar } from "../components/ui";
-import { useToast } from "../components/Toast";
 
 const EMPTY_UPKEEP_LIST: UpkeepTitle[] = [];
 
+export interface HygieneApplyOptions {
+  fixDeadThumbs: boolean;
+  fillTmdbIds: boolean;
+  removeSceneNfos: boolean;
+  removeArtworkClutter: boolean;
+  consolidateActors: boolean;
+}
+
 export function HealthView({
   upkeep,
+  hygiene,
+  scanningHygiene,
+  applyingHygiene,
+  hygieneResult,
+  onScanHygiene,
+  onApplyHygiene,
   onPostUpkeep,
   onOpenTitle,
   onOpenCookiesSettings,
 }: {
   upkeep: UpkeepState | null;
+  hygiene: StudioHygieneReport | null;
+  scanningHygiene: boolean;
+  applyingHygiene: boolean;
+  hygieneResult: StudioHygieneResult | null;
+  onScanHygiene: () => Promise<void>;
+  onApplyHygiene: (opts: HygieneApplyOptions) => Promise<void>;
   onPostUpkeep: (action: string, body?: unknown) => Promise<void>;
   onOpenTitle: (id: string) => void;
   onOpenCookiesSettings?: () => void;
 }) {
-  const { toast } = useToast();
   const [kind, setKind] = useState<string>("");
   const [showUnavail, setShowUnavail] = useState(false);
   const [search, setSearch] = useState("");
   const [dismissedTaskId, setDismissedTaskId] = useState<number | null>(null);
 
-  // Hygiene scanner state
-  const [hygiene, setHygiene] = useState<StudioHygieneReport | null>(null);
-  const [scanningHygiene, setScanningHygiene] = useState(false);
-  const [applyingHygiene, setApplyingHygiene] = useState(false);
-  const [hygieneOpts, setHygieneOpts] = useState({
+  const [hygieneOpts, setHygieneOpts] = useState<HygieneApplyOptions>({
     fixDeadThumbs: true,
     fillTmdbIds: true,
     removeSceneNfos: true,
     removeArtworkClutter: false,
     consolidateActors: false,
   });
-  const [hygieneResult, setHygieneResult] = useState<StudioHygieneResult | null>(null);
 
   const audit = upkeep?.audit;
   const task = upkeep?.task;
@@ -77,39 +89,8 @@ export function HealthView({
     });
   }, [list, search, showUnavail, selectedKind]);
 
-  const scanHygiene = async () => {
-    setScanningHygiene(true);
-    setHygieneResult(null);
-    try {
-      const rep = await api<StudioHygieneReport>("/api/studio/hygiene/scan", { method: "POST" });
-      setHygiene(rep);
-    } catch (e) {
-      toast(`Hygiene scan failed: ${(e as Error).message}`, "error");
-    } finally {
-      setScanningHygiene(false);
-    }
-  };
-
-  const applyHygiene = async () => {
-    setApplyingHygiene(true);
-    try {
-      const res = await api<StudioHygieneResult>("/api/studio/hygiene/apply", {
-        method: "POST",
-        body: hygieneOpts,
-      });
-      setHygieneResult(res);
-      toast(
-        `Cleaned ${res.filesModified} NFOs · ${res.thumbsReplaced} thumbs fixed, ${res.sceneNfosRemoved} scene NFOs removed${res.clutterRemoved ? `, ${res.clutterRemoved} clutter files removed` : ""}${res.actorDirsRemoved ? `, ${res.actorsConsolidated} portraits consolidated (${res.actorDirsRemoved} folders removed)` : ""}${res.bytesReclaimed ? ` (${formatBytes(res.bytesReclaimed)} reclaimed)` : ""}`,
-        "ok",
-      );
-      await scanHygiene();
-      await onPostUpkeep("audit", {});
-    } catch (e) {
-      toast(`Hygiene cleanup failed: ${(e as Error).message}`, "error");
-    } finally {
-      setApplyingHygiene(false);
-    }
-  };
+  const scanHygiene = () => void onScanHygiene();
+  const applyHygiene = () => void onApplyHygiene(hygieneOpts);
 
   const fillLabel = selectedKind
     ? `Fill ${titleCountFor(selectedKind as keyof MissingCounts)} titles (${EXTRA_KINDS.find(([k]) => k === selectedKind)?.[1].toLowerCase()})`

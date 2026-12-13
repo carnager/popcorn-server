@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"popcorn/internal/organizer"
 )
@@ -91,16 +93,11 @@ func (a *App) studioRescrape(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	if len(body.IDs) > 0 {
-		okCount := 0
-		var errs []string
-		for _, id := range body.IDs {
-			if _, err := a.organizer.StudioRescrape(r.Context(), id, 0, body.Sections); err != nil {
-				errs = append(errs, id+": "+err.Error())
-			} else {
-				okCount++
-			}
+		if err := a.organizer.StartBatchRescrape(body.IDs, body.Sections); err != nil {
+			inboxError(w, err)
+			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"updated": okCount, "errors": errs})
+		writeJSON(w, http.StatusAccepted, map[string]any{"queued": true, "total": len(body.IDs)})
 		return
 	}
 	id := strings.TrimSpace(body.ID)
@@ -199,7 +196,9 @@ func (a *App) studioFetchTitleActors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	added, checked, err := a.organizer.FetchTitleActorPortraits(r.Context(), id)
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	added, checked, err := a.organizer.FetchTitleActorPortraits(ctx, id)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.Error(w, "title not found", http.StatusNotFound)
@@ -296,7 +295,9 @@ func (a *App) studioHygieneScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	rep, err := a.organizer.StudioHygieneScan(r.Context())
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	rep, err := a.organizer.StudioHygieneScan(ctx)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -314,7 +315,9 @@ func (a *App) studioHygieneApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	res, err := a.organizer.StudioHygieneApply(r.Context(), req)
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	res, err := a.organizer.StudioHygieneApply(ctx, req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -350,7 +353,9 @@ func (a *App) studioRenameApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	res, err := a.organizer.StudioRenameApply(r.Context(), req)
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	res, err := a.organizer.StudioRenameApply(ctx, req)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

@@ -15,12 +15,24 @@ function formatUpkeepResult(t: UpkeepTask): string {
   if (t.kind === "ratings") {
     return `${(t.changed || 0).toLocaleString()} ratings updated · ${(t.unchanged || 0).toLocaleString()} unchanged`;
   }
+  if (t.kind === "rescrape") {
+    const parts: string[] = [];
+    parts.push(`${(t.changed || 0).toLocaleString()} title${t.changed === 1 ? "" : "s"} updated`);
+    if (t.failed) parts.push(`${t.failed.toLocaleString()} failed`);
+    return parts.join(" · ");
+  }
   const added = t.added || 0;
   const parts: string[] = [];
   parts.push(`${added.toLocaleString()} file${added === 1 ? "" : "s"} added`);
   if (t.unavailable) parts.push(`${t.unavailable.toLocaleString()} unavailable online`);
   if (t.failed) parts.push(`${t.failed.toLocaleString()} failed`);
   return parts.join(" · ");
+}
+
+function upkeepKindLabel(t: UpkeepTask): string {
+  if (t.kind === "ratings") return "Ratings update";
+  if (t.kind === "rescrape") return t.stage || "Batch re-scrape";
+  return "Library upkeep fill";
 }
 
 function formatScanSummary(s: ScanStatus): string {
@@ -39,6 +51,8 @@ export function ActivityView({
   upkeep,
   scans = [],
   libraries = [],
+  scanningHygiene = false,
+  applyingHygiene = false,
   onReload,
   onTriggerScan,
   onCancelUpkeep,
@@ -47,6 +61,8 @@ export function ActivityView({
   upkeep: UpkeepState | null;
   scans?: ScanStatus[];
   libraries?: StudioLib[];
+  scanningHygiene?: boolean;
+  applyingHygiene?: boolean;
   onReload: () => void;
   onTriggerScan?: () => void;
   onCancelUpkeep: () => void;
@@ -63,7 +79,13 @@ export function ActivityView({
   const runningScans = scans.filter((s) => s.status === "running");
   const doneScans = scans.filter((s) => s.status !== "running" && (s.finishedAt || s.startedAt));
 
-  const hasRunning = activeJobs.length > 0 || Boolean(activeUpkeep) || auditRunning || runningScans.length > 0;
+  const hasRunning =
+    activeJobs.length > 0 ||
+    Boolean(activeUpkeep) ||
+    auditRunning ||
+    runningScans.length > 0 ||
+    scanningHygiene ||
+    applyingHygiene;
   const hasHistory = doneJobs.length > 0 || upkeepHistory.length > 0 || doneScans.length > 0;
 
   const cancelJob = async (id: number) => {
@@ -140,11 +162,29 @@ export function ActivityView({
             </div>
           )}
 
+          {(scanningHygiene || applyingHygiene) && (
+            <div className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
+              <div className="flex-1 min-w-0">
+                <div className="text-xs font-semibold text-ink mb-1.5">
+                  {applyingHygiene ? "NFO Hygiene cleanup" : "NFO Hygiene scan"}
+                </div>
+                <ProgressBar
+                  label={
+                    applyingHygiene
+                      ? "Cleaning NFO files, artwork clutter, and consolidating portraits…"
+                      : "Scanning library NFOs, dead thumbs, clutter, and legacy .actors/ folders…"
+                  }
+                  indeterminate
+                />
+              </div>
+            </div>
+          )}
+
           {activeUpkeep && (
             <div className="rounded-xl border border-accent/35 bg-surface p-3.5 flex items-center gap-4">
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-semibold text-ink mb-1.5">
-                  {activeUpkeep.kind === "ratings" ? "Ratings update" : "Library upkeep"}
+                  {upkeepKindLabel(activeUpkeep)}
                 </div>
                 <ProgressBar
                   label={`${activeUpkeep.stage || "Working"}${activeUpkeep.current ? ` · ${activeUpkeep.current}` : ""}`}
@@ -234,7 +274,7 @@ export function ActivityView({
                       <CheckCircle2 className="h-4 w-4 text-ok shrink-0" />
                     )}
                     <span className="text-xs font-semibold text-ink">
-                      {t.kind === "ratings" ? "Ratings update" : "Library upkeep fill"}
+                      {upkeepKindLabel(t)}
                     </span>
                   </div>
                   <span className="text-[12.5px] text-ink-3">{formatRelTime(t.finishedAt)}</span>

@@ -383,19 +383,38 @@ func (a *App) scan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireAdmin(w, r); !ok {
 		return
 	}
+	cfg := a.config()
+	libraryID := strings.TrimSpace(r.URL.Query().Get("libraryId"))
+	var targetLib *config.Library
+	if libraryID != "" {
+		for _, l := range cfg.Libraries {
+			if l.ID == libraryID {
+				cp := l
+				targetLib = &cp
+				break
+			}
+		}
+		if targetLib == nil {
+			http.Error(w, "library not found", http.StatusNotFound)
+			return
+		}
+	}
 	release, ok := media.TryStartScan()
 	if !ok {
 		http.Error(w, "scan already running", http.StatusConflict)
 		return
 	}
 	a.invalidateResponseCache()
-	cfg := a.config()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cfg.ScanTimeout)
-		defer cancel()
 		scanner := media.NewScanner(cfg, a.store, a.log)
 		scanner.OnItemsAdded = a.ItemsAdded
-		if err := scanner.ScanWithLease(ctx, release); err != nil {
+		var err error
+		if targetLib != nil {
+			err = scanner.ScanLibraryWithLease(a.ctx, *targetLib, release)
+		} else {
+			err = scanner.ScanWithLease(a.ctx, release)
+		}
+		if err != nil {
 			a.log.Error("library update failed", "error", err)
 		}
 		a.invalidateResponseCache()

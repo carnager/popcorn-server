@@ -109,11 +109,9 @@ func (a *App) setupComplete(w http.ResponseWriter, r *http.Request) {
 			scanStarted = true
 			a.invalidateResponseCache()
 			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), cfg.ScanTimeout)
-				defer cancel()
 				scanner := media.NewScanner(cfg, a.store, a.log)
 				scanner.OnItemsAdded = a.ItemsAdded
-				if err := scanner.ScanWithLease(ctx, release); err != nil {
+				if err := scanner.ScanWithLease(a.ctx, release); err != nil {
 					a.log.Error("initial library scan failed", "error", err)
 				}
 				a.invalidateResponseCache()

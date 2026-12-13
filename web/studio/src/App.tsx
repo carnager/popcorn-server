@@ -13,14 +13,22 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api, ApiError } from "./lib/api";
-import { countMissing, cx } from "./lib/format";
+import { countMissing, cx, formatBytes } from "./lib/format";
 import { useStudioTheme } from "./lib/themes";
-import type { InboxState, ScanStatus, StudioCatalog, UpkeepState, User } from "./lib/types";
+import type {
+  InboxState,
+  ScanStatus,
+  StudioCatalog,
+  StudioHygieneReport,
+  StudioHygieneResult,
+  UpkeepState,
+  User,
+} from "./lib/types";
 import { ToastProvider, useToast } from "./components/Toast";
 import { Button } from "./components/ui";
 import { LibraryView } from "./views/LibraryView";
 import { InboxView } from "./views/InboxView";
-import { HealthView } from "./views/HealthView";
+import { HealthView, type HygieneApplyOptions } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
 import { ActivityView } from "./views/ActivityView";
 import { SettingsView, type SettingsSection } from "./views/SettingsView";
@@ -209,6 +217,10 @@ function StudioShell() {
   const [inbox, setInbox] = useState<InboxState | null>(null);
   const [upkeep, setUpkeep] = useState<UpkeepState | null>(null);
   const [scans, setScans] = useState<ScanStatus[]>([]);
+  const [hygiene, setHygiene] = useState<StudioHygieneReport | null>(null);
+  const [scanningHygiene, setScanningHygiene] = useState(false);
+  const [applyingHygiene, setApplyingHygiene] = useState(false);
+  const [hygieneResult, setHygieneResult] = useState<StudioHygieneResult | null>(null);
   const [focusTitleId, setFocusTitleId] = useState<string>("");
   const [renameScope, setRenameScope] = useState<string[]>([]);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
@@ -355,6 +367,60 @@ function StudioShell() {
     [postUpkeep, toast],
   );
 
+  const batchRescrape = useCallback(
+    async (ids: string[], sections: string[]) => {
+      try {
+        await api("/api/studio/title/rescrape", { method: "POST", body: { ids, sections } });
+        const verb = sections.length === 1 && sections[0] === "cast" ? "refreshing cast for" : "re-scraping";
+        toast(`Started ${verb} ${ids.length.toLocaleString()} title${ids.length === 1 ? "" : "s"}…`, "ok");
+        await loadUpkeep();
+        window.setTimeout(() => {
+          void loadUpkeep();
+        }, 300);
+      } catch (e) {
+        toast(`Batch re-scrape failed: ${(e as Error).message}`, "error");
+      }
+    },
+    [loadUpkeep, toast],
+  );
+
+  const scanHygiene = useCallback(async () => {
+    setScanningHygiene(true);
+    setHygieneResult(null);
+    try {
+      const rep = await api<StudioHygieneReport>("/api/studio/hygiene/scan", { method: "POST" });
+      setHygiene(rep);
+    } catch (e) {
+      toast(`Hygiene scan failed: ${(e as Error).message}`, "error");
+    } finally {
+      setScanningHygiene(false);
+    }
+  }, [toast]);
+
+  const applyHygiene = useCallback(
+    async (opts: HygieneApplyOptions) => {
+      setApplyingHygiene(true);
+      try {
+        const res = await api<StudioHygieneResult>("/api/studio/hygiene/apply", {
+          method: "POST",
+          body: opts,
+        });
+        setHygieneResult(res);
+        toast(
+          `Cleaned ${res.filesModified} NFOs · ${res.thumbsReplaced} thumbs fixed, ${res.sceneNfosRemoved} scene NFOs removed${res.clutterRemoved ? `, ${res.clutterRemoved} clutter files removed` : ""}${res.actorDirsRemoved ? `, ${res.actorsConsolidated} portraits consolidated (${res.actorDirsRemoved} folders removed)` : ""}${res.bytesReclaimed ? ` (${formatBytes(res.bytesReclaimed)} reclaimed)` : ""}`,
+          "ok",
+        );
+        await scanHygiene();
+        await postUpkeep("audit", {});
+      } catch (e) {
+        toast(`Hygiene cleanup failed: ${(e as Error).message}`, "error");
+      } finally {
+        setApplyingHygiene(false);
+      }
+    },
+    [scanHygiene, postUpkeep, toast],
+  );
+
   // Poll while inbox, upkeep, or library scan is busy (visibility-aware, non-overlapping)
   const upkeepBusy = Boolean(upkeep?.task?.running || upkeep?.audit?.auditing);
   const inboxBusy = Boolean(
@@ -439,6 +505,13 @@ function StudioShell() {
           );
         } else if (t.kind === "ratings") {
           toast(`${(t.changed || 0).toLocaleString()} ratings updated`, "ok");
+        } else if (t.kind === "rescrape") {
+          const updated = t.changed || 0;
+          const failed = t.failed || 0;
+          toast(
+            `Updated ${updated.toLocaleString()} title${updated === 1 ? "" : "s"}${failed ? ` · ${failed.toLocaleString()} failed` : ""}`,
+            failed ? "error" : "ok",
+          );
         }
       }
     }
@@ -506,11 +579,13 @@ function StudioShell() {
 
   const inboxBadge = (inbox?.counts?.new || 0) + (inbox?.counts?.partial || 0) + (inbox?.counts?.review || 0);
   const healthBadge = (upkeep?.audit?.list || []).filter((t) => countMissing(t.missing) > 0).length;
+  const hygieneBusy = scanningHygiene || applyingHygiene;
   const activeJobsCount =
     (inbox?.jobs || []).filter((j) => j.status === "queued" || j.status === "running").length +
     (upkeep?.task?.running ? 1 : 0) +
     (upkeep?.audit?.auditing ? 1 : 0) +
-    runningScans.length;
+    runningScans.length +
+    (hygieneBusy ? 1 : 0);
 
   const navItems: Array<{
     id: StudioTab;
@@ -589,7 +664,7 @@ function StudioShell() {
 
         {/* Bottom status & Back to Popcorn */}
         <div className="border-t border-line p-2 flex flex-col gap-1.5">
-          {(upkeepBusy || inboxBusy || scanBusy) && (
+          {(upkeepBusy || inboxBusy || scanBusy || hygieneBusy) && (
             <button
               type="button"
               onClick={() => switchTab("activity")}
@@ -603,7 +678,11 @@ function StudioShell() {
                     ? `${upkeep.task.stage || "Working"}…`
                     : upkeep?.audit?.auditing
                       ? "Auditing library…"
-                      : "Inbox active…"}
+                      : applyingHygiene
+                        ? "Cleaning NFOs…"
+                        : scanningHygiene
+                          ? "Scanning NFOs…"
+                          : "Inbox active…"}
               </span>
             </button>
           )}
@@ -627,6 +706,7 @@ function StudioShell() {
             externalSelectedId={focusTitleId}
             onReload={loadCatalog}
             onFillTitles={fillTitles}
+            onBatchRescrape={batchRescrape}
             onSendToRenamer={(ids) => {
               setRenameScope(ids);
               switchTab("renamer");
@@ -637,6 +717,12 @@ function StudioShell() {
         {tab === "health" && (
           <HealthView
             upkeep={upkeep}
+            hygiene={hygiene}
+            scanningHygiene={scanningHygiene}
+            applyingHygiene={applyingHygiene}
+            hygieneResult={hygieneResult}
+            onScanHygiene={scanHygiene}
+            onApplyHygiene={applyHygiene}
             onPostUpkeep={postUpkeep}
             onOpenTitle={(id) => {
               setFocusTitleId(id);
@@ -661,6 +747,8 @@ function StudioShell() {
             upkeep={upkeep}
             scans={scans}
             libraries={catalog?.libraries}
+            scanningHygiene={scanningHygiene}
+            applyingHygiene={applyingHygiene}
             onReload={() => {
               void loadInbox();
               void loadScans();

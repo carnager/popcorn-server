@@ -1047,6 +1047,71 @@ func (s *Service) refreshSingleUpkeepTitle(ctx context.Context, id string) {
 	}
 }
 
+// StartBatchRescrape re-scrapes a batch of titles in the background as a
+// tracked upkeep task so it survives tab/view switches, reports live progress
+// in Studio Activity, and supports cancellation.
+func (s *Service) StartBatchRescrape(ids, sections []string) error {
+	if s.tmdb == nil {
+		return errors.New("TMDb is not configured")
+	}
+	if len(ids) == 0 {
+		return errors.New("no titles selected")
+	}
+	ctx, err := s.startTask(TaskRescrape, false)
+	if err != nil {
+		return err
+	}
+	stage := "Re-scraping titles"
+	if len(sections) == 1 && strings.EqualFold(strings.TrimSpace(sections[0]), "cast") {
+		stage = "Refreshing cast"
+	}
+	idsCopy := append([]string(nil), ids...)
+	secCopy := append([]string(nil), sections...)
+	s.bump(func(t *UpkeepTask) {
+		t.Stage = stage
+		t.Total = len(idsCopy)
+	})
+	go func() {
+		var runErr error
+		defer func() {
+			s.InvalidateStudioCatalog()
+			s.endTask(ctx, runErr)
+		}()
+		for i, id := range idsCopy {
+			if ctx.Err() != nil {
+				return
+			}
+			label := id
+			if t, _, rerr := s.resolveStudioTitle(ctx, id); rerr == nil && t != nil && t.Title != "" {
+				label = t.Title
+			}
+			s.bump(func(t *UpkeepTask) {
+				t.Current = label
+				t.Done = i
+			})
+			if _, err := s.StudioRescrape(ctx, id, 0, secCopy); err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				s.bump(func(t *UpkeepTask) {
+					t.Failed++
+					if len(t.Issues) < 40 {
+						t.Issues = append(t.Issues, UpkeepIssue{Title: label, Message: err.Error()})
+					}
+				})
+			} else {
+				s.bump(func(t *UpkeepTask) {
+					t.Changed++
+				})
+			}
+			s.bump(func(t *UpkeepTask) {
+				t.Done = i + 1
+			})
+		}
+	}()
+	return nil
+}
+
 // StudioRescrape selectively refreshes chosen sections ("metadata", "cast",
 // "ratings", "ids") from TMDb without clobbering untouched fields.
 func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID int, sections []string) (StudioTitleDetail, error) {

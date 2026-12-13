@@ -128,11 +128,9 @@ func (a *AutoScanner) scanFull(ctx context.Context, reason string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.log.Info("auto scan full scan started", "reason", reason)
-	scanCtx, cancel := context.WithTimeout(ctx, a.cfg.ScanTimeout)
-	defer cancel()
-	if err := a.scanner.Scan(scanCtx); errors.Is(err, ErrScanAlreadyRunning) {
+	if err := a.scanner.Scan(ctx); errors.Is(err, ErrScanAlreadyRunning) {
 		a.log.Info("auto scan full scan skipped", "reason", reason, "message", err.Error())
-	} else if err != nil && scanCtx.Err() == nil {
+	} else if err != nil && ctx.Err() == nil {
 		a.log.Warn("auto scan full scan failed", "reason", reason, "error", err)
 	}
 }

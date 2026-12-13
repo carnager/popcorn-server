@@ -232,7 +232,7 @@ func defaults() Config {
 		ScanOnStart:       false,
 		AutoScan:          false,
 		AutoScanInterval:  6 * time.Hour,
-		ScanTimeout:       30 * time.Minute,
+		ScanTimeout:       2 * time.Hour,
 		ReconcileInterval: time.Hour,
 		EnvOverrides:      map[string]bool{},
 	}

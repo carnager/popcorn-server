@@ -22,11 +22,9 @@ import {
   Tv,
   X,
 } from "lucide-react";
-import { api } from "../lib/api";
 import { countMissing, cx, formatBytes, resolutionTag } from "../lib/format";
 import type { StudioCatalog, StudioLib, StudioTitle } from "../lib/types";
 import { Button, EmptyBox, Pill } from "../components/ui";
-import { useToast } from "../components/Toast";
 import { TitleInspector } from "./TitleInspector";
 
 type Facet =
@@ -117,6 +115,7 @@ export function LibraryView({
   externalSelectedId,
   onReload,
   onFillTitles,
+  onBatchRescrape,
   onSendToRenamer,
 }: {
   catalog: StudioCatalog | null;
@@ -124,9 +123,9 @@ export function LibraryView({
   externalSelectedId?: string;
   onReload: (fresh?: boolean) => void;
   onFillTitles: (ids: string[], kinds?: string[]) => void;
+  onBatchRescrape: (ids: string[], sections: string[]) => Promise<void>;
   onSendToRenamer: (ids: string[]) => void;
 }) {
-  const { toast } = useToast();
   const [kindFilter, setKindFilter] = useState<"all" | "movie" | "tv">("all");
   const [libFilter, setLibFilter] = useState<string>("all");
   const [facet, setFacet] = useState<Facet>("all");
@@ -540,17 +539,7 @@ export function LibraryView({
     if (!ids.length) return;
     setBatchBusy(true);
     try {
-      const res = await api<{ updated: number; errors?: string[] }>("/api/studio/title/rescrape", {
-        method: "POST",
-        body: { ids, sections },
-      });
-      toast(
-        `Re-scraped ${res.updated} title${res.updated === 1 ? "" : "s"}${res.errors?.length ? ` · ${res.errors.length} failed` : ""}`,
-        res.errors?.length ? "error" : "ok",
-      );
-      onReload();
-    } catch (e) {
-      toast(`Batch re-scrape failed: ${(e as Error).message}`, "error");
+      await onBatchRescrape(ids, sections);
     } finally {
       setBatchBusy(false);
     }

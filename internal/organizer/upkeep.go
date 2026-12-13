@@ -26,8 +26,9 @@ import (
 // so the library stays rebuildable without lookups.
 
 const (
-	TaskExtras  = "extras"
-	TaskRatings = "ratings"
+	TaskExtras   = "extras"
+	TaskRatings  = "ratings"
+	TaskRescrape = "rescrape"
 )
 
 var ErrUpkeepBusy = errors.New("library upkeep is already running")
