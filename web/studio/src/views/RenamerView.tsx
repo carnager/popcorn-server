@@ -44,6 +44,11 @@ export function RenamerView({
   const [loading, setLoading] = useState(false);
   const [applying, setApplying] = useState(false);
 
+  // Invalidate any stale preview whenever templates, scope, or kind change.
+  useEffect(() => {
+    setPreview(null);
+  }, [templates, kind, scopedIds]);
+
   const runPreview = async () => {
     setLoading(true);
     try {
@@ -74,6 +79,9 @@ export function RenamerView({
     const runnable = preview.total - preview.conflicts;
     if (runnable <= 0) {
       toast("No conflict-free renames to apply", "error");
+      return;
+    }
+    if (!window.confirm(`Rename ${runnable.toLocaleString()} item${runnable === 1 ? "" : "s"} on disk?`)) {
       return;
     }
     setApplying(true);

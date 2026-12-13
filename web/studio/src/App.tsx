@@ -34,6 +34,7 @@ function initialTab(): StudioTab {
 function StudioShell() {
   const { toast } = useToast();
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [bootError, setBootError] = useState<string>("");
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [catalog, setCatalog] = useState<StudioCatalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
@@ -49,9 +50,20 @@ function StudioShell() {
     }
     const target = next === "library" ? "/studio" : `/studio/${next}`;
     if (window.location.pathname !== target) {
-      window.history.replaceState(null, "", target);
+      window.history.pushState(null, "", target);
     }
   };
+
+  useEffect(() => {
+    const onPopState = () => setTab(initialTab());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  useEffect(() => {
+    const label = tab.charAt(0).toUpperCase() + tab.slice(1);
+    document.title = `Popcorn Studio · ${label}`;
+  }, [tab]);
 
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true);
@@ -86,14 +98,27 @@ function StudioShell() {
   }, []);
 
   // Auth boot
-  useEffect(() => {
+  const bootAuth = useCallback(() => {
+    setBootError("");
+    setUser(undefined);
     api<{ user?: User } | User>("/api/auth/me")
       .then((res) => {
         const u = "user" in res && res.user ? res.user : (res as User);
         setUser(u);
       })
-      .catch(() => setUser(null));
+      .catch((err) => {
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          setUser(null);
+        } else {
+          setBootError((err as Error)?.message || "Could not reach Popcorn server");
+          setUser(null);
+        }
+      });
   }, []);
+
+  useEffect(() => {
+    bootAuth();
+  }, [bootAuth]);
 
   // Initial data load once admin verified
   useEffect(() => {
@@ -229,6 +254,19 @@ function StudioShell() {
       <div className="flex h-full items-center justify-center gap-2 text-xs text-ink-3">
         <Loader2 className="h-4 w-4 animate-spin text-accent" />
         Loading Popcorn Studio…
+      </div>
+    );
+  }
+
+  if (bootError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <ShieldAlert className="h-9 w-9 text-warn" />
+        <h1 className="font-display text-xl font-bold text-ink">Could not reach Popcorn</h1>
+        <p className="max-w-sm text-xs text-ink-3">{bootError}</p>
+        <Button variant="primary" size="md" onClick={bootAuth}>
+          Retry
+        </Button>
       </div>
     );
   }

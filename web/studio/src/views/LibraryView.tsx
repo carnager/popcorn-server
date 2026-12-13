@@ -126,8 +126,18 @@ export function LibraryView({
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([{ id: "title", desc: false }]);
   const [selectedId, setSelectedId] = useState<string>("");
+  const [inspectorDirty, setInspectorDirty] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
+
+  const selectTitle = (nextId: string) => {
+    if (nextId === selectedId) return;
+    if (inspectorDirty && !window.confirm("You have unsaved NFO edits. Discard changes and switch title?")) {
+      return;
+    }
+    setInspectorDirty(false);
+    setSelectedId(nextId);
+  };
 
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -454,7 +464,7 @@ export function LibraryView({
         const idx = rows.findIndex((r) => r.original.id === selectedId);
         const next = Math.min(rows.length - 1, idx + 1);
         if (next >= 0 && rows[next]) {
-          setSelectedId(rows[next].original.id);
+          selectTitle(rows[next].original.id);
           virtualizer.scrollToIndex(next, { align: "auto" });
         }
       } else if (e.key === "k" || e.key === "ArrowUp") {
@@ -462,7 +472,7 @@ export function LibraryView({
         const idx = rows.findIndex((r) => r.original.id === selectedId);
         const prev = Math.max(0, idx <= 0 ? 0 : idx - 1);
         if (rows[prev]) {
-          setSelectedId(rows[prev].original.id);
+          selectTitle(rows[prev].original.id);
           virtualizer.scrollToIndex(prev, { align: "auto" });
         }
       } else if (e.key === " " && selectedId) {
@@ -753,7 +763,7 @@ export function LibraryView({
                   return (
                     <div
                       key={row.id}
-                      onClick={() => setSelectedId(t.id)}
+                      onClick={() => selectTitle(t.id)}
                       style={{
                         position: "absolute",
                         top: 0,
@@ -793,6 +803,7 @@ export function LibraryView({
               onMutated={onReload}
               onFillOne={(id, kinds) => onFillTitles([id], kinds)}
               onSendToRenamer={onSendToRenamer}
+              onDirtyChange={setInspectorDirty}
             />
           ) : (
             <EmptyBox title="Select a title" subtitle="Inspect metadata, edit its NFO, or swap artwork." />

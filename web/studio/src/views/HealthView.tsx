@@ -189,7 +189,18 @@ export function HealthView({
               Scan NFOs
             </Button>
             {hygiene && hygiene.items.length > 0 && (
-              <Button size="sm" variant="primary" loading={applyingHygiene} onClick={applyHygiene}>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={applyingHygiene}
+                disabled={
+                  !hygieneOpts.fixDeadThumbs &&
+                  !hygieneOpts.fillTmdbIds &&
+                  !hygieneOpts.removeSceneNfos &&
+                  !hygieneOpts.removeArtworkClutter
+                }
+                onClick={applyHygiene}
+              >
                 <Sparkles className="h-3.5 w-3.5" />
                 Clean up (with backup)
               </Button>
@@ -316,6 +327,11 @@ export function HealthView({
                   <span className="shrink-0 text-[11px] text-ink-2">{it.detail}</span>
                 </div>
               ))}
+              {hygiene.items.length > 100 && (
+                <div className="px-3 py-2 text-center text-[11px] text-ink-3">
+                  Showing first 100 of {hygiene.items.length.toLocaleString()} items — cleanup applies to all matching items.
+                </div>
+              )}
             </div>
           )}
         </div>

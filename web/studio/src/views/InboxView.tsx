@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -102,14 +102,17 @@ export function InboxView({
   const reviewCount = counts.review || 0;
   const busyCount = counts.busy || 0;
 
-  // Smart default filter: if Ready is empty, jump to Review or Settling or All
+  // Smart default filter: run once when inbox first loads so we don't fight manual pill clicks.
+  const initialFilterPicked = useRef(false);
   useEffect(() => {
+    if (initialFilterPicked.current || !inbox) return;
+    initialFilterPicked.current = true;
     if (filter === "ready" && readyCount === 0) {
       if (reviewCount > 0) setFilter("review");
       else if (busyCount > 0) setFilter("busy");
       else if (releases.length > 0) setFilter("all");
     }
-  }, [readyCount, reviewCount, busyCount, releases.length]);
+  }, [inbox, filter, readyCount, reviewCount, busyCount, releases.length]);
 
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -1007,38 +1010,44 @@ export function InboxView({
                                 ) : null}
                               </div>
 
-                              {isTV && (
+                              {(isTV || plan.files.length > 1) && (
                                 <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
-                                  <label className="inline-flex items-center gap-1 text-ink-3">
-                                    S
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      defaultValue={f.numbered ? f.season : ""}
-                                      onBlur={(e) => {
-                                        const v = parseInt(e.target.value, 10);
-                                        if (!Number.isNaN(v) && v !== f.season) {
-                                          void updateFileChoice(f, { season: v, episode: f.episode || 1 });
-                                        }
-                                      }}
-                                      className="h-6 w-11 rounded border border-line-strong bg-panel px-1.5 text-center font-mono text-xs text-ink outline-none focus:border-accent"
-                                    />
-                                  </label>
-                                  <label className="inline-flex items-center gap-1 text-ink-3">
-                                    E
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      defaultValue={f.numbered ? f.episode : ""}
-                                      onBlur={(e) => {
-                                        const v = parseInt(e.target.value, 10);
-                                        if (!Number.isNaN(v) && v !== f.episode) {
-                                          void updateFileChoice(f, { season: f.season || 1, episode: v });
-                                        }
-                                      }}
-                                      className="h-6 w-11 rounded border border-line-strong bg-panel px-1.5 text-center font-mono text-xs text-ink outline-none focus:border-accent"
-                                    />
-                                  </label>
+                                  {isTV && (
+                                    <>
+                                      <label className="inline-flex items-center gap-1 text-ink-3">
+                                        S
+                                        <input
+                                          key={`${detail.id}:${f.source}:s:${f.numbered ? f.season : ""}`}
+                                          type="number"
+                                          min={0}
+                                          defaultValue={f.numbered ? f.season : ""}
+                                          onBlur={(e) => {
+                                            const v = parseInt(e.target.value, 10);
+                                            if (!Number.isNaN(v) && v !== f.season) {
+                                              void updateFileChoice(f, { season: v, episode: f.episode || 1 });
+                                            }
+                                          }}
+                                          className="h-6 w-11 rounded border border-line-strong bg-panel px-1.5 text-center font-mono text-xs text-ink outline-none focus:border-accent"
+                                        />
+                                      </label>
+                                      <label className="inline-flex items-center gap-1 text-ink-3">
+                                        E
+                                        <input
+                                          key={`${detail.id}:${f.source}:e:${f.numbered ? f.episode : ""}`}
+                                          type="number"
+                                          min={0}
+                                          defaultValue={f.numbered ? f.episode : ""}
+                                          onBlur={(e) => {
+                                            const v = parseInt(e.target.value, 10);
+                                            if (!Number.isNaN(v) && v !== f.episode) {
+                                              void updateFileChoice(f, { season: f.season || 1, episode: v });
+                                            }
+                                          }}
+                                          className="h-6 w-11 rounded border border-line-strong bg-panel px-1.5 text-center font-mono text-xs text-ink outline-none focus:border-accent"
+                                        />
+                                      </label>
+                                    </>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => void updateFileChoice(f, { excluded: !f.excluded })}

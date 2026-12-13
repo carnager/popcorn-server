@@ -46,12 +46,14 @@ export function TitleInspector({
   onClose,
   onFillOne,
   onSendToRenamer,
+  onDirtyChange,
 }: {
   titleId: string;
   onMutated: () => void;
   onClose?: () => void;
   onFillOne: (id: string, kinds?: string[]) => void;
   onSendToRenamer: (ids: string[]) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const { toast } = useToast();
   const [detail, setDetail] = useState<StudioTitleDetail | null>(null);
@@ -60,8 +62,43 @@ export function TitleInspector({
   const [artKind, setArtKind] = useState<"poster" | "fanart" | "logo" | "season">("poster");
   const [artSeason, setArtSeason] = useState<number>(1);
   const [form, setForm] = useState<StudioNFO | null>(null);
+  const [csvDraft, setCsvDraft] = useState({
+    genres: "",
+    studios: "",
+    countries: "",
+    directors: "",
+    writers: "",
+  });
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
+
+  const syncFormState = (nfo: StudioNFO) => {
+    setForm(nfo);
+    setCsvDraft({
+      genres: csvFrom(nfo.genres),
+      studios: csvFrom(nfo.studios),
+      countries: csvFrom(nfo.countries),
+      directors: csvFrom(nfo.directors),
+      writers: csvFrom(nfo.writers),
+    });
+    setDirty(false);
+  };
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [dirty]);
 
   // Selective re-scrape / Identify panel
   const [showRescrape, setShowRescrape] = useState(false);
@@ -121,20 +158,34 @@ export function TitleInspector({
   };
 
   const load = async (silent = false) => {
+    loadAbortRef.current?.abort();
+    const ac = new AbortController();
+    loadAbortRef.current = ac;
+    const seq = ++loadSeqRef.current;
     if (!silent) setLoading(true);
     try {
-      const d = await api<StudioTitleDetail>(q("/api/studio/title", { id: titleId }));
+      const d = await api<StudioTitleDetail>(q("/api/studio/title", { id: titleId }), {
+        signal: ac.signal,
+      });
+      if (seq !== loadSeqRef.current) return;
       setDetail(d);
-      setForm(d.nfo);
-      setDirty(false);
+      syncFormState(d.nfo);
       setSearchQ(d.title.title);
+      if (d.title.kind === "movie" && artKind === "season") {
+        setArtKind("poster");
+      }
       if (d.seasons?.length) {
-        setOpenSeasons((prev) => (Object.keys(prev).length ? prev : { [d.seasons![0].number]: true }));
+        setOpenSeasons({ [d.seasons[0].number]: true });
+      } else {
+        setOpenSeasons({});
       }
     } catch (e) {
+      if ((e as Error).name === "AbortError" || seq !== loadSeqRef.current) return;
       toast(`Failed to load title: ${(e as Error).message}`, "error");
     } finally {
-      setLoading(false);
+      if (seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -143,6 +194,9 @@ export function TitleInspector({
     setSearchOpen(false);
     setSearchResults([]);
     void load();
+    return () => {
+      loadAbortRef.current?.abort();
+    };
   }, [titleId]);
 
   // Ctrl+S / Cmd+S saves NFO when on Edit NFO tab
@@ -162,17 +216,33 @@ export function TitleInspector({
     setDirty(true);
   };
 
+  type CsvKey = "genres" | "studios" | "countries" | "directors" | "writers";
+  const updateCsv = (k: CsvKey, raw: string) => {
+    setCsvDraft((prev) => ({ ...prev, [k]: raw }));
+    setDirty(true);
+  };
+  const commitCsv = (k: CsvKey) => {
+    setForm((prev) => (prev ? { ...prev, [k]: toCsvList(csvDraft[k]) } : prev));
+  };
+
   const saveNFO = async () => {
     if (!form || !detail) return;
+    const payload: StudioNFO = {
+      ...form,
+      genres: toCsvList(csvDraft.genres),
+      studios: toCsvList(csvDraft.studios),
+      countries: toCsvList(csvDraft.countries),
+      directors: toCsvList(csvDraft.directors),
+      writers: toCsvList(csvDraft.writers),
+    };
     setSaving(true);
     try {
       const updated = await api<StudioTitleDetail>(q("/api/studio/title/nfo", { id: detail.title.id }), {
         method: "PUT",
-        body: form,
+        body: payload,
       });
       setDetail(updated);
-      setForm(updated.nfo);
-      setDirty(false);
+      syncFormState(updated.nfo);
       toast("NFO saved cleanly", "ok");
       onMutated();
     } catch (e) {
@@ -202,8 +272,7 @@ export function TitleInspector({
         },
       });
       setDetail(updated);
-      setForm(updated.nfo);
-      setDirty(false);
+      syncFormState(updated.nfo);
       setShowRescrape(false);
       setSearchOpen(false);
       toast(overrideTmdbId ? "Re-identified & updated NFO from TMDb" : `Re-scraped ${picked.join(", ")} from TMDb`, "ok");
@@ -674,7 +743,10 @@ export function TitleInspector({
                         {themePlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3 ml-0.5" />}
                       </button>
                     ) : (
-                      <span className={cx("h-2 w-2 shrink-0 rounded-full", detail.unavailable.theme ? "bg-ink-3/40" : "bg-warn")} />
+                      <Button size="xs" variant="secondary" onClick={() => onFillOne(t.id, ["theme"])}>
+                        <Download className="h-3 w-3" />
+                        Fetch
+                      </Button>
                     )}
                   </div>
                 )}
@@ -814,8 +886,7 @@ export function TitleInspector({
                     size="xs"
                     variant="ghost"
                     onClick={() => {
-                      setForm(detail.nfo);
-                      setDirty(false);
+                      syncFormState(detail.nfo);
                     }}
                   >
                     Revert
@@ -926,22 +997,25 @@ export function TitleInspector({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <Field label="Genres (comma-separated)">
                 <input
-                  value={csvFrom(form.genres)}
-                  onChange={(e) => updateField("genres", toCsvList(e.target.value))}
+                  value={csvDraft.genres}
+                  onChange={(e) => updateCsv("genres", e.target.value)}
+                  onBlur={() => commitCsv("genres")}
                   className={inputCls}
                 />
               </Field>
               <Field label="Studios / Networks">
                 <input
-                  value={csvFrom(form.studios)}
-                  onChange={(e) => updateField("studios", toCsvList(e.target.value))}
+                  value={csvDraft.studios}
+                  onChange={(e) => updateCsv("studios", e.target.value)}
+                  onBlur={() => commitCsv("studios")}
                   className={inputCls}
                 />
               </Field>
               <Field label="Countries">
                 <input
-                  value={csvFrom(form.countries)}
-                  onChange={(e) => updateField("countries", toCsvList(e.target.value))}
+                  value={csvDraft.countries}
+                  onChange={(e) => updateCsv("countries", e.target.value)}
+                  onBlur={() => commitCsv("countries")}
                   className={inputCls}
                 />
               </Field>
@@ -949,15 +1023,17 @@ export function TitleInspector({
                 <>
                   <Field label="Directors">
                     <input
-                      value={csvFrom(form.directors)}
-                      onChange={(e) => updateField("directors", toCsvList(e.target.value))}
+                      value={csvDraft.directors}
+                      onChange={(e) => updateCsv("directors", e.target.value)}
+                      onBlur={() => commitCsv("directors")}
                       className={inputCls}
                     />
                   </Field>
                   <Field label="Writers">
                     <input
-                      value={csvFrom(form.writers)}
-                      onChange={(e) => updateField("writers", toCsvList(e.target.value))}
+                      value={csvDraft.writers}
+                      onChange={(e) => updateCsv("writers", e.target.value)}
+                      onBlur={() => commitCsv("writers")}
                       className={inputCls}
                     />
                   </Field>
