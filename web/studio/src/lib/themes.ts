@@ -2,11 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 
 export type StudioThemeId =
   | "cinema"
+  | "macos-dark"
   | "catppuccin"
   | "solarized-dark"
   | "nord"
   | "gruvbox"
   | "noir"
+  | "macos-light"
   | "solarized-light"
   | "gruvbox-light"
   | "latte"
@@ -27,6 +29,13 @@ export const STUDIO_THEMES: StudioTheme[] = [
     tagline: "Deep slate & amber",
     scheme: "dark",
     swatches: ["#06090d", "#131b24", "#f47b35"],
+  },
+  {
+    id: "macos-dark",
+    name: "macOS Dark",
+    tagline: "Apple graphite & blue",
+    scheme: "dark",
+    swatches: ["#1c1c1e", "#2c2c2e", "#0a84ff"],
   },
   {
     id: "catppuccin",
@@ -62,6 +71,13 @@ export const STUDIO_THEMES: StudioTheme[] = [
     tagline: "True black & crimson",
     scheme: "dark",
     swatches: ["#000000", "#111115", "#f43f5e"],
+  },
+  {
+    id: "macos-light",
+    name: "macOS Light",
+    tagline: "Native silver & blue",
+    scheme: "light",
+    swatches: ["#ececef", "#ffffff", "#007aff"],
   },
   {
     id: "solarized-light",

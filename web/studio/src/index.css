@@ -42,6 +42,54 @@
 }
 
 /* Studio color themes (applied via data-theme on <html>) */
+:root[data-theme="macos-dark"] {
+  color-scheme: dark;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --color-canvas: #1c1c1e;
+  --color-rail: #232326;
+  --color-panel: #202023;
+  --color-surface: #2c2c2e;
+  --color-surface-2: #363639;
+  --color-surface-hover: #3f3f43;
+  --color-line: rgba(255, 255, 255, 0.09);
+  --color-line-strong: rgba(255, 255, 255, 0.18);
+  --color-ink: #f5f5f7;
+  --color-ink-2: #aeaeb2;
+  --color-ink-3: #7c7c82;
+  --color-accent: #0a84ff;
+  --color-accent-hover: #409cff;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: rgba(10, 132, 255, 0.18);
+  --color-ok: #30d158;
+  --color-warn: #ffd60a;
+  --color-danger: #ff453a;
+}
+
+:root[data-theme="macos-light"] {
+  color-scheme: light;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif;
+  --color-canvas: #f2f2f5;
+  --color-rail: #e8e8ec;
+  --color-panel: #f5f5f7;
+  --color-surface: #ffffff;
+  --color-surface-2: #ececf0;
+  --color-surface-hover: #e2e2e7;
+  --color-line: rgba(0, 0, 0, 0.085);
+  --color-line-strong: rgba(0, 0, 0, 0.17);
+  --color-ink: #1d1d1f;
+  --color-ink-2: #515154;
+  --color-ink-3: #86868b;
+  --color-accent: #007aff;
+  --color-accent-hover: #0066d6;
+  --color-accent-ink: #ffffff;
+  --color-accent-soft: rgba(0, 122, 255, 0.12);
+  --color-ok: #248a3d;
+  --color-warn: #b25000;
+  --color-danger: #d70015;
+}
+
 :root[data-theme="catppuccin"] {
   color-scheme: dark;
   --color-canvas: #11111b;

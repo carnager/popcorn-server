@@ -9,7 +9,7 @@
       try {
         var t = localStorage.getItem("popcorn.studio.theme");
         if (t && t !== "cinema") document.documentElement.setAttribute("data-theme", t);
-        if (t === "paper" || t === "solarized-light" || t === "gruvbox-light" || t === "latte") {
+        if (t === "paper" || t === "macos-light" || t === "solarized-light" || t === "gruvbox-light" || t === "latte") {
           document.documentElement.classList.remove("dark");
           document.documentElement.style.colorScheme = "light";
         }
