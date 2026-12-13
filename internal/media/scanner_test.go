@@ -3,10 +3,12 @@ package media
 import (
 	"context"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -673,5 +675,112 @@ func TestFullScanReportsOnlyNewItemsDuringMetadataBackfill(t *testing.T) {
 	}
 	if len(added) != 1 || added[0] != newVideo {
 		t.Fatalf("added = %#v, want only %q", added, newVideo)
+	}
+}
+
+func TestUpsertItemsConcurrentWritesNoSnapshotBusy(t *testing.T) {
+	store, ctx := newTestStore(t)
+	stop := make(chan struct{})
+	var bg sync.WaitGroup
+	bg.Add(2)
+	// Hammer concurrent writes to simulate audit cache saves & scan progress
+	// updates colliding with UpsertItems batches (which previously hit SQLITE_BUSY_SNAPSHOT 517).
+	go func() {
+		defer bg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				_, _ = store.DB().ExecContext(ctx,
+					`INSERT INTO app_settings(key, value) VALUES('stress', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+					fmt.Sprintf("v-%d", i),
+				)
+			}
+		}
+	}()
+	go func() {
+		defer bg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = store.SetScanStatus(ctx, ScanStatus{
+					LibraryID:     "movies",
+					Status:        "running",
+					FilesSeen:     int64(i),
+					MediaFound:    int64(i),
+					ItemsImported: int64(i),
+				})
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 8)
+	for w := range 4 {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for b := range 10 {
+				batch := make([]Item, 0, 16)
+				for k := range 16 {
+					p := fmt.Sprintf("/media/movies/w%d-b%d-k%d/movie.mkv", worker, b, k)
+					batch = append(batch, Item{
+						LibraryID: "movies",
+						Path:      p,
+						Kind:      "movie",
+						Title:     fmt.Sprintf("Movie %d-%d-%d", worker, b, k),
+						SortTitle: fmt.Sprintf("movie %d-%d-%d", worker, b, k),
+						SizeBytes: 1024,
+						MTimeUnix: 1000,
+					})
+				}
+				if err := store.UpsertItems(ctx, batch); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(stop)
+	bg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent UpsertItems failed: %v", err)
+	}
+}
+
+func TestScanContinuesAfterLibraryFailure(t *testing.T) {
+	store, ctx := newTestStore(t)
+	root := t.TempDir()
+	goodLib := filepath.Join(root, "Movies")
+	movieDir := filepath.Join(goodLib, "Good Movie (2024)")
+	mustMkdirAll(t, movieDir)
+	goodVideo := filepath.Join(movieDir, "Good Movie (2024).mkv")
+	mustWrite(t, goodVideo, "fake video")
+	mustChtimes(t, goodVideo, 2000)
+
+	cfg := config.Config{
+		FFprobePath: "ffprobe",
+		ScanTimeout: time.Minute,
+		Libraries: []config.Library{
+			{ID: "broken", Type: "movies", Path: filepath.Join(root, "does-not-exist")},
+			{ID: "movies", Type: "movies", Path: goodLib},
+		},
+	}
+	scanner := NewScanner(cfg, store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	err := scanner.Scan(ctx)
+	if err == nil {
+		t.Fatal("expected error from broken library, got nil")
+	}
+	items, listErr := store.AllItems(ctx)
+	if listErr != nil {
+		t.Fatalf("AllItems: %v", listErr)
+	}
+	if len(items) != 1 || items[0].LibraryID != "movies" {
+		t.Fatalf("items = %#v, want 1 item from second library despite first library failing", items)
 	}
 }

@@ -86,33 +86,65 @@ func (s *Store) DB() *sql.DB {
 	return s.db
 }
 
+func isSQLiteBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "database table is locked") ||
+		strings.Contains(msg, "sqlite_busy")
+}
+
+func retrySQLiteBusy(ctx context.Context, fn func() error) error {
+	var err error
+	delay := 50 * time.Millisecond
+	for attempt := range 5 {
+		err = fn()
+		if err == nil || !isSQLiteBusy(err) || attempt == 4 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+			delay *= 2
+		}
+	}
+	return err
+}
+
 func (s *Store) UpsertItem(ctx context.Context, item Item) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := upsertItemTx(ctx, tx, item); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return retrySQLiteBusy(ctx, func() error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := upsertItemTx(ctx, tx, item); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
 }
 
 func (s *Store) UpsertItems(ctx context.Context, items []Item) error {
 	if len(items) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	for _, item := range items {
-		if err := upsertItemTx(ctx, tx, item); err != nil {
+	return retrySQLiteBusy(ctx, func() error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
 			return err
 		}
-	}
-	return tx.Commit()
+		defer tx.Rollback()
+		for _, item := range items {
+			if err := upsertItemTx(ctx, tx, item); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	})
 }
 
 func upsertItemTx(ctx context.Context, tx *sql.Tx, item Item) error {

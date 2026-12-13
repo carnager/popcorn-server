@@ -462,7 +462,6 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 		errMu.Lock()
 		if firstErr == nil {
 			firstErr = err
-			cancel()
 		}
 		errMu.Unlock()
 	}
@@ -470,14 +469,15 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 	go func() {
 		defer writerWG.Done()
 		batch := make([]Item, 0, scanImportBatchSize)
-		flush := func() bool {
+		flush := func() {
 			if len(batch) == 0 {
-				return true
+				return
 			}
 			if err := s.store.UpsertItems(ctx, batch); err != nil {
 				s.log.Warn("scan import batch failed", "library", lib.ID, "items", len(batch), "error", err)
 				recordErr(err)
-				return false
+				batch = batch[:0]
+				return
 			}
 			imported := stats.itemsImported.Add(int64(len(batch)))
 			if imported <= 10 || imported%250 == 0 {
@@ -485,15 +485,14 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 			}
 			s.storeProgress(context.Background(), lib.ID, started, stats, lastProgressAt)
 			batch = batch[:0]
-			return true
 		}
 		for item := range items {
 			batch = append(batch, item)
-			if len(batch) >= scanImportBatchSize && !flush() {
-				return
+			if len(batch) >= scanImportBatchSize {
+				flush()
 			}
 		}
-		_ = flush()
+		flush()
 	}()
 	workers := runtime.NumCPU()
 	if workers < 2 {
@@ -587,7 +586,7 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) error {
 	close(items)
 	writerWG.Wait()
 	errMu.Lock()
-	if firstErr != nil && walkErr == nil {
+	if firstErr != nil && (walkErr == nil || errors.Is(walkErr, context.Canceled)) {
 		walkErr = firstErr
 	}
 	errMu.Unlock()
