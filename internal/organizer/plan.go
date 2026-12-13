@@ -25,9 +25,10 @@ type PlannedFile struct {
 
 // Plan is what adding a release would do. Building it changes nothing.
 type Plan struct {
-	Kind     string `json:"kind"`
-	Root     string `json:"root,omitempty"`
-	Folder   string `json:"folder,omitempty"`
+	Kind      string `json:"kind"`
+	LibraryID string `json:"libraryId,omitempty"`
+	Root      string `json:"root,omitempty"`
+	Folder    string `json:"folder,omitempty"`
 	ExistsAs string `json:"existsAs,omitempty"`
 	// MaybeAs is the library folder of this match while it is unconfirmed.
 	MaybeAs  string        `json:"maybeAs,omitempty"`
@@ -142,7 +143,13 @@ func exists(path string) bool {
 }
 
 func (s *Service) planMovie(e *entry, idx *Index, p *Plan, base func(File) PlannedFile) {
-	p.Root = idx.MoviesRoot
+	chosenLib := ""
+	if e.choice != nil {
+		chosenLib = e.choice.LibraryID
+	}
+	libID, root := idx.TargetLibrary("movie", chosenLib)
+	p.LibraryID = libID
+	p.Root = root
 	p.Folder = MovieBase(e.Match.Title, e.Match.Year)
 	have := idx.Movie(e.Match.ID)
 	if have != nil && !e.trusted(have.Title) {
@@ -151,6 +158,12 @@ func (s *Service) planMovie(e *entry, idx *Index, p *Plan, base func(File) Plann
 	}
 	if have != nil {
 		p.ExistsAs = have.Dir
+		if have.LibraryID != "" {
+			p.LibraryID = have.LibraryID
+		}
+	}
+	if root == "" && have == nil {
+		p.Blockers = append(p.Blockers, "No movie library configured")
 	}
 	if !e.Match.Confident && have == nil {
 		p.Blockers = append(p.Blockers, "Confirm the match first")
@@ -177,7 +190,7 @@ func (s *Service) planMovie(e *entry, idx *Index, p *Plan, base func(File) Plann
 			pf.State, pf.Note = "exists", "Already in the library"
 		case p.MaybeAs != "":
 			pf.State, pf.Note = "exists", "In your library, if this match is right"
-		case idx.MoviesRoot != "" && exists(filepath.Join(idx.MoviesRoot, p.Folder)):
+		case root != "" && exists(filepath.Join(root, p.Folder)):
 			pf.State, pf.Note = "exists", "A folder with this name already exists"
 		default:
 			pf.State = "new"
@@ -187,7 +200,11 @@ func (s *Service) planMovie(e *entry, idx *Index, p *Plan, base func(File) Plann
 }
 
 func (s *Service) planShow(ctx context.Context, e *entry, idx *Index, p *Plan, base func(File) PlannedFile) {
-	p.Root = idx.ShowsRoot
+	chosenLib := ""
+	if e.choice != nil {
+		chosenLib = e.choice.LibraryID
+	}
+	libID, root := idx.TargetLibrary("tv", chosenLib)
 	var show *LibShow
 	if s := idx.ShowByID(e.Match.ID); s != nil && e.trusted(s.Title) {
 		show = s
@@ -201,12 +218,20 @@ func (s *Service) planShow(ctx context.Context, e *entry, idx *Index, p *Plan, b
 	}
 	showName, folder := e.Match.Title, ShowFolder(e.Match.Title, e.Match.Year)
 	if show != nil {
-		// A show that exists keeps its folder and its name.
+		// A show that exists keeps its folder, its library, and its name.
+		if showRoot := idx.LibraryRoot(show.LibraryID); showRoot != "" {
+			libID, root = show.LibraryID, showRoot
+		}
 		showName = show.Title
-		folder, _ = filepath.Rel(idx.ShowsRoot, show.Dir)
+		folder, _ = filepath.Rel(root, show.Dir)
 		p.ExistsAs = show.Dir
 	}
+	p.LibraryID = libID
+	p.Root = root
 	p.Folder = folder
+	if root == "" && show == nil {
+		p.Blockers = append(p.Blockers, "No TV library configured")
+	}
 	titles := map[int]map[int]string{}
 	taken := map[string]string{}
 	for _, f := range e.Files {
@@ -246,7 +271,7 @@ func (s *Service) planShow(ctx context.Context, e *entry, idx *Index, p *Plan, b
 				pf.State, pf.Note = "exists", "Episode is already in the library"
 			case taken[code] != "":
 				pf.State, pf.Note = "unresolved", "Same episode as "+filepath.Base(taken[code])
-			case exists(filepath.Join(idx.ShowsRoot, pf.Target)):
+			case root != "" && exists(filepath.Join(root, pf.Target)):
 				pf.State, pf.Note = "exists", "A file with this name already exists"
 			default:
 				pf.State = "new"

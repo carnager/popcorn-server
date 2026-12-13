@@ -276,12 +276,33 @@ export function InboxView({
   const pickCandidate = async (c: Candidate) => {
     if (!currentSummary) return;
     try {
+      const prevKind = detail?.choice?.kind || currentSummary.match?.kind;
+      const keepLib = prevKind === c.kind ? detail?.choice?.libraryId : undefined;
       await api(`/api/inbox/releases/${encodeURIComponent(currentSummary.id)}/choice`, {
         method: "PUT",
-        body: { ...(detail?.choice || {}), kind: c.kind, tmdbId: c.id, skip: false },
+        body: { ...(detail?.choice || {}), kind: c.kind, tmdbId: c.id, libraryId: keepLib, skip: false },
       });
       setEditMatch(false);
       toast(`Matched to ${c.title}`, "ok");
+      onReload();
+    } catch (e) {
+      toast((e as Error).message, "error");
+    }
+  };
+
+  const updateTargetLibrary = async (libraryId: string) => {
+    if (!detail) return;
+    try {
+      await api(`/api/inbox/releases/${encodeURIComponent(detail.id)}/choice`, {
+        method: "PUT",
+        body: {
+          ...(detail.choice || {}),
+          libraryId,
+          skip: false,
+        },
+      });
+      const refreshed = await api<ReleaseDetail>(`/api/inbox/releases/${encodeURIComponent(detail.id)}`);
+      setDetail(refreshed);
       onReload();
     } catch (e) {
       toast((e as Error).message, "error");
@@ -306,6 +327,7 @@ export function InboxView({
         body: {
           kind: detail.choice?.kind || detail.match?.kind,
           tmdbId: detail.choice?.tmdbId || detail.match?.id,
+          libraryId: detail.choice?.libraryId,
           files,
         },
       });
@@ -393,6 +415,18 @@ export function InboxView({
   };
 
   const plan = detail?.plan;
+  const targetKind = plan?.kind || currentSummary?.match?.kind || currentSummary?.kind || "movie";
+  const targetLibType = targetKind === "tv" ? "tv" : "movies";
+  const matchingLibs = useMemo(
+    () => (inbox?.libraries || []).filter((l) => l.type === targetLibType),
+    [inbox?.libraries, targetLibType],
+  );
+  const selectedLibraryId = plan?.libraryId || detail?.choice?.libraryId || matchingLibs[0]?.id || "";
+  const selectedLibraryName =
+    matchingLibs.find((l) => l.id === selectedLibraryId)?.name ||
+    (inbox?.libraries || []).find((l) => l.id === selectedLibraryId)?.name ||
+    selectedLibraryId;
+  const canPickLibrary = Boolean(detail && matchingLibs.length > 1 && !plan?.existsAs);
   const canImport = Boolean(
     currentSummary &&
       currentSummary.match &&
@@ -799,6 +833,23 @@ export function InboxView({
 
                       {/* Primary & secondary actions */}
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        {canPickLibrary && (
+                          <label className="inline-flex items-center gap-1.5 text-[12px] text-ink-3">
+                            <span>Library</span>
+                            <select
+                              aria-label="Destination library"
+                              value={selectedLibraryId}
+                              onChange={(e) => void updateTargetLibrary(e.target.value)}
+                              className="h-7 rounded-md border border-line-strong bg-surface px-2 text-[12.5px] font-medium text-ink outline-none focus:border-accent cursor-pointer"
+                            >
+                              {matchingLibs.map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  {l.name || l.id}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
                         {currentSummary.status === "busy" ? (
                           <span className="inline-flex items-center gap-1.5 rounded-md border border-accent/35 bg-accent-soft px-2.5 h-7 text-xs text-accent">
                             <Clock className="h-3.5 w-3.5" />
@@ -987,9 +1038,16 @@ export function InboxView({
                           </span>
                         </div>
                         {plan.folder && (
-                          <span className="font-mono text-[12px] text-accent truncate max-w-[360px]" title={plan.folder}>
-                            {plan.folder}
-                          </span>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            {selectedLibraryName && (
+                              <span className="rounded border border-line bg-surface px-1.5 py-0 text-[11px] font-medium text-ink-2 shrink-0">
+                                {selectedLibraryName}
+                              </span>
+                            )}
+                            <span className="font-mono text-[12px] text-accent truncate max-w-[360px]" title={plan.root ? `${plan.root}/${plan.folder}` : plan.folder}>
+                              {plan.folder}
+                            </span>
+                          </div>
                         )}
                       </div>
 

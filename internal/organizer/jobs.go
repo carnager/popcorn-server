@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"popcorn/internal/config"
 )
 
 // Job states.
@@ -105,9 +107,12 @@ func (s *Service) nextJob(ctx context.Context) (int64, bool) {
 }
 
 func (s *Service) stagingRoots() []string {
+	s.mu.RLock()
+	libs := append([]config.Library(nil), s.libs...)
+	s.mu.RUnlock()
 	seen := map[string]bool{}
 	var out []string
-	for _, l := range s.libs {
+	for _, l := range libs {
 		dir := filepath.Join(filepath.Dir(filepath.Clean(l.Path)), stagingName)
 		if !seen[dir] {
 			seen[dir] = true
@@ -488,9 +493,13 @@ func publishEpisodes(done []stagedFile, staging, root string, scan *[]string) er
 
 // finishPublish has the scanner pick the new files up, then refreshes the inbox.
 func (s *Service) finishPublish(ctx context.Context, root string, scan, videos []string) {
-	for _, l := range s.libs {
-		if filepath.Clean(l.Path) == filepath.Clean(root) && s.scanPaths != nil {
-			s.scanPaths(l, scan)
+	s.mu.RLock()
+	libs := append([]config.Library(nil), s.libs...)
+	scanPaths := s.scanPaths
+	s.mu.RUnlock()
+	for _, l := range libs {
+		if filepath.Clean(l.Path) == filepath.Clean(root) && scanPaths != nil {
+			scanPaths(l, scan)
 		}
 	}
 	if s.indexed != nil {

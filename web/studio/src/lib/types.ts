@@ -247,6 +247,7 @@ export interface JobView {
 export interface InboxState {
   incoming?: string;
   folders: string[];
+  libraries?: StudioLib[];
   tmdb: boolean;
   scanning: boolean;
   matching: boolean;
@@ -276,6 +277,7 @@ export interface PlannedFile {
 
 export interface ReleasePlan {
   kind: string;
+  libraryId?: string;
   root?: string;
   folder?: string;
   existsAs?: string;
@@ -294,6 +296,7 @@ export interface ReleaseDetail extends InboxSummary {
   choice?: {
     kind?: string;
     tmdbId?: number;
+    libraryId?: string;
     skip?: boolean;
     files?: Record<string, { season?: number; episode?: number; episodeEnd?: number; excluded?: boolean; auto?: string }>;
   };

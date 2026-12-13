@@ -13,9 +13,10 @@ import (
 // LibMovie and LibShow are what the organizer needs to know about titles that
 // already exist.
 type LibMovie struct {
-	Title string
-	Year  int
-	Dir   string
+	LibraryID string
+	Title     string
+	Year      int
+	Dir       string
 }
 
 type LibShow struct {
@@ -32,11 +33,49 @@ type LibShow struct {
 type Index struct {
 	MoviesRoot string
 	ShowsRoot  string
+	Libraries  []config.Library
+	libRoots   map[string]string
 	moviesTMDB map[int]*LibMovie
 	moviesIMDB map[string]*LibMovie
 	moviesName map[string][]*LibMovie
 	showsTMDB  map[int]*LibShow
 	showsName  map[string]*LibShow
+}
+
+// LibraryRoot returns the configured filesystem path for a library ID.
+func (idx *Index) LibraryRoot(id string) string {
+	if idx == nil || id == "" {
+		return ""
+	}
+	return idx.libRoots[id]
+}
+
+// TargetLibrary resolves the destination library ID and root path for a given
+// release kind ("movie" or "tv") and optional user-chosen library ID.
+func (idx *Index) TargetLibrary(kind, chosenID string) (string, string) {
+	if idx == nil {
+		return "", ""
+	}
+	wantType := "movies"
+	if kind == "tv" {
+		wantType = "tv"
+	}
+	if chosenID != "" {
+		for _, l := range idx.Libraries {
+			if l.ID == chosenID && l.Type == wantType {
+				return l.ID, l.Path
+			}
+		}
+	}
+	for _, l := range idx.Libraries {
+		if l.Type == wantType {
+			return l.ID, l.Path
+		}
+	}
+	if kind == "tv" {
+		return "", idx.ShowsRoot
+	}
+	return "", idx.MoviesRoot
 }
 
 var reEpisodeCode = regexp.MustCompile(`S(\d{1,2})E(\d{1,4})`)
@@ -58,6 +97,7 @@ func normTitle(s string) string {
 // BuildIndex reads the library. nfoPath returns a show's tvshow.nfo.
 func BuildIndex(items []media.Item, libs []config.Library, nfoPath func(libraryID, show string) string) *Index {
 	idx := &Index{
+		Libraries:  append([]config.Library(nil), libs...),
 		moviesTMDB: map[int]*LibMovie{}, moviesIMDB: map[string]*LibMovie{}, moviesName: map[string][]*LibMovie{},
 		showsTMDB: map[int]*LibShow{}, showsName: map[string]*LibShow{},
 	}
@@ -71,11 +111,12 @@ func BuildIndex(items []media.Item, libs []config.Library, nfoPath func(libraryI
 			idx.MoviesRoot = l.Path
 		}
 	}
+	idx.libRoots = roots
 	shows := map[string]*LibShow{}
 	for _, it := range items {
 		switch it.Kind {
 		case "movie":
-			m := &LibMovie{Title: it.Title, Year: it.Year, Dir: filepath.Dir(it.Path)}
+			m := &LibMovie{LibraryID: it.LibraryID, Title: it.Title, Year: it.Year, Dir: filepath.Dir(it.Path)}
 			if n, _ := strconv.Atoi(it.TMDbID); n > 0 {
 				idx.moviesTMDB[n] = m
 			}

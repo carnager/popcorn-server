@@ -783,3 +783,123 @@ func TestPreviewHasStoryAndCast(t *testing.T) {
 		t.Error("accepted an unknown kind")
 	}
 }
+
+func TestImportToChosenMovieLibrary(t *testing.T) {
+	h := newHarness(t)
+	kidsDir := filepath.Join(filepath.Dir(h.movies), "Kids Movies")
+	if err := os.MkdirAll(kidsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var scannedLibs []string
+	h.s.mu.Lock()
+	h.s.scanPaths = func(lib config.Library, paths []string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		scannedLibs = append(scannedLibs, lib.ID)
+		h.scanned = append(h.scanned, paths...)
+	}
+	h.s.libs = []config.Library{
+		{ID: "movies", Name: "Movies", Type: "movies", Path: h.movies},
+		{ID: "kids", Name: "Kids Movies", Type: "movies", Path: kidsDir},
+		{ID: "tv", Name: "TV Shows", Type: "tv", Path: h.shows},
+	}
+	h.s.mu.Unlock()
+
+	h.video("Ausloeschung.2018.German.DL.1080p.BluRay.x264-RH/rh-a.mkv")
+	h.scan()
+
+	st := h.s.State()
+	if len(st.Libraries) != 3 {
+		t.Fatalf("State.Libraries = %d, want 3", len(st.Libraries))
+	}
+
+	r := h.release("Ausloeschung")
+	d, err := h.s.Detail(h.ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Plan.LibraryID != "movies" || d.Plan.Root != h.movies {
+		t.Fatalf("default target = (%q, %q), want (movies, %q)", d.Plan.LibraryID, d.Plan.Root, h.movies)
+	}
+
+	// Switch destination library to "kids".
+	if err := h.s.SetChoice(h.ctx, r.ID, &Choice{LibraryID: "kids"}); err != nil {
+		t.Fatalf("SetChoice kids: %v", err)
+	}
+	d, err = h.s.Detail(h.ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Plan.LibraryID != "kids" || d.Plan.Root != kidsDir {
+		t.Fatalf("chosen target = (%q, %q), want (kids, %q)", d.Plan.LibraryID, d.Plan.Root, kidsDir)
+	}
+
+	j, err := h.s.Import(h.ctx, r.ID)
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	done := h.job(j)
+	if done.Status != JobDone {
+		t.Fatalf("job status = %s (%s)", done.Status, done.Error)
+	}
+
+	wantVideo := filepath.Join(kidsDir, "Ausloeschung (2018)", "Ausloeschung (2018).mkv")
+	if !exists(wantVideo) {
+		t.Fatalf("expected movie in kids library at %s", wantVideo)
+	}
+	if exists(filepath.Join(h.movies, "Ausloeschung (2018)")) {
+		t.Fatalf("movie should not have been written to default movies library")
+	}
+	h.mu.Lock()
+	gotLibs := append([]string(nil), scannedLibs...)
+	h.mu.Unlock()
+	if len(gotLibs) != 1 || gotLibs[0] != "kids" {
+		t.Fatalf("scanned libraries = %v, want [kids]", gotLibs)
+	}
+}
+
+func TestPlanShowInSecondaryTVLibrary(t *testing.T) {
+	h := newHarness(t)
+	animeDir := filepath.Join(filepath.Dir(h.shows), "Anime")
+	showDir := filepath.Join(animeDir, "Stilles Wasser (2022)")
+	ep1 := filepath.Join(showDir, "Season 1", "Stilles Wasser - S01E01 - Anfang.mkv")
+	if err := os.MkdirAll(filepath.Dir(ep1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(ep1, []byte("ep1"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "tvshow.nfo"), []byte(`<tvshow><uniqueid type="tmdb">20</uniqueid></tvshow>`), 0o644)
+
+	h.s.mu.Lock()
+	h.s.showNFO = func(_ context.Context, libraryID, show string) string {
+		if libraryID == "anime" && show == "Stilles Wasser" {
+			return filepath.Join(showDir, "tvshow.nfo")
+		}
+		return ""
+	}
+	h.s.libs = []config.Library{
+		{ID: "movies", Name: "Movies", Type: "movies", Path: h.movies},
+		{ID: "tv", Name: "TV Shows", Type: "tv", Path: h.shows},
+		{ID: "anime", Name: "Anime", Type: "tv", Path: animeDir},
+	}
+	h.s.mu.Unlock()
+	h.items = []media.Item{
+		{Kind: "episode", LibraryID: "anime", ShowTitle: "Stilles Wasser", SeasonNumber: 1, EpisodeNumber: 1, Path: ep1},
+	}
+
+	h.video("Stilles.Wasser.S01E02.720p.WEB-DL-X/s01e02.mkv")
+	h.scan()
+	r := h.release("Stilles")
+	d, err := h.s.Detail(h.ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Plan.LibraryID != "anime" || d.Plan.Root != animeDir {
+		t.Fatalf("existing show target = (%q, %q), want (anime, %q)", d.Plan.LibraryID, d.Plan.Root, animeDir)
+	}
+	if d.Plan.Folder != "Stilles Wasser (2022)" {
+		t.Fatalf("Plan.Folder = %q, want relative folder without ../", d.Plan.Folder)
+	}
+	if !d.Plan.Ready {
+		t.Fatalf("expected plan ready, blockers=%v", d.Plan.Blockers)
+	}
+}

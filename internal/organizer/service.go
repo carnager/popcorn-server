@@ -52,10 +52,11 @@ type FileChoice struct {
 
 // Choice is everything the user decided about a release.
 type Choice struct {
-	Kind   string                `json:"kind,omitempty"` // "movie" or "tv"
-	TMDbID int                   `json:"tmdbId,omitempty"`
-	Skip   bool                  `json:"skip,omitempty"` // not importing this one (for now)
-	Files  map[string]FileChoice `json:"files,omitempty"`
+	Kind      string                `json:"kind,omitempty"` // "movie" or "tv"
+	TMDbID    int                   `json:"tmdbId,omitempty"`
+	LibraryID string                `json:"libraryId,omitempty"`
+	Skip      bool                  `json:"skip,omitempty"` // not importing this one (for now)
+	Files     map[string]FileChoice `json:"files,omitempty"`
 }
 
 type entry struct {
@@ -90,9 +91,10 @@ type Summary struct {
 
 // State is the whole inbox.
 type State struct {
-	Incoming   string         `json:"incoming,omitempty"`
-	Folders    []string       `json:"folders"`
-	TMDb       bool           `json:"tmdb"`
+	Incoming    string         `json:"incoming,omitempty"`
+	Folders     []string       `json:"folders"`
+	Libraries   []StudioLib    `json:"libraries,omitempty"`
+	TMDb        bool           `json:"tmdb"`
 	Scanning   bool           `json:"scanning"`
 	Matching   bool           `json:"matching"`
 	MatchDone  int            `json:"matchDone"`
@@ -850,8 +852,12 @@ func (s *Service) State() State {
 	s.lastViewed.Store(time.Now().UnixNano())
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	libs := make([]StudioLib, 0, len(s.libs))
+	for _, l := range s.libs {
+		libs = append(libs, StudioLib{ID: l.ID, Name: l.Name, Type: l.Type, Path: l.Path})
+	}
 	st := State{
-		Folders: append([]string{}, s.folders...), Incoming: s.incoming, TMDb: s.tmdb != nil, Scanning: s.scanning, Matching: s.matching,
+		Folders: append([]string{}, s.folders...), Libraries: libs, Incoming: s.incoming, TMDb: s.tmdb != nil, Scanning: s.scanning, Matching: s.matching,
 		MatchDone: s.matchDone, MatchTotal: s.matchTotal, Error: s.lastErr, Counts: map[string]int{},
 		Releases: make([]Summary, 0, len(s.entries)),
 	}
@@ -1115,6 +1121,28 @@ func (s *Service) SetChoice(ctx context.Context, id string, choice *Choice) erro
 			return fmt.Errorf("invalid kind")
 		}
 		s.mu.RLock()
+		if choice.LibraryID != "" {
+			matched := false
+			wantType := ""
+			if choice.Kind == "movie" {
+				wantType = "movies"
+			} else if choice.Kind == "tv" {
+				wantType = "tv"
+			}
+			for _, l := range s.libs {
+				if l.ID == choice.LibraryID {
+					matched = true
+					if wantType != "" && l.Type != wantType {
+						choice.LibraryID = ""
+					}
+					break
+				}
+			}
+			if !matched {
+				s.mu.RUnlock()
+				return fmt.Errorf("unknown library %q", choice.LibraryID)
+			}
+		}
 		previous := 0
 		if e.choice != nil {
 			previous = e.choice.TMDbID
