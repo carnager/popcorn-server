@@ -473,7 +473,7 @@ const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`
 // A scan's own counts cover only what it looked at: the watcher rescans just
 // the folders that changed, so "found 1" is one new film, not the library's
 // size. The total comes from the letter index, which counts the whole list.
-function LibraryRow({ library, status: s }) {
+function LibraryRow({ library, status: s, children }) {
   const isTV = library.type === "tv";
   const { data: letters } = useResource(R.alphabet(library.id, isTV ? "tv" : undefined));
   const total = letters ? letters.reduce((n, l) => n + (l.count || 0), 0) : null;
@@ -486,7 +486,7 @@ function LibraryRow({ library, status: s }) {
       + (partial ? ` (${plural(s.mediaFound || 0, "title")} checked)` : "")
       + (s.errors ? ` · ${plural(s.errors, "error")}` : "");
   }
-  return html`<${Row} title=${library.name} description=${[size, scan].filter(Boolean).join(" · ")} />`;
+  return html`<${Row} title=${library.name} description=${[size, library.path, library.exists === false ? "Path not found" : null, scan].filter(Boolean).join(" · ")}>${children}<//>`;
 }
 
 // Extra places Popcorn Studio's Inbox looks. These are only ever read.
@@ -529,8 +529,28 @@ function DownloadFolders() {
 function LibrarySection() {
   const { data: libraries } = useResource(R.libraries());
   const { data: statuses } = useResource(R.scanStatus());
+  const [adminLibs, setAdminLibs] = useState(null);
+  const [lockedByEnv, setLockedByEnv] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newType, setNewType] = useState("movies");
+  const [newPath, setNewPath] = useState("");
+  const action = useAction();
   const running = scanRunning(statuses);
+
+  const loadAdminLibs = () => {
+    api("/api/admin/libraries")
+      .then((res) => {
+        setAdminLibs(res.libraries || []);
+        setLockedByEnv(Boolean(res.lockedByEnv));
+      })
+      .catch(() => {});
+  };
+  useEffect(() => {
+    loadAdminLibs();
+  }, []);
+
   useEffect(() => {
     if (!running) return undefined;
     const timer = setInterval(() => invalidate("settings:scan"), 1500);
@@ -539,6 +559,7 @@ function LibrarySection() {
       refreshLibraryData();
     };
   }, [running]);
+
   const scan = async () => {
     setStarting(true);
     try {
@@ -550,13 +571,66 @@ function LibrarySection() {
       setStarting(false);
     }
   };
-  return html`<${DownloadFolders} /><${Group} title="Libraries" description="New files are picked up automatically when the watcher is running.">
-    ${(libraries || []).map((library) => html`<${LibraryRow} key=${library.id} library=${library}
-      status=${(statuses || []).find((x) => x.libraryId === library.id)} />`)}
-    <div class="set-actions"><span class="set-spacer"></span>
+
+  const addLibrary = (e) => {
+    e.preventDefault();
+    if (!newName.trim() || !newPath.trim()) return;
+    action.run("add", async () => {
+      const res = await api("/api/admin/libraries", {
+        method: "POST",
+        body: { name: newName.trim(), type: newType, path: newPath.trim() },
+      });
+      setAdminLibs(res.libraries || []);
+      setNewName("");
+      setNewPath("");
+      setAdding(false);
+      invalidate("libraries");
+      refreshLibraryData();
+      return "Library added. Click Update libraries to scan it.";
+    });
+  };
+
+  const removeLibrary = (lib) => {
+    if (!confirm(`Remove library "${lib.name}" from Popcorn?\n\nYour media files on disk are not deleted.`)) return;
+    const purge = lib.itemCount > 0 && confirm(`Also remove its ${lib.itemCount} indexed items from Popcorn's database?`);
+    action.run("remove", async () => {
+      const res = await api(`/api/admin/libraries/${encodeURIComponent(lib.id)}${purge ? "?purge=1" : ""}`, { method: "DELETE" });
+      setAdminLibs(res.libraries || []);
+      invalidate("libraries");
+      refreshLibraryData();
+      return `Removed ${lib.name}.`;
+    });
+  };
+
+  const list = adminLibs || libraries || [];
+
+  return html`<${Group} title="Libraries" description="Add or remove media folders directly here, or manage all server settings in Popcorn Studio.">
+    ${list.map((library) => html`<${LibraryRow} key=${library.id} library=${library}
+      status=${(statuses || []).find((x) => x.libraryId === library.id)}>
+      ${!lockedByEnv && html`<button type="button" class="btn btn-text" disabled=${Boolean(action.busy)} onClick=${() => removeLibrary(library)}>Remove</button>`}
+    <//>`)}
+    ${!lockedByEnv && adding && html`<form class="user-editor" style="padding:12px 16px" onSubmit=${addLibrary}>
+      <div class="form-grid">
+        <${TextField} label="Name" required placeholder="e.g. Kids Movies" value=${newName} onInput=${(e) => setNewName(e.currentTarget.value)} />
+        <label class="field"><span>Type</span>
+          <${SelectField} label="Type" value=${newType} options=${[["movies", "Movies"], ["tv", "TV Shows"]]} onChange=${setNewType} />
+        </label>
+        <${TextField} label="Server folder path" required placeholder="/mnt/nas/Videos/Kids" value=${newPath} onInput=${(e) => setNewPath(e.currentTarget.value)} />
+      </div>
+      <div class="set-actions">
+        <button type="button" class="btn btn-ghost" onClick=${() => setAdding(false)}>Cancel</button>
+        <span class="set-spacer"></span>
+        <button type="submit" class="btn btn-primary" disabled=${Boolean(action.busy)}>Add library</button>
+      </div>
+    </form>`}
+    <div class="set-actions">
+      ${!lockedByEnv && !adding && html`<button type="button" class="btn btn-ghost" onClick=${() => setAdding(true)}>+ Add library</button>`}
+      <a class="btn btn-text" href="/studio/settings">Studio Settings</a>
+      <span class="set-spacer"></span>
       <button type="button" class="btn btn-primary" disabled=${starting || running} onClick=${scan}>${running ? "Scanning…" : "Update libraries"}</button>
     </div>
-  <//>`;
+    <${ActionResult} action=${action} />
+  <//><${DownloadFolders} />`;
 }
 
 // ---- Users (admin) ------------------------------------------------------------

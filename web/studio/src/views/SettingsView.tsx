@@ -514,6 +514,25 @@ function LibrariesPanel({
                 </Button>
               </div>
             </div>
+            {(browseData.roots?.length || 0) > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-panel/60 px-3 py-1.5">
+                {Array.from(new Set([...(browseData.roots || []), "/"])).map((root) => (
+                  <button
+                    key={root}
+                    type="button"
+                    onClick={() => void openBrowser(browseTarget, root)}
+                    className={cx(
+                      "rounded border px-2 py-0.5 font-mono text-[10px] cursor-pointer",
+                      browseData.path === root
+                        ? "border-accent bg-accent-soft text-accent"
+                        : "border-line bg-surface text-ink-2 hover:text-ink",
+                    )}
+                  >
+                    {root}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="overflow-y-auto divide-y divide-line p-1">
               {browseData.entries
                 .filter((e) => e.dir)
