@@ -383,7 +383,7 @@ func (a *App) traktImportWatchedFor(w http.ResponseWriter, r *http.Request, user
 }
 
 func (a *App) traktImportExport(w http.ResponseWriter, r *http.Request) {
-	user, ok := a.requireUser(w, r)
+	user, ok := a.requireAdmin(w, r)
 	if !ok {
 		return
 	}
@@ -421,7 +421,7 @@ func (a *App) traktImportExportUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256*1024*1024)
-	if err := r.ParseMultipartForm(256 * 1024 * 1024); err != nil {
+	if err := r.ParseMultipartForm(32 * 1024 * 1024); err != nil {
 		http.Error(w, "invalid upload: "+err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -576,6 +576,7 @@ func extractZip(zipPath, dest string) error {
 		return err
 	}
 	defer zr.Close()
+	const maxExtractedBytes int64 = 512 * 1024 * 1024
 	var total int64
 	for _, entry := range zr.File {
 		rel, err := safeUploadPath(entry.Name)
@@ -589,8 +590,8 @@ func extractZip(zipPath, dest string) error {
 			}
 			continue
 		}
-		total += int64(entry.UncompressedSize64)
-		if total > 512*1024*1024 {
+		remaining := maxExtractedBytes - total
+		if remaining <= 0 {
 			return fmt.Errorf("uploaded Trakt export is too large after extraction")
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -605,7 +606,7 @@ func extractZip(zipPath, dest string) error {
 			src.Close()
 			return err
 		}
-		_, copyErr := io.Copy(out, src)
+		n, copyErr := io.Copy(out, io.LimitReader(src, remaining+1))
 		closeErr := out.Close()
 		src.Close()
 		if copyErr != nil {
@@ -613,6 +614,10 @@ func extractZip(zipPath, dest string) error {
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+		total += n
+		if total > maxExtractedBytes {
+			return fmt.Errorf("uploaded Trakt export is too large after extraction")
 		}
 	}
 	return nil

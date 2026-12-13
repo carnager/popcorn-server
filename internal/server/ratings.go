@@ -369,7 +369,7 @@ func (a *App) fillRatingsFromOMDb(ctx context.Context, imdbID string, ratings *e
 	if err != nil {
 		return
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		return
 	}
@@ -431,7 +431,7 @@ func (a *App) tmdbGet(ctx context.Context, path string, values url.Values, dest 
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/json")
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
 		return err
 	}

@@ -216,7 +216,12 @@ func New(ctx context.Context, opts Options) *Service {
 		s.ytdlp = "yt-dlp"
 	}
 	if s.probe == nil {
-		s.probe = probeVideo
+		s.probe = func(ctx context.Context, path string) (time.Duration, error) {
+			s.mu.RLock()
+			ffprobe := s.ffprobe
+			s.mu.RUnlock()
+			return probeVideoWith(ctx, ffprobe, path)
+		}
 	}
 	if s.fetchImage == nil {
 		s.fetchImage = downloadImage
@@ -499,7 +504,15 @@ func (s *Service) matchAll(ctx context.Context, todo []*entry, idx *Index) {
 
 // resolve gives a release its identity: a hand-picked one wins.
 func (s *Service) resolve(ctx context.Context, e *entry) (*Match, error) {
-	if c := e.choice; c != nil && c.TMDbID > 0 && c.Kind != "" {
+	s.mu.RLock()
+	var c *Choice
+	if e.choice != nil {
+		cp := *e.choice
+		c = &cp
+	}
+	r := e.Release
+	s.mu.RUnlock()
+	if c != nil && c.TMDbID > 0 && c.Kind != "" {
 		d, err := s.withRetry(ctx, func() (Candidate, error) { return s.Details(ctx, c.Kind, c.TMDbID) })
 		if err != nil {
 			return nil, err
@@ -507,8 +520,7 @@ func (s *Service) resolve(ctx context.Context, e *entry) (*Match, error) {
 		d.Score = 1
 		return &Match{Candidate: d, Confident: true, Chosen: true}, nil
 	}
-	r := e.Release
-	if c := e.choice; c != nil && c.Kind != "" {
+	if c != nil && c.Kind != "" {
 		r.Kind = KindMovie
 		if c.Kind == "tv" {
 			r.Kind = KindSeason
@@ -1023,7 +1035,9 @@ func (s *Service) SetChoice(ctx context.Context, id string, choice *Choice) erro
 		}
 	}
 	// Re-read the files so a removed correction goes back to what was detected.
+	s.mu.RLock()
 	fresh := append([]File{}, e.Files...)
+	s.mu.RUnlock()
 	for i := range fresh {
 		f := &fresh[i]
 		s, ep, end, _, ok := ParseEpisode(filepath.Base(f.Path))

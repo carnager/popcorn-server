@@ -259,10 +259,22 @@ func secureCookie(r *http.Request) bool {
 }
 
 const (
-	maxLoginFailures = 8
-	loginFailWindow  = 5 * time.Minute
-	loginBlockWindow = 5 * time.Minute
+	maxLoginFailures    = 8
+	loginFailWindow     = 5 * time.Minute
+	loginBlockWindow    = 5 * time.Minute
+	maxLoginFailEntries = 4096
 )
+
+func (a *App) pruneLoginFailuresLocked(now time.Time) {
+	for k, v := range a.loginFails {
+		if !v.BlockedUntil.After(now) && (v.FirstFailure.IsZero() || now.Sub(v.FirstFailure) > loginFailWindow) {
+			delete(a.loginFails, k)
+		}
+	}
+	if len(a.loginFails) > maxLoginFailEntries {
+		clear(a.loginFails)
+	}
+}
 
 func (a *App) allowLoginAttempt(w http.ResponseWriter, r *http.Request, username string) bool {
 	key := loginAttemptKey(r, username)
@@ -271,6 +283,9 @@ func (a *App) allowLoginAttempt(w http.ResponseWriter, r *http.Request, username
 	defer a.loginMu.Unlock()
 	if a.loginFails == nil {
 		a.loginFails = map[string]loginAttempt{}
+	}
+	if len(a.loginFails) > maxLoginFailEntries/2 {
+		a.pruneLoginFailuresLocked(now)
 	}
 	attempt := a.loginFails[key]
 	if attempt.BlockedUntil.After(now) {
@@ -291,6 +306,9 @@ func (a *App) recordLoginFailure(r *http.Request, username string) {
 	defer a.loginMu.Unlock()
 	if a.loginFails == nil {
 		a.loginFails = map[string]loginAttempt{}
+	}
+	if len(a.loginFails) >= maxLoginFailEntries {
+		a.pruneLoginFailuresLocked(now)
 	}
 	attempt := a.loginFails[key]
 	if attempt.FirstFailure.IsZero() || now.Sub(attempt.FirstFailure) > loginFailWindow {
@@ -314,13 +332,27 @@ func loginAttemptKey(r *http.Request, username string) string {
 	return clientIP(r) + "\x00" + strings.ToLower(strings.TrimSpace(username))
 }
 
+func isTrustedProxy(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
 func clientIP(r *http.Request) string {
-	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
-		if i := strings.IndexByte(forwarded, ','); i >= 0 {
-			forwarded = strings.TrimSpace(forwarded[:i])
-		}
-		if net.ParseIP(forwarded) != nil {
-			return forwarded
+	if isTrustedProxy(r.RemoteAddr) {
+		if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
+			if i := strings.IndexByte(forwarded, ','); i >= 0 {
+				forwarded = strings.TrimSpace(forwarded[:i])
+			}
+			if net.ParseIP(forwarded) != nil {
+				return forwarded
+			}
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)

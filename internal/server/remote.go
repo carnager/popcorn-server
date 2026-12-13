@@ -49,20 +49,21 @@ func (a *App) remoteRegisterDevice(w http.ResponseWriter, r *http.Request) {
 		kind = "tv"
 	}
 	previousUserID, hadPreviousOwner := a.remoteDeviceOwner(r.Context(), id)
+	if hadPreviousOwner && previousUserID != user.ID {
+		http.Error(w, "device belongs to another user", http.StatusForbidden)
+		return
+	}
 	_, err := a.store.DB().ExecContext(r.Context(), `
 INSERT INTO remote_devices(id, user_id, name, kind, last_seen_at)
 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
 ON CONFLICT(id) DO UPDATE SET
-	user_id=excluded.user_id,
 	name=excluded.name,
 	kind=excluded.kind,
-	last_seen_at=CURRENT_TIMESTAMP`, id, user.ID, name, kind)
+	last_seen_at=CURRENT_TIMESTAMP
+WHERE remote_devices.user_id = excluded.user_id`, id, user.ID, name, kind)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-	if hadPreviousOwner && previousUserID != user.ID {
-		a.clearRemoteDeviceRuntimeState(r.Context(), id)
 	}
 	writeJSON(w, http.StatusOK, remoteDevice{ID: id, Name: name, Kind: kind})
 }
@@ -131,6 +132,10 @@ func (a *App) remotePairDevice(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	rateKey := "remote-pair:" + strconv.FormatInt(user.ID, 10)
+	if !a.allowLoginAttempt(w, r, rateKey) {
+		return
+	}
 	var in struct {
 		Code string `json:"code"`
 	}
@@ -147,9 +152,11 @@ JOIN remote_devices d ON d.id = p.device_id
 WHERE p.code = ? AND p.expires_at > ?`, code, time.Now().UTC().Format(time.RFC3339)).
 		Scan(&device.ID, &device.Name, &device.Kind, &device.LastSeenAt)
 	if err != nil {
+		a.recordLoginFailure(r, rateKey)
 		http.Error(w, "invalid or expired pairing code", http.StatusNotFound)
 		return
 	}
+	a.clearLoginFailures(r, rateKey)
 	device.Name = cleanRemoteName(device.Name, "Popcorn TV")
 	device.Kind = cleanRemoteKind(device.Kind)
 	previousUserID, hadPreviousOwner := a.remoteDeviceOwner(r.Context(), device.ID)

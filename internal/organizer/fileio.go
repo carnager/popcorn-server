@@ -169,9 +169,16 @@ func extractMember(ctx context.Context, archive, member, dir string) (string, er
 
 // probeVideo proves the file is a playable video with a duration.
 func probeVideo(ctx context.Context, path string) (time.Duration, error) {
+	return probeVideoWith(ctx, "ffprobe", path)
+}
+
+func probeVideoWith(ctx context.Context, ffprobePath, path string) (time.Duration, error) {
+	if strings.TrimSpace(ffprobePath) == "" {
+		ffprobePath = "ffprobe"
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "ffprobe", "-v", "error", "-select_streams", "v:0",
+	out, err := exec.CommandContext(ctx, ffprobePath, "-v", "error", "-select_streams", "v:0",
 		"-show_entries", "stream=codec_type:format=duration", "-of", "default=nw=1", path).Output()
 	if err != nil {
 		return 0, fmt.Errorf("not a readable video: %w", err)

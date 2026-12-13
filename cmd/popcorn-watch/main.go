@@ -293,16 +293,24 @@ func splitList(s string) []string {
 // ── popcorn client ──
 
 type client struct {
-	base     string
-	user     string
-	password string
-	token    string
-	log      *slog.Logger
+	base       string
+	user       string
+	password   string
+	token      string
+	httpClient *http.Client
+	log        *slog.Logger
+}
+
+func (c *client) http() *http.Client {
+	if c.httpClient != nil {
+		return c.httpClient
+	}
+	return &http.Client{Timeout: 30 * time.Second}
 }
 
 func (c *client) login() error {
 	body, _ := json.Marshal(map[string]string{"username": c.user, "password": c.password})
-	resp, err := http.Post(c.base+"/api/auth/login", "application/json", bytes.NewReader(body))
+	resp, err := c.http().Post(c.base+"/api/auth/login", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -350,7 +358,7 @@ func (c *client) post(paths []string) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := c.http().Do(req)
 	if err != nil {
 		return err
 	}

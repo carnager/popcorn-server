@@ -56,6 +56,13 @@ type traktCollectionResult struct {
 // not collect any more", which no amount of retrying will change.
 var errTraktAccountLimit = errors.New("trakt account collection limit reached")
 
+type traktAccountLimitError struct {
+	upgradeURL string
+}
+
+func (e traktAccountLimitError) Error() string { return errTraktAccountLimit.Error() }
+func (e traktAccountLimitError) Unwrap() error { return errTraktAccountLimit }
+
 // A collected entry as popcorn sent it: enough to take it back once the file it
 // described is gone from the library.
 type traktCollectionRecord struct {
@@ -155,9 +162,10 @@ func (a *App) traktSyncCollection(ctx context.Context, userID int64, bearer stri
 	landed := map[string]string{}
 	for _, chunk := range chunkMaps(movies, traktCollectionMovieChunk) {
 		if err := a.traktPostCollection(ctx, bearer, map[string]any{"movies": chunk}); err != nil {
-			if errors.Is(err, errTraktAccountLimit) {
+			var limitErr traktAccountLimitError
+			if errors.As(err, &limitErr) || errors.Is(err, errTraktAccountLimit) {
 				result.LimitReached = true
-				result.UpgradeURL = a.traktUpgradeURL
+				result.UpgradeURL = limitErr.upgradeURL
 				break
 			}
 			return result, err
@@ -173,9 +181,10 @@ func (a *App) traktSyncCollection(ctx context.Context, userID int64, bearer stri
 	if !result.LimitReached {
 		for _, chunk := range chunkMaps(shows, traktCollectionShowChunk) {
 			if err := a.traktPostCollection(ctx, bearer, map[string]any{"shows": chunk}); err != nil {
-				if errors.Is(err, errTraktAccountLimit) {
+				var limitErr traktAccountLimitError
+				if errors.As(err, &limitErr) || errors.Is(err, errTraktAccountLimit) {
 					result.LimitReached = true
-					result.UpgradeURL = a.traktUpgradeURL
+					result.UpgradeURL = limitErr.upgradeURL
 					break
 				}
 				return result, err
@@ -391,10 +400,12 @@ func (a *App) traktRemoveCollection(ctx context.Context, bearer string, body map
 // Wait for as long as Trakt asks and try again; report the status when it is
 // something else.
 func (a *App) traktCollectionWrite(ctx context.Context, bearer, path string, body map[string]any) error {
-	a.traktUpgradeURL = ""
 	for attempt := 0; attempt < traktCollectionRetries; attempt++ {
-		// One write per second per user, counted from the previous one.
-		if wait := traktCollectionWriteDelay - time.Since(a.traktLastWrite); wait > 0 {
+		// One write per second, serialized across concurrent syncs.
+		a.traktWriteMu.Lock()
+		wait := traktCollectionWriteDelay - time.Since(a.traktLastWrite)
+		a.traktWriteMu.Unlock()
+		if wait > 0 {
 			if err := sleepContext(ctx, wait); err != nil {
 				return err
 			}
@@ -411,14 +422,15 @@ func (a *App) traktCollectionWrite(ctx context.Context, bearer, path string, bod
 
 		switch {
 		case status >= 200 && status <= 299:
+			a.traktWriteMu.Lock()
 			a.traktLastWrite = time.Now()
+			a.traktWriteMu.Unlock()
 			return nil
 		case status == 420:
 			if a.log != nil {
 				a.log.Warn("trakt account limit reached", "path", path, "upgrade", upgrade)
 			}
-			a.traktUpgradeURL = upgrade
-			return errTraktAccountLimit
+			return traktAccountLimitError{upgradeURL: upgrade}
 		case status == http.StatusTooManyRequests:
 			if a.log != nil {
 				a.log.Debug("trakt rate limited, waiting", "path", path, "retryAfter", retryAfter)

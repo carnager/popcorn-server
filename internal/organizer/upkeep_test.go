@@ -414,7 +414,7 @@ func TestRatingsTaskDryRunThenUpdate(t *testing.T) {
 			t.Errorf("lost %s", keep)
 		}
 	}
-	if entries, _ := filepath.Glob(filepath.Join(dir, ".*cinnamon-tmp")); len(entries) != 0 {
+	if entries, _ := filepath.Glob(filepath.Join(dir, ".*popcorn-tmp")); len(entries) != 0 {
 		t.Errorf("temp files left: %v", entries)
 	}
 }

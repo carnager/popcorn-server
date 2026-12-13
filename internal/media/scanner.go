@@ -1574,12 +1574,16 @@ func isAuxiliaryVideo(path string) bool {
 		return false
 	}
 	aux := map[string]struct{}{
-		"trailer": {}, "sample": {}, "teaser": {}, "featurette": {}, "extra": {}, "extras": {}, "behind": {},
+		"trailer": {}, "sample": {}, "teaser": {}, "featurette": {}, "extra": {}, "extras": {}, "behindthescenes": {},
 	}
 	for _, word := range words {
 		if _, ok := aux[word]; ok {
 			return true
 		}
+	}
+	joined := strings.Join(words, " ")
+	if strings.Contains(joined, "behind the scenes") {
+		return true
 	}
 	return false
 }

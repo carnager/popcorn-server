@@ -124,7 +124,11 @@ func (a *App) transcode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Popcorn-Start", strconv.FormatFloat(start, 'f', 3, 64))
 	cmd := exec.CommandContext(r.Context(), a.cfg.FFmpegPath, args...)
-	stderr, _ := cmd.StderrPipe()
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -134,13 +138,17 @@ func (a *App) transcode(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	stderrDone := make(chan struct{})
 	go func() {
+		defer close(stderrDone)
 		b, _ := io.ReadAll(io.LimitReader(stderr, 64*1024))
+		_, _ = io.Copy(io.Discard, stderr)
 		if len(b) > 0 {
 			a.log.Debug("ffmpeg", "item", item.ID, "stderr", string(b))
 		}
 	}()
 	_, copyErr := io.Copy(w, stdout)
+	<-stderrDone
 	waitErr := cmd.Wait()
 	if copyErr != nil && !errors.Is(copyErr, context.Canceled) {
 		a.log.Debug("transcode copy", "error", copyErr)
@@ -361,6 +369,10 @@ func (a *App) hlsPlaylist(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if sess.userID != user.ID {
+			http.NotFound(w, r)
+			return
+		}
 		a.serveHLSPlaylist(w, r, item.ID, sessionID, sess)
 		return
 	}
@@ -414,8 +426,13 @@ func (a *App) hlsSegment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sessionID := cleanSessionID(r.PathValue("session"))
-	segment := filepath.Base(r.PathValue("segment"))
-	if sessionID == "" || segment == "." || segment == "" {
+	rawSegment := strings.TrimSpace(r.PathValue("segment"))
+	if sessionID == "" || rawSegment == "" || rawSegment == "." || rawSegment == ".." || strings.ContainsAny(rawSegment, `/\`) {
+		http.Error(w, "invalid segment", http.StatusBadRequest)
+		return
+	}
+	segment := filepath.Base(rawSegment)
+	if segment == "" || segment == "." || segment == ".." {
 		http.Error(w, "invalid segment", http.StatusBadRequest)
 		return
 	}
@@ -514,7 +531,12 @@ func (a *App) ensureHLSSessionWithArgs(ctx context.Context, sessionID string, us
 	}
 	args = completeHLSOutputArgs(args, filepath.Join(dir, "seg_%05d.m4s"), filepath.Join(dir, "index.m3u8"))
 	cmd := exec.CommandContext(a.ctx, a.cfg.FFmpegPath, args...)
-	stderr, _ := cmd.StderrPipe()
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		a.hlsMu.Unlock()
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
 	if err := cmd.Start(); err != nil {
 		a.hlsMu.Unlock()
 		_ = os.RemoveAll(dir)
@@ -530,6 +552,7 @@ func (a *App) ensureHLSSessionWithArgs(ctx context.Context, sessionID string, us
 	go func() {
 		defer close(sess.done)
 		b, _ := io.ReadAll(io.LimitReader(stderr, 128*1024))
+		_, _ = io.Copy(io.Discard, stderr)
 		if len(b) > 0 {
 			a.log.Info("hls ffmpeg stderr", "item", itemID, "session", sessionID, "stderr", string(b))
 		}

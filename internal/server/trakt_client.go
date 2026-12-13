@@ -500,8 +500,10 @@ func (a *App) traktRequest(ctx context.Context, bearer, method, path string, bod
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	return http.DefaultClient.Do(req)
+	return traktHTTPClient.Do(req)
 }
+
+var traktHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 func (a *App) traktConfigured() bool {
 	return strings.TrimSpace(a.cfg.TraktClientID) != "" && strings.TrimSpace(a.cfg.TraktClientSecret) != ""

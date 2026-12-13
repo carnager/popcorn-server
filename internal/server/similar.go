@@ -52,15 +52,38 @@ func (a *App) readySimilarItems(itemID int64) ([]media.Item, bool) {
 	return append([]media.Item(nil), cached.items...), true
 }
 
+const maxSimilarCacheEntries = 2048
+
 func (a *App) storeSimilarItems(itemID int64, items []media.Item) {
+	now := time.Now()
 	a.similarMu.Lock()
 	defer a.similarMu.Unlock()
 	if a.similar == nil {
 		a.similar = map[int64]similarCacheEntry{}
 	}
+	if len(a.similar) >= maxSimilarCacheEntries {
+		for id, entry := range a.similar {
+			if !now.Before(entry.expiresAt) {
+				delete(a.similar, id)
+			}
+		}
+		if len(a.similar) >= maxSimilarCacheEntries {
+			var oldestID int64
+			var oldestExp time.Time
+			for id, entry := range a.similar {
+				if oldestID == 0 || entry.expiresAt.Before(oldestExp) {
+					oldestID = id
+					oldestExp = entry.expiresAt
+				}
+			}
+			if oldestID != 0 {
+				delete(a.similar, oldestID)
+			}
+		}
+	}
 	a.similar[itemID] = similarCacheEntry{
 		items:     append([]media.Item(nil), items...),
-		expiresAt: time.Now().Add(12 * time.Hour),
+		expiresAt: now.Add(12 * time.Hour),
 	}
 }
 

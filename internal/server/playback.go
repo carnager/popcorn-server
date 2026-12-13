@@ -97,6 +97,7 @@ type PlaybackPlan struct {
 	UserID          int64               `json:"-"`
 	Item            media.Item          `json:"-"`
 	Streams         []media.MediaStream `json:"-"`
+	CreatedAt       time.Time           `json:"-"`
 }
 
 type PlaybackSelection struct {
@@ -401,11 +402,44 @@ func (a *App) keyframeStartMS(ctx context.Context, item media.Item, videoIndex i
 	return int64(best * 1000), true
 }
 
+const (
+	playbackPlanTTL        = 6 * time.Hour
+	maxPlaybackPlanEntries = 2048
+)
+
 func (a *App) savePlaybackPlan(plan PlaybackPlan) {
+	now := time.Now()
+	plan.CreatedAt = now
 	a.playbackMu.Lock()
 	defer a.playbackMu.Unlock()
 	if a.plans == nil {
 		a.plans = map[string]PlaybackPlan{}
+	}
+	if len(a.plans) >= maxPlaybackPlanEntries/2 {
+		for id, existing := range a.plans {
+			if !existing.CreatedAt.IsZero() && now.Sub(existing.CreatedAt) > playbackPlanTTL {
+				delete(a.plans, id)
+			}
+		}
+		if len(a.plans) >= maxPlaybackPlanEntries {
+			// Drop oldest entries so active plans survive.
+			var oldestID string
+			var oldestAt time.Time
+			for len(a.plans) >= maxPlaybackPlanEntries {
+				oldestID = ""
+				oldestAt = time.Time{}
+				for id, existing := range a.plans {
+					if oldestID == "" || existing.CreatedAt.Before(oldestAt) {
+						oldestID = id
+						oldestAt = existing.CreatedAt
+					}
+				}
+				if oldestID == "" {
+					break
+				}
+				delete(a.plans, oldestID)
+			}
+		}
 	}
 	a.plans[plan.ID] = plan
 }
@@ -414,6 +448,10 @@ func (a *App) lookupPlaybackPlan(id string) (PlaybackPlan, bool) {
 	a.playbackMu.Lock()
 	defer a.playbackMu.Unlock()
 	plan, ok := a.plans[id]
+	if ok && !plan.CreatedAt.IsZero() && time.Since(plan.CreatedAt) > playbackPlanTTL {
+		delete(a.plans, id)
+		return PlaybackPlan{}, false
+	}
 	return plan, ok
 }
 

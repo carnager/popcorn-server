@@ -49,8 +49,8 @@ type App struct {
 	cacheGen          atomic.Uint64
 	historyMu         sync.Mutex
 	history           map[int64]historyCacheEntry
+	traktWriteMu      sync.Mutex
 	traktLastWrite    time.Time
-	traktUpgradeURL   string
 	collectionMu      sync.Mutex
 	collectionPending bool
 
@@ -508,7 +508,7 @@ func (a *App) actorImage(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		path = localActorThumbPath(actor.Thumb)
+		path = a.localActorThumbPath(actor.Thumb)
 	}
 	if path == "" {
 		http.NotFound(w, r)
@@ -852,7 +852,7 @@ func (a *App) actorsForShowResponse(ctx context.Context, libraryID, showTitle st
 }
 
 func (a *App) actorForResponse(actor media.Actor) media.Actor {
-	if localActorThumbPath(actor.Thumb) == "" {
+	if a.localActorThumbPath(actor.Thumb) == "" {
 		return actor
 	}
 	actor.Thumb = a.actorImageURL(actor.Name, actor.Thumb, nil)
@@ -925,7 +925,7 @@ func (a *App) localActorThumbForShow(item media.Item, name string) string {
 	return media.FindActorThumb(name, media.ActorDirsForShow(root, item.Path)...)
 }
 
-func localActorThumbPath(thumb string) string {
+func (a *App) localActorThumbPath(thumb string) string {
 	thumb = strings.TrimSpace(thumb)
 	if thumb == "" || strings.HasPrefix(thumb, "http://") || strings.HasPrefix(thumb, "https://") || strings.HasPrefix(thumb, "/api/") {
 		return ""
@@ -933,7 +933,39 @@ func localActorThumbPath(thumb string) string {
 	if !filepath.IsAbs(thumb) {
 		return ""
 	}
-	return thumb
+	clean := filepath.Clean(thumb)
+	for _, lib := range a.cfg.Libraries {
+		if pathWithinDir(lib.Path, clean) {
+			return clean
+		}
+	}
+	return ""
+}
+
+func pathWithinDir(root, target string) bool {
+	root = strings.TrimSpace(root)
+	if root == "" || target == "" {
+		return false
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return false
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(absTarget); err == nil {
+		absTarget = resolved
+	}
+	rel, err := filepath.Rel(absRoot, absTarget)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (a *App) lookupItem(w http.ResponseWriter, r *http.Request) (media.Item, bool) {

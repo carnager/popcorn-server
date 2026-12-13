@@ -206,18 +206,32 @@ func (s *Service) autoNumber(ctx context.Context, id string, e *entry, choice *C
 	}
 	s.mu.RLock()
 	files := append([]File{}, e.Files...)
+	excluded := map[string]bool{}
+	for p, fc := range choice.Files {
+		if fc.Excluded {
+			excluded[p] = true
+		}
+	}
 	s.mu.RUnlock()
-	found := assignEpisodes(files, eps, func(p string) bool { return choice.Files[p].Excluded })
+	found := assignEpisodes(files, eps, func(p string) bool { return excluded[p] })
 	if len(found) == 0 {
 		return
 	}
+	s.mu.Lock()
 	if choice.Files == nil {
 		choice.Files = map[string]FileChoice{}
 	}
 	for path, f := range found {
 		choice.Files[path] = f
 	}
-	if s.saveChoice(ctx, id, choice) != nil {
+	choiceCopy := *choice
+	filesCopy := make(map[string]FileChoice, len(choice.Files))
+	for k, v := range choice.Files {
+		filesCopy[k] = v
+	}
+	choiceCopy.Files = filesCopy
+	s.mu.Unlock()
+	if s.saveChoice(ctx, id, &choiceCopy) != nil {
 		return
 	}
 	s.mu.Lock()
