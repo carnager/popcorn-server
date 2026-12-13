@@ -986,10 +986,10 @@ export function TitleInspector({
 
             <Field label="Plot">
               <textarea
-                rows={4}
+                rows={6}
                 value={form.plot}
                 onChange={(e) => updateField("plot", e.target.value)}
-                className={cx(inputCls, "h-auto py-2 resize-y leading-relaxed")}
+                className={textareaCls}
               />
             </Field>
 
@@ -1182,6 +1182,9 @@ export function TitleInspector({
 
 const inputCls =
   "h-7 w-full rounded-md border border-line-strong bg-surface px-2.5 text-xs text-ink outline-none focus:border-accent transition-colors";
+
+const textareaCls =
+  "min-h-[116px] w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 text-xs text-ink leading-relaxed outline-none focus:border-accent transition-colors resize-y [field-sizing:content]";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
