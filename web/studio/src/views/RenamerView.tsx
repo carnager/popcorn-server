@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
   Eye,
   FileVideo,
@@ -340,6 +339,29 @@ export function RenamerView({
     });
   }, [preview, statusFilter, search]);
 
+  const groupedOps = useMemo(() => {
+    const groups: Array<{
+      key: string;
+      title: string;
+      kind: string;
+      conflicts: number;
+      ops: typeof visibleOps;
+    }> = [];
+    const byKey = new Map<string, (typeof groups)[number]>();
+    for (const op of visibleOps) {
+      const k = op.titleId || op.title;
+      let g = byKey.get(k);
+      if (!g) {
+        g = { key: k, title: op.title, kind: op.kind, conflicts: 0, ops: [] };
+        byKey.set(k, g);
+        groups.push(g);
+      }
+      if (op.conflict) g.conflicts++;
+      g.ops.push(op);
+    }
+    return groups;
+  }, [visibleOps]);
+
   const activeFieldLabel =
     [...MOVIE_FIELDS, ...TV_FIELDS].find((f) => f.key === activeField)?.label || "Template";
   const tokensForActive = FIELD_TOKENS[activeField] || [];
@@ -604,22 +626,9 @@ export function RenamerView({
         )}
       </div>
 
-      {/* Full-bleed diff table */}
+      {/* Full-bleed grouped stacked diff list */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {preview && visibleOps.length > 0 && (
-          <div
-            className="shrink-0 grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
-            style={{ gridTemplateColumns: "68px minmax(0,1fr) 16px minmax(0,1fr) 250px" }}
-          >
-            <div>Type</div>
-            <div>Current Path</div>
-            <div />
-            <div>Target Path</div>
-            <div className="text-right">Status</div>
-          </div>
-        )}
-
-        <div className="flex-1 overflow-y-auto divide-y divide-line/60">
+        <div className="flex-1 overflow-y-auto">
           {!preview ? (
             <EmptyBox
               icon={<FolderEdit className="h-7 w-7" />}
@@ -656,56 +665,89 @@ export function RenamerView({
               }
             />
           ) : (
-            visibleOps.map((op, i) => (
-              <div
-                key={`${op.oldPath}-${i}`}
-                style={{ gridTemplateColumns: "68px minmax(0,1fr) 16px minmax(0,1fr) 250px" }}
-                className={cx(
-                  "grid items-center gap-3 px-4 py-2 text-[12.5px] transition-colors",
-                  op.conflict ? "bg-warn/6" : "hover:bg-surface/70",
-                )}
-              >
-                <div className="flex items-center gap-1.5">
-                  {op.opType === "dir" ? (
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-accent" />
-                  ) : (
-                    <FileVideo className="h-3.5 w-3.5 shrink-0 text-ink-3" />
-                  )}
-                  <span className="font-mono text-[11px] uppercase text-ink-3">{op.opType}</span>
-                </div>
+            <div className="divide-y divide-line">
+              {groupedOps.map((group) => (
+                <div key={group.key}>
+                  {/* Title group header */}
+                  <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line bg-rail px-4 py-1.5 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {group.kind === "tv" ? (
+                        <Tv className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+                      ) : (
+                        <Film className="h-3.5 w-3.5 shrink-0 text-ink-3" />
+                      )}
+                      <span className="truncate font-semibold text-ink">{group.title}</span>
+                      <span className="text-[11.5px] text-ink-3 tabular-nums shrink-0">
+                        {group.ops.length} rename{group.ops.length === 1 ? "" : "s"}
+                      </span>
+                    </div>
+                    {group.conflicts > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded border border-warn/35 bg-warn/12 px-1.5 py-0 text-[11px] font-medium text-warn tabular-nums shrink-0">
+                        <AlertTriangle className="h-3 w-3" />
+                        {group.conflicts} conflict{group.conflicts === 1 ? "" : "s"}
+                      </span>
+                    )}
+                  </div>
 
-                <div className="min-w-0 truncate font-mono text-ink-3" title={op.oldRel}>
-                  {op.oldRel}
-                </div>
+                  {/* Vertically aligned old/new diff rows */}
+                  <div className="divide-y divide-line/60">
+                    {group.ops.map((op, i) => (
+                      <div
+                        key={`${op.oldPath}-${i}`}
+                        className={cx(
+                          "flex items-start justify-between gap-4 px-4 py-2 transition-colors",
+                          op.conflict ? "bg-warn/6" : "hover:bg-surface/60",
+                        )}
+                      >
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <div className="mt-0.5 inline-flex items-center gap-1 rounded border border-line bg-panel px-1.5 py-0.5 font-mono text-[10.5px] uppercase text-ink-3 shrink-0 w-[56px] justify-center">
+                            {op.opType === "dir" ? (
+                              <Folder className="h-3 w-3 text-accent shrink-0" />
+                            ) : (
+                              <FileVideo className="h-3 w-3 text-ink-3 shrink-0" />
+                            )}
+                            <span>{op.opType}</span>
+                          </div>
 
-                <ArrowRight className={cx("h-3.5 w-3.5 shrink-0", op.conflict ? "text-warn" : "text-ink-3")} />
+                          <div className="min-w-0 flex-1 flex flex-col gap-0.5 font-mono text-[12.5px] leading-snug">
+                            <div className="flex items-baseline gap-1.5 min-w-0 text-ink-3" title={op.oldRel}>
+                              <span className="select-none shrink-0 font-semibold text-ink-3/70">−</span>
+                              <span className="break-all">{op.oldRel}</span>
+                            </div>
+                            <div
+                              className={cx(
+                                "flex items-baseline gap-1.5 min-w-0",
+                                op.conflict ? "text-warn" : "text-ok",
+                              )}
+                              title={op.newRel}
+                            >
+                              <span className="select-none shrink-0 font-semibold">+</span>
+                              <span className="break-all">{op.newRel}</span>
+                            </div>
+                          </div>
+                        </div>
 
-                <div
-                  className={cx("min-w-0 truncate font-mono", op.conflict ? "text-warn" : "text-ok")}
-                  title={op.newRel}
-                >
-                  {op.newRel}
+                        <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                          {op.companions ? (
+                            <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11.5px] text-ink-2 tabular-nums">
+                              +{op.companions} companion{op.companions === 1 ? "" : "s"}
+                            </span>
+                          ) : null}
+                          {op.conflict ? (
+                            <span className="inline-flex items-center gap-1 rounded border border-warn/35 bg-warn/12 px-2 py-0.5 text-[11.5px] font-medium text-warn">
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              <span>{op.conflict}</span>
+                            </span>
+                          ) : (
+                            <span className="text-[11.5px] text-ok font-medium">Ready</span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-
-                <div className="flex items-center justify-end gap-1.5 min-w-0">
-                  {op.conflict ? (
-                    <span
-                      title={op.conflict}
-                      className="inline-flex items-center gap-1 truncate rounded border border-warn/35 bg-warn/12 px-1.5 py-0.5 text-[11.5px] font-medium text-warn"
-                    >
-                      <AlertTriangle className="h-3 w-3 shrink-0" />
-                      <span className="truncate">{op.conflict}</span>
-                    </span>
-                  ) : op.companions ? (
-                    <span className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11.5px] text-ink-2 tabular-nums">
-                      +{op.companions} companion{op.companions === 1 ? "" : "s"}
-                    </span>
-                  ) : (
-                    <span className="text-[11.5px] text-ok font-medium">Ready</span>
-                  )}
-                </div>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       </div>
