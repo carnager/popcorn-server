@@ -422,6 +422,10 @@ export interface UpkeepTask {
 export interface UpkeepState {
   audit: {
     auditing: boolean;
+    stage?: string;
+    done?: number;
+    total?: number;
+    current?: string;
     at?: string;
     error?: string;
     titles: number;

@@ -312,12 +312,21 @@ export function ActivityView({
             </div>
           ))}
 
-          {auditRunning && (
+          {auditRunning && upkeep?.audit && (
             <div className="px-4 py-2.5 flex items-center gap-4">
               <div className="w-52 shrink-0 text-xs font-semibold text-ink">Library health audit</div>
               <div className="flex-1 min-w-0">
-                <ProgressBar label="Checking NFOs, artwork, trailers, and actor portraits…" indeterminate />
+                <ProgressBar
+                  label={`${upkeep.audit.stage || "Checking library"}${upkeep.audit.current ? ` · ${upkeep.audit.current}` : ""}`}
+                  done={upkeep.audit.done || 0}
+                  total={upkeep.audit.total || 0}
+                  indeterminate={!upkeep.audit.total}
+                />
               </div>
+              <Button size="xs" variant="danger" onClick={onCancelUpkeep}>
+                <XCircle className="h-3.5 w-3.5" />
+                Stop
+              </Button>
             </div>
           )}
 

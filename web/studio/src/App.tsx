@@ -468,7 +468,7 @@ function StudioShell() {
   const scanBusy = runningScans.length > 0;
   const inboxSettling = (inbox?.counts?.busy || 0) > 0;
 
-  useVisibilityPoll(upkeepBusy && !showSetup, 1000, loadUpkeep);
+  useVisibilityPoll(upkeepBusy && !showSetup, 750, loadUpkeep);
   useVisibilityPoll(inboxBusy && !showSetup, 1500, loadInbox);
   useVisibilityPoll(scanBusy && !showSetup, 1500, loadScans);
   useVisibilityPoll(inboxSettling && !inboxBusy && !showSetup, 5000, loadInbox);
@@ -734,7 +734,9 @@ function StudioShell() {
                   : upkeep?.task?.running
                     ? `${upkeep.task.stage || "Working"}…`
                     : upkeep?.audit?.auditing
-                      ? "Auditing library…"
+                      ? upkeep.audit.total
+                        ? `Auditing (${Math.min(100, Math.round(((upkeep.audit.done || 0) / upkeep.audit.total) * 100))}%)…`
+                        : "Auditing library…"
                       : applyingHygiene
                         ? "Cleaning NFOs…"
                         : scanningHygiene

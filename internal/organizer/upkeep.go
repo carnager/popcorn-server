@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"popcorn/internal/config"
@@ -74,6 +75,10 @@ type UpkeepTitle struct {
 
 type UpkeepAudit struct {
 	Auditing    bool          `json:"auditing"`
+	Stage       string        `json:"stage,omitempty"`
+	Done        int           `json:"done,omitempty"`
+	Total       int           `json:"total,omitempty"`
+	Current     string        `json:"current,omitempty"`
 	At          string        `json:"at,omitempty"`
 	Error       string        `json:"error,omitempty"`
 	Titles      int           `json:"titles"`
@@ -167,6 +172,10 @@ func (s *Service) loadAuditCache(ctx context.Context) {
 		return
 	}
 	a.Auditing = false
+	a.Stage = ""
+	a.Done = 0
+	a.Total = 0
+	a.Current = ""
 	a.Error = ""
 	if a.List == nil {
 		a.List = []UpkeepTitle{}
@@ -182,6 +191,10 @@ func (s *Service) saveAuditCache(a UpkeepAudit) {
 		return
 	}
 	a.Auditing = false
+	a.Stage = ""
+	a.Done = 0
+	a.Total = 0
+	a.Current = ""
 	if a.List == nil {
 		a.List = []UpkeepTitle{}
 	}
@@ -263,21 +276,50 @@ func (s *Service) StartAudit() error {
 	if s.upkeep.audit.Auditing || (s.upkeep.task != nil && s.upkeep.task.Running) {
 		return ErrUpkeepBusy
 	}
+	ctx, cancel := context.WithCancel(s.baseCtx)
+	s.upkeep.cancel = cancel
 	s.upkeep.audit.Auditing = true
-	go s.runAudit(s.baseCtx)
+	s.upkeep.audit.Error = ""
+	s.upkeep.audit.Stage = "Loading library…"
+	s.upkeep.audit.Done = 0
+	s.upkeep.audit.Total = 0
+	s.upkeep.audit.Current = ""
+	go s.runAudit(ctx)
 	return nil
 }
 
 func (s *Service) runAudit(ctx context.Context) {
-	titles, err := s.upkeepScan(ctx)
-	s.upkeep.mu.Lock()
-	a := UpkeepAudit{List: []UpkeepTitle{}}
-	if err != nil {
-		a.Error = err.Error()
-		s.upkeep.audit = a
+	titles, err := s.upkeepScanWithProgress(ctx, func(stage string, done, total int, current string) {
+		s.upkeep.mu.Lock()
+		if s.upkeep.audit.Auditing {
+			s.upkeep.audit.Stage = stage
+			s.upkeep.audit.Done = done
+			s.upkeep.audit.Total = total
+			s.upkeep.audit.Current = current
+		}
 		s.upkeep.mu.Unlock()
+	})
+	s.upkeep.mu.Lock()
+	cancel := s.upkeep.cancel
+	s.upkeep.cancel = nil
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			s.upkeep.audit.Auditing = false
+			s.upkeep.audit.Stage = ""
+			s.upkeep.audit.Done = 0
+			s.upkeep.audit.Total = 0
+			s.upkeep.audit.Current = ""
+		} else {
+			a := UpkeepAudit{List: []UpkeepTitle{}, Error: err.Error()}
+			s.upkeep.audit = a
+		}
+		s.upkeep.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		return
 	}
+	a := UpkeepAudit{List: []UpkeepTitle{}}
 	s.upkeep.titles = make(map[string]*upkeepTitle, len(titles))
 	for _, t := range titles {
 		s.upkeep.titles[t.ID] = t
@@ -294,6 +336,9 @@ func (s *Service) runAudit(ctx context.Context) {
 	s.upkeep.fullAudit = true
 	s.revision.Add(1)
 	s.upkeep.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	s.saveAuditCache(a)
 }
 
@@ -399,6 +444,13 @@ func actorImageURL(thumb string) string {
 var reFolderYear = regexp.MustCompile(`\((\d{4})\)$`)
 
 func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
+	return s.upkeepScanWithProgress(ctx, nil)
+}
+
+func (s *Service) upkeepScanWithProgress(ctx context.Context, onProgress func(stage string, done, total int, current string)) ([]*upkeepTitle, error) {
+	if onProgress != nil {
+		onProgress("Loading library…", 0, 0, "")
+	}
 	items, err := s.items(ctx)
 	if err != nil {
 		return nil, err
@@ -434,18 +486,7 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 			}
 			t.tmdb, _ = strconv.Atoi(it.TMDbID)
 			t.imdb = it.IMDbID
-			stemNFO := strings.TrimSuffix(it.Path, filepath.Ext(it.Path)) + ".nfo"
-			t.nfo = stemNFO
-			if !fileExists(t.nfo) {
-				if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); !flat && fileExists(movieNFOPath) {
-					t.nfo = movieNFOPath
-				}
-			}
-			if fileExists(t.nfo) && t.tmdb == 0 && t.imdb == "" {
-				imdb, tmdb, _ := media.ReadNFOExternalIDs(t.nfo)
-				t.imdb = imdb
-				t.tmdb, _ = strconv.Atoi(tmdb)
-			}
+			t.nfo = strings.TrimSuffix(it.Path, filepath.Ext(it.Path)) + ".nfo"
 			out = append(out, t)
 		case "episode":
 			rel, err := filepath.Rel(lib.Path, it.Path)
@@ -466,10 +507,6 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 				} else {
 					t.Year = ParseName(parts[0]).Year
 				}
-				imdb, tmdb, tvdb := media.ReadNFOExternalIDs(t.nfo)
-				t.imdb = imdb
-				t.tmdb, _ = strconv.Atoi(tmdb)
-				t.tvdb, _ = strconv.Atoi(tvdb)
 				shows[dir] = t
 				out = append(out, t)
 			}
@@ -483,20 +520,49 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 			}
 		}
 	}
+	total := len(out)
+	if onProgress != nil {
+		onProgress("Checking library", 0, total, "")
+	}
 	// Inspect each title's folder and NFO concurrently so manual re-checks finish quickly.
 	workers := 8
-	if len(out) < workers {
-		workers = len(out)
+	if total < workers {
+		workers = total
 	}
 	if workers > 0 {
 		ch := make(chan *upkeepTitle, workers*2)
+		var completed atomic.Int64
 		var wg sync.WaitGroup
 		for w := 0; w < workers; w++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				for t := range ch {
+					if ctx.Err() != nil {
+						return
+					}
+					if t.Kind == "movie" {
+						if !fileExists(t.nfo) {
+							if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); !t.flat && fileExists(movieNFOPath) {
+								t.nfo = movieNFOPath
+							}
+						}
+						if fileExists(t.nfo) && t.tmdb == 0 && t.imdb == "" {
+							imdb, tmdb, _ := media.ReadNFOExternalIDs(t.nfo)
+							t.imdb = imdb
+							t.tmdb, _ = strconv.Atoi(tmdb)
+						}
+					} else {
+						imdb, tmdb, tvdb := media.ReadNFOExternalIDs(t.nfo)
+						t.imdb = imdb
+						t.tmdb, _ = strconv.Atoi(tmdb)
+						t.tvdb, _ = strconv.Atoi(tvdb)
+					}
 					s.refreshUpkeepTitle(t, unavail)
+					done := int(completed.Add(1))
+					if onProgress != nil {
+						onProgress("Checking library", done, total, t.Title)
+					}
 				}
 			}()
 		}
@@ -703,6 +769,10 @@ func (s *Service) rebuildAuditLocked() {
 	s.upkeep.mu.Lock()
 	a := UpkeepAudit{
 		Auditing: s.upkeep.audit.Auditing,
+		Stage:    s.upkeep.audit.Stage,
+		Done:     s.upkeep.audit.Done,
+		Total:    s.upkeep.audit.Total,
+		Current:  s.upkeep.audit.Current,
 		Titles:   len(s.upkeep.titles),
 		At:       s.upkeep.audit.At,
 		List:     []UpkeepTitle{},

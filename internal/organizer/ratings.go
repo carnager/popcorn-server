@@ -191,7 +191,14 @@ func (s *Service) runRatings(ctx context.Context, dry bool) {
 	var runErr error
 	defer func() { s.endTask(ctx, runErr) }()
 	s.bump(func(t *UpkeepTask) { t.Stage = "Reading the library" })
-	titles, err := s.upkeepScan(ctx)
+	titles, err := s.upkeepScanWithProgress(ctx, func(_ string, done, total int, current string) {
+		s.bump(func(t *UpkeepTask) {
+			t.Stage = "Reading the library"
+			t.Done = done
+			t.Total = total
+			t.Current = current
+		})
+	})
 	if err != nil {
 		runErr = err
 		return

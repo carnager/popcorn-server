@@ -279,7 +279,7 @@ export function HealthView({
       </div>
 
       {/* Live background task strip */}
-      {(running && task) || scanningHygiene || applyingHygiene ? (
+      {(running && task) || Boolean(audit?.auditing) || scanningHygiene || applyingHygiene ? (
         <div className="shrink-0 border-b border-accent/30 bg-accent-soft/35 px-4 py-2.5 flex items-center gap-4">
           <div className="flex-1 min-w-0">
             {running && task ? (
@@ -293,6 +293,13 @@ export function HealthView({
                 total={task.total || 0}
                 indeterminate={!task.total}
               />
+            ) : audit?.auditing ? (
+              <ProgressBar
+                label={`${audit.stage || "Checking library"}${audit.current ? ` · ${audit.current}` : ""}`}
+                done={audit.done || 0}
+                total={audit.total || 0}
+                indeterminate={!audit.total}
+              />
             ) : (
               <ProgressBar
                 label={
@@ -304,7 +311,7 @@ export function HealthView({
               />
             )}
           </div>
-          {running && task && (
+          {((running && task) || Boolean(audit?.auditing)) && (
             <Button size="xs" variant="danger" onClick={() => onPostUpkeep("cancel", {})}>
               <XCircle className="h-3.5 w-3.5" />
               Stop
@@ -312,6 +319,14 @@ export function HealthView({
           )}
         </div>
       ) : null}
+
+      {/* Audit error strip */}
+      {!audit?.auditing && audit?.error && (
+        <div className="shrink-0 border-b border-danger/35 bg-danger/8 px-4 py-2.5 flex items-center gap-2 text-xs text-danger">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="truncate">Health check failed: {audit.error}</span>
+        </div>
+      )}
 
       {/* Finished task error / issues strip */}
       {hasTaskAlert && task && (
@@ -465,7 +480,17 @@ export function HealthView({
 
           {/* Table rows */}
           <div className="flex-1 overflow-y-auto divide-y divide-line/60">
-            {!audit?.at && !audit?.auditing ? (
+            {!audit?.at && audit?.auditing ? (
+              <EmptyBox
+                icon={<RefreshCw className="h-7 w-7 animate-spin text-accent" />}
+                title={audit.stage || "Checking library…"}
+                subtitle={
+                  audit.total
+                    ? `Inspected ${(audit.done || 0).toLocaleString()} of ${audit.total.toLocaleString()} titles${audit.current ? ` · ${audit.current}` : ""}`
+                    : "Scanning for missing NFOs, posters, backdrops, logos, trailers, theme songs, and actor portraits."
+                }
+              />
+            ) : !audit?.at && !audit?.auditing ? (
               <EmptyBox
                 icon={<ShieldCheck className="h-7 w-7" />}
                 title="Library not checked yet"

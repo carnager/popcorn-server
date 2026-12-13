@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -510,4 +511,52 @@ func TestUpkeepAuditCacheSurvivesRestart(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for cached fill")
+}
+
+func TestUpkeepAuditReportsProgress(t *testing.T) {
+	h := newHarness(t)
+	h.libraryMovie(t)
+	dir2 := filepath.Join(h.movies, "Second Film (2020)")
+	_ = os.MkdirAll(dir2, 0o755)
+	v2 := filepath.Join(dir2, "Second Film (2020).mkv")
+	_ = os.WriteFile(v2, []byte("v2"), 0o644)
+	h.items = append(h.items, media.Item{ID: 2, Kind: "movie", LibraryID: "movies", Title: "Second Film", Year: 2020, Path: v2})
+
+	type step struct {
+		stage   string
+		done    int
+		total   int
+		current string
+	}
+	var mu sync.Mutex
+	var steps []step
+	titles, err := h.s.upkeepScanWithProgress(context.Background(), func(stage string, done, total int, current string) {
+		mu.Lock()
+		steps = append(steps, step{stage: stage, done: done, total: total, current: current})
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatalf("upkeepScanWithProgress: %v", err)
+	}
+	if len(titles) != 2 {
+		t.Fatalf("expected 2 titles, got %d", len(titles))
+	}
+	var sawStart, sawFinal bool
+	for _, st := range steps {
+		if st.total == 2 && st.done == 0 {
+			sawStart = true
+		}
+		if st.total == 2 && st.done == 2 && st.current != "" {
+			sawFinal = true
+		}
+	}
+	if !sawStart || !sawFinal {
+		t.Fatalf("expected determinate start and final progress updates, got %+v", steps)
+	}
+
+	// Ensure finished audit clears transient progress fields.
+	st := h.audit()
+	if st.Audit.Auditing || st.Audit.Done != 0 || st.Audit.Total != 0 || st.Audit.Stage != "" || st.Audit.Current != "" {
+		t.Fatalf("expected transient progress cleared after audit, got %+v", st.Audit)
+	}
 }
