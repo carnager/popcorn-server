@@ -20,11 +20,14 @@ func (a *App) traktExchangeDeviceCode(ctx context.Context, code string) (traktTo
 		return traktToken{}, http.StatusBadRequest, fmt.Errorf("deviceCode is required")
 	}
 	cfg := a.config()
-	resp, err := a.traktRequest(ctx, "", http.MethodPost, "/oauth/device/token", map[string]any{
-		"code":          code,
-		"client_id":     cfg.TraktClientID,
-		"client_secret": cfg.TraktClientSecret,
-	})
+	payload := map[string]any{
+		"code":      code,
+		"client_id": cfg.TraktClientID,
+	}
+	if secret := strings.TrimSpace(cfg.TraktClientSecret); secret != "" {
+		payload["client_secret"] = secret
+	}
+	resp, err := a.traktRequest(ctx, "", http.MethodPost, "/oauth/device/token", payload)
 	if err != nil {
 		return traktToken{}, http.StatusBadGateway, err
 	}
@@ -74,13 +77,16 @@ func (a *App) traktAccountForRequest(ctx context.Context, userID int64) (media.T
 
 func (a *App) traktRefreshToken(ctx context.Context, refreshToken string) (traktToken, error) {
 	cfg := a.config()
-	resp, err := a.traktRequest(ctx, "", http.MethodPost, "/oauth/token", map[string]any{
+	payload := map[string]any{
 		"refresh_token": refreshToken,
 		"client_id":     cfg.TraktClientID,
-		"client_secret": cfg.TraktClientSecret,
-		"redirect_uri":  "urn:ietf:wg:oauth:2.0:oob",
 		"grant_type":    "refresh_token",
-	})
+	}
+	if secret := strings.TrimSpace(cfg.TraktClientSecret); secret != "" {
+		payload["client_secret"] = secret
+		payload["redirect_uri"] = "urn:ietf:wg:oauth:2.0:oob"
+	}
+	resp, err := a.traktRequest(ctx, "", http.MethodPost, "/oauth/token", payload)
 	if err != nil {
 		return traktToken{}, err
 	}
@@ -510,5 +516,5 @@ var traktHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 func (a *App) traktConfigured() bool {
 	cfg := a.config()
-	return strings.TrimSpace(cfg.TraktClientID) != "" && strings.TrimSpace(cfg.TraktClientSecret) != ""
+	return strings.TrimSpace(cfg.TraktClientID) != ""
 }

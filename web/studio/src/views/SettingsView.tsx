@@ -804,7 +804,7 @@ function IntegrationsPanel({
         <div>
           <div className="text-xs font-semibold text-ink">Trakt App Credentials</div>
           <div className="text-[11px] text-ink-3">
-            Create an OAuth app at trakt.tv/oauth/applications and enter its Client ID and Client Secret to enable Trakt sync.
+            Create an app at trakt.tv/oauth/applications and enter its Client ID. Client Secret is deprecated on Trakt — leave it blank for new PKCE / secret-less apps, or fill it only for legacy apps.
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -824,7 +824,7 @@ function IntegrationsPanel({
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
-                Client Secret
+                Client Secret (optional / legacy)
                 <EnvLockBadge locked={locked.traktClientSecret} />
               </span>
               {integ.traktClientSecretSet && !locked.traktClientSecret && (
