@@ -405,21 +405,111 @@ func (a *App) studioDeleteTitle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ID        string `json:"id"`
-		Permanent bool   `json:"permanent"`
+		ID        string   `json:"id"`
+		IDs       []string `json:"ids"`
+		Permanent bool     `json:"permanent"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+
+	// Batch deletion when ids[] is supplied.
+	if len(req.IDs) > 0 {
+		seen := make(map[string]bool, len(req.IDs))
+		ids := make([]string, 0, len(req.IDs))
+		for _, raw := range req.IDs {
+			id := strings.TrimSpace(raw)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			http.Error(w, "missing ids", http.StatusBadRequest)
+			return
+		}
+		type batchFailure struct {
+			ID    string `json:"id"`
+			Error string `json:"error"`
+		}
+		deleted := make([]string, 0, len(ids))
+		failed := make([]batchFailure, 0)
+		tvLibs := map[string]bool{}
+		var totalFiles int
+		var totalBytes int64
+		trashModes := map[string]bool{}
+		for _, id := range ids {
+			res, err := a.organizer.StudioDeleteTitle(ctx, id, req.Permanent)
+			if err != nil {
+				failed = append(failed, batchFailure{ID: id, Error: err.Error()})
+				continue
+			}
+			if res.DBPrefix != "" {
+				if err := a.store.RemovePathPrefix(ctx, res.LibraryID, res.DBPrefix); err != nil {
+					a.log.Warn("studio batch delete: prune db prefix failed", "library", res.LibraryID, "prefix", res.DBPrefix, "error", err)
+				}
+			} else if len(res.DBPaths) > 0 {
+				if err := a.store.RemovePaths(ctx, res.LibraryID, res.DBPaths); err != nil {
+					a.log.Warn("studio batch delete: prune db paths failed", "library", res.LibraryID, "error", err)
+				}
+			}
+			if res.Kind == "tv" {
+				tvLibs[res.LibraryID] = true
+			}
+			deleted = append(deleted, res.ID)
+			totalFiles += res.RemovedFiles
+			totalBytes += res.Reclaimed
+			if res.TrashMode != "" {
+				trashModes[res.TrashMode] = true
+			}
+			a.log.Info("studio deleted title",
+				"id", res.ID,
+				"title", res.Title,
+				"library", res.LibraryID,
+				"mode", res.TrashMode,
+				"files", res.RemovedFiles,
+				"bytes", res.Reclaimed,
+				"trashedTo", res.TrashedTo,
+			)
+		}
+		for libID := range tvLibs {
+			if _, err := a.store.PruneOrphanShowRows(ctx, libID); err != nil {
+				a.log.Warn("studio batch delete: prune orphan show rows failed", "library", libID, "error", err)
+			}
+		}
+		if len(deleted) > 0 {
+			a.invalidateResponseCache()
+		}
+		mode := ""
+		if len(trashModes) == 1 {
+			for k := range trashModes {
+				mode = k
+			}
+		} else if len(trashModes) > 1 {
+			mode = "mixed"
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"deleted":        deleted,
+			"deletedCount":   len(deleted),
+			"failed":         failed,
+			"removedFiles":   totalFiles,
+			"reclaimedBytes": totalBytes,
+			"permanent":      req.Permanent,
+			"trashMode":      mode,
+		})
+		return
+	}
+
 	id := strings.TrimSpace(req.ID)
 	if id == "" {
 		http.Error(w, "missing id", http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Minute)
-	defer cancel()
 	res, err := a.organizer.StudioDeleteTitle(ctx, id, req.Permanent)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

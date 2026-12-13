@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -19,12 +20,15 @@ import {
   RefreshCw,
   Search,
   Sparkles,
+  Trash2,
   Tv,
   X,
 } from "lucide-react";
+import { api } from "../lib/api";
 import { countMissing, cx, formatBytes, resolutionTag } from "../lib/format";
 import type { StudioCatalog, StudioLib, StudioTitle } from "../lib/types";
 import { Button, EmptyBox, Pill } from "../components/ui";
+import { useToast } from "../components/Toast";
 import { TitleInspector } from "./TitleInspector";
 
 type Facet =
@@ -132,6 +136,7 @@ export function LibraryView({
   onBatchRescrape: (ids: string[], sections: string[]) => Promise<void>;
   onSendToRenamer: (ids: string[]) => void;
 }) {
+  const { toast } = useToast();
   const [kindFilter, setKindFilter] = useState<"all" | "movie" | "tv">("all");
   const [libFilter, setLibFilter] = useState<string>("all");
   const [facet, setFacet] = useState<Facet>("all");
@@ -141,6 +146,9 @@ export function LibraryView({
   const [inspectorDirty, setInspectorDirty] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchDeletePermanent, setBatchDeletePermanent] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
 
   const selectTitle = (nextId: string) => {
     if (nextId === selectedId) return;
@@ -550,13 +558,79 @@ export function LibraryView({
         e.preventDefault();
         toggleCheck(selectedId);
       } else if (e.key === "Escape") {
-        if (checked.size > 0) setChecked(new Set());
+        if (batchDeleteOpen) {
+          if (!batchDeleting) setBatchDeleteOpen(false);
+        } else if (checked.size > 0) setChecked(new Set());
         else if (search) setSearch("");
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rows, selectedId, checked, search, virtualizer]);
+  }, [rows, selectedId, checked, search, virtualizer, batchDeleteOpen, batchDeleting]);
+
+  const checkedTitles = useMemo(
+    () => allTitles.filter((t) => checked.has(t.id)),
+    [allTitles, checked],
+  );
+  const checkedTotalBytes = useMemo(
+    () => checkedTitles.reduce((acc, t) => acc + (t.sizeBytes || 0), 0),
+    [checkedTitles],
+  );
+
+  const runBatchDelete = async () => {
+    const ids = checkedTitles.map((t) => t.id);
+    if (!ids.length) return;
+    setBatchDeleting(true);
+    try {
+      const res = await api<{
+        deleted: string[];
+        deletedCount: number;
+        failed: Array<{ id: string; error: string }>;
+        removedFiles: number;
+        reclaimedBytes: number;
+        permanent: boolean;
+        trashMode: string;
+      }>("/api/studio/title/delete", {
+        method: "POST",
+        body: { ids, permanent: batchDeletePermanent },
+      });
+      const deletedSet = new Set(res.deleted || []);
+      const failedCount = res.failed?.length || 0;
+      const sizeStr = res.reclaimedBytes > 0 ? ` (${formatBytes(res.reclaimedBytes)})` : "";
+      const verb = res.permanent
+        ? "Deleted permanently"
+        : res.trashMode === "system"
+          ? "Moved to Trash"
+          : res.trashMode === "local"
+            ? "Moved to .popcorn-trash"
+            : "Moved to Trash";
+      if (res.deletedCount > 0) {
+        toast(
+          `${verb}: ${res.deletedCount} title${res.deletedCount === 1 ? "" : "s"}${sizeStr}${failedCount ? ` · ${failedCount} failed` : ""}`,
+          failedCount ? "error" : "ok",
+        );
+      } else if (failedCount > 0) {
+        toast(`Could not delete ${failedCount} title${failedCount === 1 ? "" : "s"}: ${res.failed[0].error}`, "error");
+      }
+      setBatchDeleteOpen(false);
+      setBatchDeletePermanent(false);
+      setChecked((prev) => {
+        const next = new Set(prev);
+        for (const id of deletedSet) next.delete(id);
+        return next;
+      });
+      if (selectedId && deletedSet.has(selectedId)) {
+        const nextRow = rows.find((r) => !deletedSet.has(r.original.id));
+        setInspectorDirty(false);
+        setSelectedId(nextRow ? nextRow.original.id : "");
+      }
+      onReload(true);
+    } catch (e) {
+      toast(`Delete failed: ${(e as Error).message}`, "error");
+    } finally {
+      setBatchDeleting(false);
+    }
+  };
 
   const batchRescrape = async (sections: string[]) => {
     const ids = Array.from(checked);
@@ -753,9 +827,23 @@ export function LibraryView({
               <FolderEdit className="h-3 w-3" />
               Rename selected
             </Button>
-            <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setChecked(new Set())}>
-              Clear
-            </Button>
+            <div className="ml-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setBatchDeletePermanent(false);
+                  setBatchDeleteOpen(true);
+                }}
+                title={`Delete ${checked.size} selected title${checked.size === 1 ? "" : "s"}`}
+                className="inline-flex h-6 items-center gap-1 rounded px-2 text-[12px] font-medium text-ink-3 hover:bg-danger/12 hover:text-danger transition-colors cursor-pointer"
+              >
+                <Trash2 className="h-3 w-3" />
+                Delete ({checked.size})
+              </button>
+              <Button size="xs" variant="ghost" onClick={() => setChecked(new Set())}>
+                Clear
+              </Button>
+            </div>
           </div>
         )}
       </div>
@@ -904,6 +992,117 @@ export function LibraryView({
           )}
         </div>
       </div>
+
+      {/* Batch delete confirmation modal */}
+      {batchDeleteOpen && checkedTitles.length > 0 && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+          onClick={() => !batchDeleting && setBatchDeleteOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="studio-batch-delete-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-lg border border-line-strong bg-surface shadow-2xl overflow-hidden"
+          >
+            <div className="flex items-center justify-between border-b border-line bg-rail px-4 py-3">
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className={cx("h-4 w-4 shrink-0", batchDeletePermanent ? "text-danger" : "text-warn")}
+                />
+                <h3 id="studio-batch-delete-title" className="text-sm font-semibold text-ink">
+                  {batchDeletePermanent
+                    ? `Delete ${checkedTitles.length.toLocaleString()} title${checkedTitles.length === 1 ? "" : "s"} permanently?`
+                    : `Move ${checkedTitles.length.toLocaleString()} title${checkedTitles.length === 1 ? "" : "s"} to Trash?`}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={batchDeleting}
+                onClick={() => setBatchDeleteOpen(false)}
+                className="rounded p-1 text-ink-3 hover:bg-surface-2 hover:text-ink cursor-pointer disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-4 flex flex-col gap-3 text-xs">
+              <div className="flex items-center justify-between text-[12px] text-ink-3 tabular-nums">
+                <span>
+                  {checkedTitles.length.toLocaleString()} selected title{checkedTitles.length === 1 ? "" : "s"}
+                </span>
+                {checkedTotalBytes > 0 && <span>Total size: {formatBytes(checkedTotalBytes)}</span>}
+              </div>
+
+              <div className="max-h-56 overflow-y-auto rounded-md border border-line bg-panel divide-y divide-line/60">
+                {checkedTitles.map((item) => (
+                  <div key={item.id} className="flex items-center justify-between gap-2 px-3 py-1.5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {item.kind === "tv" ? (
+                          <Tv className="h-3 w-3 shrink-0 text-ink-3" />
+                        ) : (
+                          <Film className="h-3 w-3 shrink-0 text-ink-3" />
+                        )}
+                        <span className="truncate font-medium text-ink">
+                          {item.title}
+                          {item.year ? (
+                            <span className="ml-1 font-normal text-ink-3 tabular-nums">({item.year})</span>
+                          ) : null}
+                        </span>
+                      </div>
+                      <div className="truncate font-mono text-[11px] text-ink-3">
+                        {libraryMap.get(item.libraryId) || item.libraryId} · {item.relDir}
+                      </div>
+                    </div>
+                    {item.sizeBytes > 0 && (
+                      <span className="shrink-0 text-[11.5px] text-ink-3 tabular-nums">
+                        {formatBytes(item.sizeBytes)}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <label className="flex items-start gap-2 rounded-md border border-line bg-panel/60 px-3 py-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={batchDeletePermanent}
+                  disabled={batchDeleting}
+                  onChange={(e) => setBatchDeletePermanent(e.target.checked)}
+                  className="mt-0.5 accent-danger"
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium text-ink">Delete permanently (skip trash)</span>
+                  <span className="text-[12px] text-ink-3">
+                    {batchDeletePermanent
+                      ? "Files will be erased from disk immediately and cannot be recovered."
+                      : "Unchecked: moves to system Trash when on the same disk, or .popcorn-trash/ on the same mount for NAS/external drives."}
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-line bg-panel px-4 py-3">
+              <Button size="sm" variant="ghost" disabled={batchDeleting} onClick={() => setBatchDeleteOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                loading={batchDeleting}
+                onClick={() => void runBatchDelete()}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {batchDeletePermanent
+                  ? `Delete ${checkedTitles.length} permanently`
+                  : `Move ${checkedTitles.length} to Trash`}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
