@@ -193,6 +193,19 @@ type Service struct {
 	pulseAt   time.Time
 	pulseScan time.Time
 	pulseSig  string
+
+	studioCacheMu  sync.Mutex
+	studioCache    *StudioCatalog
+	studioCacheAt  time.Time
+	studioCacheRev int64
+}
+
+// InvalidateStudioCatalog drops the cached Studio catalog snapshot so the next
+// StudioCatalog call rebuilds it from current DB/filesystem state.
+func (s *Service) InvalidateStudioCatalog() {
+	s.studioCacheMu.Lock()
+	s.studioCache = nil
+	s.studioCacheMu.Unlock()
 }
 
 // recheckWhileViewed limits automatic rescans to when someone is using the page.
@@ -290,6 +303,7 @@ func (s *Service) UpdateConfig(libs []config.Library, tmdb TMDb, fanartKey, ffmp
 	s.incoming = incomingFolder(s)
 	s.index = nil
 	s.mu.Unlock()
+	s.InvalidateStudioCatalog()
 }
 
 func (s *Service) sharedActorsDir() string {

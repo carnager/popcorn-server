@@ -176,6 +176,7 @@ func (s *Service) loadAuditCache(ctx context.Context) {
 }
 
 func (s *Service) saveAuditCache(a UpkeepAudit) {
+	s.InvalidateStudioCatalog()
 	if s.db == nil || a.At == "" || a.Error != "" {
 		return
 	}

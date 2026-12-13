@@ -234,10 +234,10 @@ function StudioShell() {
     document.title = `Popcorn Studio · ${label}`;
   }, [tab]);
 
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = useCallback(async (fresh = false) => {
     setCatalogLoading(true);
     try {
-      const c = await api<StudioCatalog>("/api/studio/titles");
+      const c = await api<StudioCatalog>(fresh ? "/api/studio/titles?fresh=1" : "/api/studio/titles");
       setCatalog(c);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) {

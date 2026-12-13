@@ -106,6 +106,9 @@ function slotStateOf(
 }
 
 const EMPTY_TITLES: StudioTitle[] = [];
+const CORE_ROW_MODEL = getCoreRowModel<StudioTitle>();
+const SORTED_ROW_MODEL = getSortedRowModel<StudioTitle>();
+const ESTIMATE_ROW_SIZE = () => 30;
 
 export function LibraryView({
   catalog,
@@ -118,7 +121,7 @@ export function LibraryView({
   catalog: StudioCatalog | null;
   loading: boolean;
   externalSelectedId?: string;
-  onReload: () => void;
+  onReload: (fresh?: boolean) => void;
   onFillTitles: (ids: string[], kinds?: string[]) => void;
   onSendToRenamer: (ids: string[]) => void;
 }) {
@@ -415,8 +418,8 @@ export function LibraryView({
     columns,
     state: { sorting },
     onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
+    getCoreRowModel: CORE_ROW_MODEL,
+    getSortedRowModel: SORTED_ROW_MODEL,
   });
 
   const rows = table.getRowModel().rows;
@@ -424,7 +427,7 @@ export function LibraryView({
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 30,
+    estimateSize: ESTIMATE_ROW_SIZE,
     overscan: 20,
   });
 
@@ -563,7 +566,7 @@ export function LibraryView({
           </label>
 
           <div className="ml-auto flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" onClick={onReload} loading={loading}>
+            <Button size="sm" variant="secondary" onClick={() => onReload(true)} loading={loading}>
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
             </Button>

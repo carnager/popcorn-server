@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"popcorn/internal/config"
 	"popcorn/internal/media"
@@ -201,15 +203,97 @@ func statExactFile(dir, name string) StudioAssetStatus {
 	return StudioAssetStatus{}
 }
 
-// StudioCatalog returns a fast snapshot of every movie and TV show in Popcorn.
+const studioCatalogTTL = 60 * time.Second
+
+// probeDirAssets checks a single title folder for NFO, logo, trailer, and theme
+// files with ONE os.ReadDir call instead of 25-30 sequential os.Stat calls.
+func probeDirAssets(dir, videoPath string, isTV bool) (hasNFO, hasLogo, hasTrailer, hasTheme bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, false, false, false
+	}
+	files := make(map[string]struct{}, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			files[e.Name()] = struct{}{}
+		}
+	}
+	if isTV {
+		_, hasNFO = files["tvshow.nfo"]
+		_, hasTheme = files["theme.mp3"]
+	} else {
+		if videoPath != "" {
+			if _, ok := files[stem(videoPath)+".nfo"]; ok {
+				hasNFO = true
+			}
+		}
+		if !hasNFO {
+			_, hasNFO = files["movie.nfo"]
+		}
+		base := ""
+		if videoPath != "" {
+			base = stem(videoPath)
+		}
+		for _, ext := range trailerExts {
+			if _, ok := files["trailer"+ext]; ok {
+				hasTrailer = true
+				break
+			}
+			if base != "" {
+				if _, ok := files[base+"-trailer"+ext]; ok {
+					hasTrailer = true
+					break
+				}
+				if _, ok := files[base+".trailer"+ext]; ok {
+					hasTrailer = true
+					break
+				}
+			}
+		}
+	}
+	for _, b := range []string{"clearlogoart", "clearlogo", "logo", "clearart"} {
+		for _, ext := range imageExts {
+			if _, ok := files[b+ext]; ok {
+				hasLogo = true
+				return hasNFO, hasLogo, hasTrailer, hasTheme
+			}
+		}
+	}
+	return hasNFO, hasLogo, hasTrailer, hasTheme
+}
+
+// StudioCatalog returns a cached snapshot of every movie and TV show in Popcorn.
 func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
+	return s.StudioCatalogFresh(ctx, false)
+}
+
+// StudioCatalogFresh returns a snapshot of every movie and TV show in Popcorn,
+// optionally bypassing the in-memory cache when fresh is true.
+func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCatalog, error) {
+	rev := s.revision.Load()
+	if !fresh {
+		s.studioCacheMu.Lock()
+		if s.studioCache != nil && s.studioCacheRev == rev && time.Since(s.studioCacheAt) < studioCatalogTTL {
+			cached := *s.studioCache
+			s.studioCacheMu.Unlock()
+			return cached, nil
+		}
+		s.studioCacheMu.Unlock()
+	}
+
 	items, err := s.items(ctx)
 	if err != nil {
 		return StudioCatalog{}, err
 	}
-	libs := make(map[string]config.Library, len(s.libs))
-	outLibs := make([]StudioLib, 0, len(s.libs))
-	for _, l := range s.libs {
+	s.mu.RLock()
+	cfgLibs := append([]config.Library(nil), s.libs...)
+	hasTMDb := s.tmdb != nil
+	hasFanart := s.fetchFanart != nil
+	s.mu.RUnlock()
+
+	libs := make(map[string]config.Library, len(cfgLibs))
+	outLibs := make([]StudioLib, 0, len(cfgLibs))
+	for _, l := range cfgLibs {
 		libs[l.ID] = l
 		outLibs = append(outLibs, StudioLib{ID: l.ID, Name: l.Name, Type: l.Type, Path: l.Path})
 	}
@@ -230,8 +314,19 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 		seasons map[int]bool
 		nfoPath string
 	}
+	type diskJob struct {
+		titleIdx  int
+		videoPath string
+		nfoPath   string
+		isTV      bool
+		flat      bool
+		needProbe bool
+		readIDs   bool
+		hasDBNFO  bool
+	}
 	shows := map[string]*showAgg{}
 	titles := make([]StudioTitle, 0)
+	var jobs []diskJob
 
 	for _, it := range items {
 		lib, ok := libs[it.LibraryID]
@@ -258,11 +353,9 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 					year = ParseName(filepath.Base(it.Path)).Year
 				}
 			}
-			hasNFO := it.NFOPath != "" || fileExists(strings.TrimSuffix(it.Path, filepath.Ext(it.Path))+".nfo") || (!flat && fileExists(filepath.Join(dir, "movie.nfo")))
+			hasDBNFO := it.NFOPath != ""
 			hasPoster := it.PosterPath != ""
 			hasFanart := it.BackdropPath != ""
-			hasLogo := !flat && anyImage(dir, "clearlogoart", "clearlogo", "logo", "clearart")
-			hasTrailer := !flat && findTrailerPath(dir, it.Path) != ""
 			row := StudioTitle{
 				ID:             id,
 				Kind:           "movie",
@@ -287,16 +380,15 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 				Dir:            dir,
 				RelDir:         filepath.ToSlash(relDir),
 				Flat:           flat,
-				HasNFO:         hasNFO,
+				HasNFO:         hasDBNFO,
 				HasPoster:      hasPoster,
 				HasFanart:      hasFanart,
-				HasLogo:        hasLogo,
-				HasTrailer:     hasTrailer,
 				Unmatched:      tmdb == 0 && it.IMDbID == "" && tvdb == 0,
 				PosterV:        it.PosterMTimeUnix,
 				BackdropV:      it.BackdropMTimeUnix,
 				MTime:          it.MTimeUnix,
 			}
+			idx := len(titles)
 			if ut, ok := upkeepMap[id]; ok {
 				row.HasNFO = ut.Missing.NFO == 0
 				row.HasPoster = ut.Missing.Poster == 0 && ut.Unavailable.Poster == 0
@@ -307,22 +399,22 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 				row.Missing = ut.Missing
 				row.Unavailable = ut.Unavailable
 				row.Unmatched = ut.Unmatched
-			} else {
-				if !hasNFO {
-					row.Missing.NFO = 1
-				}
+			} else if flat && hasDBNFO {
+				// Flat movie already known to have an NFO in DB — no folder logo/trailer to probe.
 				if !hasPoster {
 					row.Missing.Poster = 1
 				}
 				if !hasFanart {
 					row.Missing.Fanart = 1
 				}
-				if !flat && !hasLogo {
-					row.Missing.Logo = 1
-				}
-				if !flat && !hasTrailer {
-					row.Missing.Trailer = 1
-				}
+			} else {
+				jobs = append(jobs, diskJob{
+					titleIdx:  idx,
+					videoPath: it.Path,
+					flat:      flat,
+					needProbe: true,
+					hasDBNFO:  hasDBNFO,
+				})
 			}
 			titles = append(titles, row)
 
@@ -404,6 +496,7 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 
 	for _, agg := range shows {
 		agg.row.SeasonCount = len(agg.seasons)
+		idx := len(titles)
 		if ut, ok := upkeepMap[agg.row.ID]; ok {
 			agg.row.HasNFO = ut.Missing.NFO == 0
 			agg.row.HasPoster = ut.Missing.Poster == 0 && ut.Unavailable.Poster == 0
@@ -416,49 +509,138 @@ func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 			agg.row.Missing = ut.Missing
 			agg.row.Unavailable = ut.Unavailable
 			agg.row.Unmatched = ut.Unmatched
+			if agg.row.HasNFO {
+				jobs = append(jobs, diskJob{
+					titleIdx: idx,
+					nfoPath:  agg.nfoPath,
+					isTV:     true,
+					readIDs:  true,
+				})
+			}
 		} else {
-			agg.row.HasNFO = fileExists(agg.nfoPath)
-			agg.row.HasLogo = anyImage(agg.row.Dir, "clearlogoart", "clearlogo", "logo", "clearart")
-			agg.row.HasTheme = fileExists(filepath.Join(agg.row.Dir, "theme.mp3"))
-			if !agg.row.HasNFO {
-				agg.row.Missing.NFO = 1
-			}
-			if !agg.row.HasPoster {
-				agg.row.Missing.Poster = 1
-			}
-			if !agg.row.HasFanart {
-				agg.row.Missing.Fanart = 1
-			}
-			if !agg.row.HasLogo {
-				agg.row.Missing.Logo = 1
-			}
-			if !agg.row.HasTheme {
-				agg.row.Missing.Theme = 1
-			}
-		}
-		if agg.row.HasNFO {
-			imdb, tmdb, tvdb := media.ReadNFOExternalIDs(agg.nfoPath)
-			agg.row.IMDbID = imdb
-			agg.row.TMDbID, _ = strconv.Atoi(tmdb)
-			agg.row.TVDbID, _ = strconv.Atoi(tvdb)
-			if agg.row.TMDbID == 0 && agg.row.IMDbID == "" && agg.row.TVDbID == 0 {
-				agg.row.Unmatched = true
-			}
+			jobs = append(jobs, diskJob{
+				titleIdx:  idx,
+				nfoPath:   agg.nfoPath,
+				isTV:      true,
+				needProbe: true,
+				readIDs:   true,
+			})
 		}
 		titles = append(titles, agg.row)
+	}
+
+	// Run all remaining NAS/disk probes in parallel with a bounded worker pool.
+	if len(jobs) > 0 {
+		workers := 16
+		if len(jobs) < workers {
+			workers = len(jobs)
+		}
+		ch := make(chan diskJob, len(jobs))
+		for _, j := range jobs {
+			ch <- j
+		}
+		close(ch)
+
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for j := range ch {
+					if ctx.Err() != nil {
+						return
+					}
+					row := &titles[j.titleIdx]
+					if j.needProbe {
+						if j.isTV {
+							hasNFO, hasLogo, _, hasTheme := probeDirAssets(row.Dir, "", true)
+							row.HasNFO = hasNFO
+							row.HasLogo = hasLogo
+							row.HasTheme = hasTheme
+							if !hasNFO {
+								row.Missing.NFO = 1
+							}
+							if !row.HasPoster {
+								row.Missing.Poster = 1
+							}
+							if !row.HasFanart {
+								row.Missing.Fanart = 1
+							}
+							if !hasLogo {
+								row.Missing.Logo = 1
+							}
+							if !hasTheme {
+								row.Missing.Theme = 1
+							}
+						} else if j.flat {
+							hasNFO := j.hasDBNFO || fileExists(strings.TrimSuffix(j.videoPath, filepath.Ext(j.videoPath))+".nfo")
+							row.HasNFO = hasNFO
+							if !hasNFO {
+								row.Missing.NFO = 1
+							}
+							if !row.HasPoster {
+								row.Missing.Poster = 1
+							}
+							if !row.HasFanart {
+								row.Missing.Fanart = 1
+							}
+						} else {
+							dirNFO, hasLogo, hasTrailer, _ := probeDirAssets(row.Dir, j.videoPath, false)
+							hasNFO := j.hasDBNFO || dirNFO
+							row.HasNFO = hasNFO
+							row.HasLogo = hasLogo
+							row.HasTrailer = hasTrailer
+							if !hasNFO {
+								row.Missing.NFO = 1
+							}
+							if !row.HasPoster {
+								row.Missing.Poster = 1
+							}
+							if !row.HasFanart {
+								row.Missing.Fanart = 1
+							}
+							if !hasLogo {
+								row.Missing.Logo = 1
+							}
+							if !hasTrailer {
+								row.Missing.Trailer = 1
+							}
+						}
+					}
+					if j.readIDs && row.HasNFO {
+						imdb, tmdb, tvdb := media.ReadNFOExternalIDs(j.nfoPath)
+						row.IMDbID = imdb
+						row.TMDbID, _ = strconv.Atoi(tmdb)
+						row.TVDbID, _ = strconv.Atoi(tvdb)
+						if row.TMDbID == 0 && row.IMDbID == "" && row.TVDbID == 0 {
+							row.Unmatched = true
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
 	}
 
 	sort.Slice(titles, func(i, j int) bool {
 		return strings.ToLower(titles[i].Title) < strings.ToLower(titles[j].Title)
 	})
 
-	return StudioCatalog{
+	cat := StudioCatalog{
 		Titles:    titles,
 		Libraries: outLibs,
-		TMDb:      s.tmdb != nil,
-		Fanart:    s.fetchFanart != nil,
+		TMDb:      hasTMDb,
+		Fanart:    hasFanart,
 		Audited:   audited,
-	}, nil
+	}
+	if ctx.Err() == nil {
+		s.studioCacheMu.Lock()
+		s.studioCache = &cat
+		s.studioCacheAt = time.Now()
+		s.studioCacheRev = rev
+		s.studioCacheMu.Unlock()
+	}
+	return cat, nil
 }
 
 // resolveStudioTitle finds a title by its Studio/Upkeep ID ("m:<id>" or "s:<dir>"),
@@ -854,6 +1036,7 @@ func (s *Service) StudioSaveNFO(ctx context.Context, id string, in StudioNFO) (S
 }
 
 func (s *Service) refreshSingleUpkeepTitle(ctx context.Context, id string) {
+	s.InvalidateStudioCatalog()
 	s.upkeep.mu.Lock()
 	existing := s.upkeep.titles[id]
 	s.upkeep.mu.Unlock()

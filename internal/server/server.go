@@ -1182,6 +1182,9 @@ func (a *App) invalidateResponseCache() {
 	a.cache.mu.Lock()
 	a.cache.entries = map[string]cachedResponse{}
 	a.cache.mu.Unlock()
+	if a.organizer != nil {
+		a.organizer.InvalidateStudioCatalog()
+	}
 }
 
 func cacheKey(r *http.Request, parts ...any) string {
