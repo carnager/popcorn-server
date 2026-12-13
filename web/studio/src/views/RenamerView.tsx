@@ -617,7 +617,7 @@ export function RenamerView({
               </Pill>
             )}
             <span className="text-[12.5px] text-ink-3 tabular-nums ml-1">
-              {preview.unchanged.toLocaleString()} already matching
+              {(preview.unchanged || 0).toLocaleString()} already matching
             </span>
           </>
         ) : (
@@ -659,7 +659,7 @@ export function RenamerView({
             <EmptyBox
               icon={<Check className="h-7 w-7 text-ok" />}
               title="Everything already matches"
-              subtitle={`${preview.unchanged.toLocaleString()} item${preview.unchanged === 1 ? "" : "s"} already match the active naming template.`}
+              subtitle={`${(preview.unchanged || 0).toLocaleString()} item${preview.unchanged === 1 ? "" : "s"} already match the active naming template.`}
             />
           ) : visibleOps.length === 0 ? (
             <EmptyBox

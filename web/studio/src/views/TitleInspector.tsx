@@ -1162,8 +1162,8 @@ export function TitleInspector({
                           <span className="text-xs font-semibold text-ink">
                             {r.max === 100 ? `${Math.round(r.value)}%` : r.value.toFixed(1)}
                           </span>
-                          {r.votes > 0 && (
-                            <span className="text-[11.5px] text-ink-3">({r.votes.toLocaleString()})</span>
+                          {(r.votes || 0) > 0 && (
+                            <span className="text-[11.5px] text-ink-3">({(r.votes || 0).toLocaleString()})</span>
                           )}
                         </div>
                       ))}

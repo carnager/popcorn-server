@@ -258,14 +258,11 @@ export interface JobView {
   id: number;
   releaseId: string;
   title: string;
-  kind: string;
   status: string;
   stage?: string;
-  progress: number;
-  bytesDone: number;
-  bytesTotal: number;
-  filesDone: number;
-  filesTotal: number;
+  done?: number;
+  total?: number;
+  target?: string;
   warnings?: string[];
   error?: string;
   createdAt?: string;

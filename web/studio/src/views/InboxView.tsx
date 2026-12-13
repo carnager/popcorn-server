@@ -501,23 +501,27 @@ export function InboxView({
       {/* Active import jobs strip */}
       {activeJobs.length > 0 && (
         <div className="shrink-0 border-b border-line bg-rail divide-y divide-line">
-          {activeJobs.map((j) => (
-            <div key={j.id} className="flex items-center gap-3 px-4 py-2">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-accent shrink-0" />
-              <div className="min-w-0 flex-1">
-                <ProgressBar
-                  label={`Importing ${j.title} · ${j.stage || j.status}`}
-                  done={Math.round(j.progress * 100)}
-                  total={100}
-                  indeterminate={j.status === "queued"}
-                />
+          {activeJobs.map((j) => {
+            const hasTotal = (j.total || 0) > 0;
+            const pct = hasTotal ? Math.min(100, Math.round(((j.done || 0) / (j.total || 1)) * 100)) : 0;
+            return (
+              <div key={j.id} className="flex items-center gap-3 px-4 py-2">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <ProgressBar
+                    label={`Importing ${j.title} · ${j.stage || j.status}`}
+                    done={pct}
+                    total={100}
+                    indeterminate={j.status === "queued" || !hasTotal}
+                  />
+                </div>
+                <Button size="xs" variant="danger" onClick={() => cancelJob(j.id)}>
+                  <XCircle className="h-3 w-3" />
+                  Cancel
+                </Button>
               </div>
-              <Button size="xs" variant="danger" onClick={() => cancelJob(j.id)}>
-                <XCircle className="h-3 w-3" />
-                Cancel
-              </Button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

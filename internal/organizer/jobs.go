@@ -28,16 +28,18 @@ const stagingName = ".cinnamon-staging"
 
 // JobView is one import as the page sees it.
 type JobView struct {
-	ID        int64    `json:"id"`
-	ReleaseID string   `json:"releaseId"`
-	Title     string   `json:"title"`
-	Status    string   `json:"status"`
-	Stage     string   `json:"stage,omitempty"`
-	Done      int64    `json:"done,omitempty"`
-	Total     int64    `json:"total,omitempty"`
-	Error     string   `json:"error,omitempty"`
-	Warnings  []string `json:"warnings,omitempty"`
-	Target    string   `json:"target,omitempty"`
+	ID         int64    `json:"id"`
+	ReleaseID  string   `json:"releaseId"`
+	Title      string   `json:"title"`
+	Status     string   `json:"status"`
+	Stage      string   `json:"stage,omitempty"`
+	Done       int64    `json:"done,omitempty"`
+	Total      int64    `json:"total,omitempty"`
+	Error      string   `json:"error,omitempty"`
+	Warnings   []string `json:"warnings,omitempty"`
+	Target     string   `json:"target,omitempty"`
+	CreatedAt  string   `json:"createdAt,omitempty"`
+	FinishedAt string   `json:"finishedAt,omitempty"`
 }
 
 type runningJob struct {
@@ -202,9 +204,20 @@ func (s *Service) CancelJob(ctx context.Context, id int64) error {
 	return nil
 }
 
+func normalizeSQLiteTime(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if t, err := time.Parse("2006-01-02 15:04:05", s); err == nil {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return s
+}
+
 // Jobs lists active imports and the most recent finished ones.
 func (s *Service) Jobs(ctx context.Context) []JobView {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, release_id, title, status, COALESCE(stage, ''), COALESCE(error, ''), COALESCE(warnings, ''), COALESCE(target, '')
+	rows, err := s.db.QueryContext(ctx, `SELECT id, release_id, title, status, COALESCE(stage, ''), COALESCE(error, ''), COALESCE(warnings, ''), COALESCE(target, ''), COALESCE(created_at, ''), COALESCE(finished_at, '')
 FROM organizer_jobs ORDER BY CASE WHEN status IN ('queued', 'running') THEN 0 ELSE 1 END, id DESC LIMIT 30`)
 	if err != nil {
 		return nil
@@ -216,10 +229,12 @@ FROM organizer_jobs ORDER BY CASE WHEN status IN ('queued', 'running') THEN 0 EL
 	out := []JobView{}
 	for rows.Next() {
 		var j JobView
-		var warnings string
-		if rows.Scan(&j.ID, &j.ReleaseID, &j.Title, &j.Status, &j.Stage, &j.Error, &warnings, &j.Target) != nil {
+		var warnings, createdAt, finishedAt string
+		if rows.Scan(&j.ID, &j.ReleaseID, &j.Title, &j.Status, &j.Stage, &j.Error, &warnings, &j.Target, &createdAt, &finishedAt) != nil {
 			continue
 		}
+		j.CreatedAt = normalizeSQLiteTime(createdAt)
+		j.FinishedAt = normalizeSQLiteTime(finishedAt)
 		if warnings != "" {
 			j.Warnings = strings.Split(warnings, "\n")
 		}

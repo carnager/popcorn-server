@@ -451,7 +451,7 @@ function LibrariesPanel({
                         {lib.path}
                       </div>
                       <div className="md:text-right text-[12.5px] text-ink-2 tabular-nums">
-                        {lib.itemCount.toLocaleString()}
+                        {(lib.itemCount || 0).toLocaleString()}
                       </div>
                       <div>
                         <span

@@ -63,12 +63,17 @@ function upkeepKindLabel(t: UpkeepTask): string {
 
 function formatScanSummary(s: ScanStatus): string {
   if (s.status === "failed" && s.message) return s.message;
+  const imported = s.itemsImported || 0;
+  const mediaFound = s.mediaFound || 0;
+  const filesSeen = s.filesSeen || 0;
+  const filesSkipped = s.filesSkipped || 0;
+  const errors = s.errors || 0;
   const parts: string[] = [];
-  if (s.itemsImported > 0) parts.push(`${s.itemsImported.toLocaleString()} imported`);
-  parts.push(`${(s.mediaFound || 0).toLocaleString()} media`);
-  if (s.filesSeen > 0) parts.push(`${s.filesSeen.toLocaleString()} files seen`);
-  if (s.filesSkipped > 0) parts.push(`${s.filesSkipped.toLocaleString()} skipped`);
-  if (s.errors > 0) parts.push(`${s.errors.toLocaleString()} error${s.errors === 1 ? "" : "s"}`);
+  if (imported > 0) parts.push(`${imported.toLocaleString()} imported`);
+  parts.push(`${mediaFound.toLocaleString()} media`);
+  if (filesSeen > 0) parts.push(`${filesSeen.toLocaleString()} files seen`);
+  if (filesSkipped > 0) parts.push(`${filesSkipped.toLocaleString()} skipped`);
+  if (errors > 0) parts.push(`${errors.toLocaleString()} error${errors === 1 ? "" : "s"}`);
   return parts.join(" · ");
 }
 
@@ -156,15 +161,16 @@ export function ActivityView({
 
     for (const j of doneJobs) {
       const failed = j.status === "failed";
+      const ts = j.finishedAt || j.createdAt;
       out.push({
         key: `job-${j.id}`,
         category: "import",
         typeLabel: "Import",
         title: j.title,
-        summary: failed ? j.error || "Import failed" : `Imported (${j.filesDone.toLocaleString()} file${j.filesDone === 1 ? "" : "s"})`,
+        summary: failed ? j.error || "Import failed" : j.target ? `Imported → ${j.target}` : "Imported",
         status: failed ? "error" : (j.warnings?.length || 0) > 0 ? "warn" : "ok",
-        finishedAt: j.finishedAt,
-        timestamp: parseTime(j.finishedAt),
+        finishedAt: ts,
+        timestamp: parseTime(ts),
         details: j.warnings?.map((w) => ({ text: w, tone: "warn" as const })),
         retryReleaseId: failed ? j.releaseId : undefined,
       });
@@ -296,8 +302,8 @@ export function ActivityView({
               <div className="flex-1 min-w-0">
                 <ProgressBar
                   label={
-                    s.filesSeen > 0 || s.mediaFound > 0
-                      ? `${s.filesSeen.toLocaleString()} files seen · ${s.mediaFound.toLocaleString()} media found · ${s.itemsImported.toLocaleString()} imported`
+                    (s.filesSeen || 0) > 0 || (s.mediaFound || 0) > 0
+                      ? `${(s.filesSeen || 0).toLocaleString()} files seen · ${(s.mediaFound || 0).toLocaleString()} media found · ${(s.itemsImported || 0).toLocaleString()} imported`
                       : "Walking library folders…"
                   }
                   indeterminate
@@ -353,22 +359,26 @@ export function ActivityView({
             </div>
           )}
 
-          {activeJobs.map((j) => (
-            <div key={j.id} className="px-4 py-2.5 flex items-center gap-4">
-              <div className="w-52 shrink-0 truncate text-xs font-semibold text-ink">{j.title}</div>
-              <div className="flex-1 min-w-0">
-                <ProgressBar
-                  label={j.stage || j.status}
-                  done={Math.round(j.progress * 100)}
-                  total={100}
-                  indeterminate={j.status === "queued"}
-                />
+          {activeJobs.map((j) => {
+            const hasTotal = (j.total || 0) > 0;
+            const pct = hasTotal ? Math.min(100, Math.round(((j.done || 0) / (j.total || 1)) * 100)) : 0;
+            return (
+              <div key={j.id} className="px-4 py-2.5 flex items-center gap-4">
+                <div className="w-52 shrink-0 truncate text-xs font-semibold text-ink">{j.title}</div>
+                <div className="flex-1 min-w-0">
+                  <ProgressBar
+                    label={j.stage || j.status}
+                    done={pct}
+                    total={100}
+                    indeterminate={j.status === "queued" || !hasTotal}
+                  />
+                </div>
+                <Button size="xs" variant="danger" onClick={() => void cancelJob(j.id)}>
+                  Cancel
+                </Button>
               </div>
-              <Button size="xs" variant="danger" onClick={() => void cancelJob(j.id)}>
-                Cancel
-              </Button>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
