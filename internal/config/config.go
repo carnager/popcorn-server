@@ -25,6 +25,8 @@ type Config struct {
 	FFprobePath       string          `json:"ffprobePath" toml:"ffprobePath"`
 	YtDlpPath         string          `json:"ytDlpPath" toml:"ytDlpPath"`
 	YtDlpCookiesPath  string          `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
+	DownloadTrailers  bool            `json:"downloadTrailers" toml:"downloadTrailers"`
+	DownloadThemes    bool            `json:"downloadThemes" toml:"downloadThemes"`
 	HWAccel           string          `json:"hwAccel" toml:"hwAccel"`
 	HWDevice          string          `json:"hwDevice" toml:"hwDevice"`
 	TraktClientID     string          `json:"traktClientId" toml:"traktClientId"`
@@ -106,6 +108,8 @@ type transcodeSection struct {
 	FFprobePath      string `json:"ffprobePath" toml:"ffprobePath"`
 	YtDlpPath        string `json:"ytDlpPath" toml:"ytDlpPath"`
 	YtDlpCookiesPath string `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
+	DownloadTrailers *bool  `json:"downloadTrailers" toml:"downloadTrailers"`
+	DownloadThemes   *bool  `json:"downloadThemes" toml:"downloadThemes"`
 	HWAccel          string `json:"hwAccel" toml:"hwAccel"`
 	HWDevice         string `json:"hwDevice" toml:"hwDevice"`
 }
@@ -145,6 +149,8 @@ type diskConfig struct {
 	FFprobePath       string    `json:"ffprobePath" toml:"ffprobePath"`
 	YtDlpPath         string    `json:"ytDlpPath" toml:"ytDlpPath"`
 	YtDlpCookiesPath  string    `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
+	DownloadTrailers  *bool     `json:"downloadTrailers" toml:"downloadTrailers"`
+	DownloadThemes    *bool     `json:"downloadThemes" toml:"downloadThemes"`
 	HWAccel           string    `json:"hwAccel" toml:"hwAccel"`
 	HWDevice          string    `json:"hwDevice" toml:"hwDevice"`
 	TraktClientID     string    `json:"traktClientId" toml:"traktClientId"`
@@ -223,6 +229,8 @@ func defaults() Config {
 		Listen:            ":8097",
 		LogLevel:          "info",
 		DatabasePath:      filepath.Join(dataDir, "popcorn", "popcorn.db"),
+		DownloadTrailers:  true,
+		DownloadThemes:    true,
 		FFmpegPath:        "ffmpeg",
 		FFprobePath:       "ffprobe",
 		YtDlpPath:         "yt-dlp",
@@ -290,6 +298,18 @@ func merge(cfg *Config, raw diskConfig) error {
 	}
 	if raw.Transcode.YtDlpCookiesPath != "" {
 		cfg.YtDlpCookiesPath = raw.Transcode.YtDlpCookiesPath
+	}
+	if raw.DownloadTrailers != nil {
+		cfg.DownloadTrailers = *raw.DownloadTrailers
+	}
+	if raw.Transcode.DownloadTrailers != nil {
+		cfg.DownloadTrailers = *raw.Transcode.DownloadTrailers
+	}
+	if raw.DownloadThemes != nil {
+		cfg.DownloadThemes = *raw.DownloadThemes
+	}
+	if raw.Transcode.DownloadThemes != nil {
+		cfg.DownloadThemes = *raw.Transcode.DownloadThemes
 	}
 	if raw.HWAccel != "" {
 		cfg.HWAccel = raw.HWAccel

@@ -129,10 +129,12 @@ type Options struct {
 	// FetchTrailer saves a movie's trailer to dest, reporting whether one existed.
 	FetchTrailer func(ctx context.Context, tmdb int, dest string) (bool, error)
 	// FFmpeg, FFprobe, and YtDlp are the external tool binaries.
-	FFmpeg       string
-	FFprobe      string
-	YtDlp        string
-	YtDlpCookies string
+	FFmpeg           string
+	FFprobe          string
+	YtDlp            string
+	YtDlpCookies     string
+	DownloadTrailers *bool
+	DownloadThemes   *bool
 	// ActorsDir is the optional shared directory for actor portraits.
 	// When empty, portraits fall back to per-title .actors/ folders.
 	ActorsDir string
@@ -163,11 +165,13 @@ type Service struct {
 	fetchFanart  func(ctx context.Context, kind string, id int) (fanartArt, error)
 	wake        chan struct{}
 	running     *runningJob
-	ffmpeg       string
-	ffprobe      string
-	ytdlp        string
-	ytdlpCookies string
-	actorsDir    string
+	ffmpeg           string
+	ffprobe          string
+	ytdlp            string
+	ytdlpCookies     string
+	actorsDir        string
+	downloadTrailers bool
+	downloadThemes   bool
 	themeMu     sync.Mutex
 	lastThemeAt time.Time
 	info        infoCache
@@ -240,6 +244,8 @@ func New(ctx context.Context, opts Options) *Service {
 	}
 	s.ytdlpCookies = strings.TrimSpace(opts.YtDlpCookies)
 	s.actorsDir = strings.TrimSpace(opts.ActorsDir)
+	s.downloadTrailers = opts.DownloadTrailers == nil || *opts.DownloadTrailers
+	s.downloadThemes = opts.DownloadThemes == nil || *opts.DownloadThemes
 	if s.probe == nil {
 		s.probe = func(ctx context.Context, path string) (time.Duration, error) {
 			s.mu.RLock()
@@ -313,6 +319,30 @@ func (s *Service) sharedActorsDir() string {
 	dir := s.actorsDir
 	s.mu.RUnlock()
 	return dir
+}
+
+// SetExtraDownloads updates whether trailers (trailer.mp4) and TV theme songs (theme.mp3)
+// should be downloaded during imports and Fill Missing passes.
+func (s *Service) SetExtraDownloads(trailers, themes bool) {
+	s.mu.Lock()
+	s.downloadTrailers = trailers
+	s.downloadThemes = themes
+	s.mu.Unlock()
+	s.InvalidateStudioCatalog()
+}
+
+func (s *Service) trailersEnabled() bool {
+	s.mu.RLock()
+	v := s.downloadTrailers
+	s.mu.RUnlock()
+	return v
+}
+
+func (s *Service) themesEnabled() bool {
+	s.mu.RLock()
+	v := s.downloadThemes
+	s.mu.RUnlock()
+	return v
 }
 
 func (s *Service) actorSearchDirs(titleDir string) []string {

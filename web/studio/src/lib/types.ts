@@ -523,6 +523,8 @@ export interface AdminSettings {
     ffprobePath: string;
     ytDlpPath: string;
     ytDlpCookiesPath: string;
+    downloadTrailers: boolean;
+    downloadThemes: boolean;
     hwAccel: string;
     hwDevice: string;
   };

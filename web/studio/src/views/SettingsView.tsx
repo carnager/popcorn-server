@@ -1032,6 +1032,8 @@ function TranscodePanel({
   const [ffprobePath, setFfprobePath] = useState(settings.transcode.ffprobePath);
   const [ytDlpPath, setYtDlpPath] = useState(settings.transcode.ytDlpPath);
   const [ytDlpCookiesPath, setYtDlpCookiesPath] = useState(settings.transcode.ytDlpCookiesPath);
+  const [downloadTrailers, setDownloadTrailers] = useState(settings.transcode.downloadTrailers ?? true);
+  const [downloadThemes, setDownloadThemes] = useState(settings.transcode.downloadThemes ?? true);
   const [cookiesText, setCookiesText] = useState("");
   const [savingCookies, setSavingCookies] = useState(false);
   const cookiesFileRef = useRef<HTMLInputElement>(null);
@@ -1047,6 +1049,8 @@ function TranscodePanel({
     setFfprobePath(settings.transcode.ffprobePath);
     setYtDlpPath(settings.transcode.ytDlpPath);
     setYtDlpCookiesPath(settings.transcode.ytDlpCookiesPath);
+    setDownloadTrailers(settings.transcode.downloadTrailers ?? true);
+    setDownloadThemes(settings.transcode.downloadThemes ?? true);
     setLogLevel(settings.logLevel);
   }, [settings]);
 
@@ -1057,7 +1061,16 @@ function TranscodePanel({
         method: "PUT",
         body: {
           logLevel,
-          transcode: { hwAccel, hwDevice, ffmpegPath, ffprobePath, ytDlpPath, ytDlpCookiesPath },
+          transcode: {
+            hwAccel,
+            hwDevice,
+            ffmpegPath,
+            ffprobePath,
+            ytDlpPath,
+            ytDlpCookiesPath,
+            downloadTrailers,
+            downloadThemes,
+          },
         },
       });
       onUpdated(next);
@@ -1213,6 +1226,37 @@ function TranscodePanel({
               <TestResultChip result={results[target]} />
             </div>
           ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-line">
+          <label className="flex items-start gap-2.5 rounded-lg border border-line bg-panel p-3 cursor-pointer hover:border-line-strong transition-colors">
+            <input
+              type="checkbox"
+              checked={downloadTrailers}
+              onChange={(e) => setDownloadTrailers(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-accent cursor-pointer"
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="text-[13px] font-semibold text-ink">Download movie trailers</span>
+              <span className="text-[12px] text-ink-3">
+                Fetch <span className="font-mono">trailer.mp4</span> via <span className="font-mono">yt-dlp</span> on import and Fill Missing.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 rounded-lg border border-line bg-panel p-3 cursor-pointer hover:border-line-strong transition-colors">
+            <input
+              type="checkbox"
+              checked={downloadThemes}
+              onChange={(e) => setDownloadThemes(e.target.checked)}
+              className="mt-0.5 h-4 w-4 accent-accent cursor-pointer"
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="text-[13px] font-semibold text-ink">Download TV theme songs</span>
+              <span className="text-[12px] text-ink-3">
+                Fetch <span className="font-mono">theme.mp3</span> via ThemerrDB &amp; <span className="font-mono">yt-dlp</span> on import and Fill Missing.
+              </span>
+            </span>
+          </label>
         </div>
 
         <div className="flex flex-col gap-2 pt-2 border-t border-line">

@@ -812,7 +812,7 @@ func (s *Service) refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 		if media.ClearLogoArtworkPath("", t.item) == "" {
 			t.Missing.Logo = 1
 		}
-		if findTrailerPath(t.dir, t.item.Path) == "" {
+		if s.trailersEnabled() && findTrailerPath(t.dir, t.item.Path) == "" {
 			t.Missing.Trailer = 1
 		}
 		t.actors = s.missingActors(t.nfo, t.dir)
@@ -833,7 +833,7 @@ func (s *Service) refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 	if !anyImage(t.dir, "clearlogoart", "clearlogo", "logo", "clearart") {
 		t.Missing.Logo = 1
 	}
-	if !fileExists(filepath.Join(t.dir, "theme.mp3")) {
+	if s.themesEnabled() && !fileExists(filepath.Join(t.dir, "theme.mp3")) {
 		t.Missing.Theme = 1
 	}
 	t.actors = s.missingActors(t.nfo, t.dir)

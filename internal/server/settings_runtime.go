@@ -124,6 +124,16 @@ func (a *App) buildRuntimeConfig(db map[string]string) (config.Config, error) {
 	if v, ok := db["transcode.ytDlpCookiesPath"]; ok && !locked("ytDlpCookiesPath") {
 		base.YtDlpCookiesPath = v
 	}
+	if v, ok := db["transcode.downloadTrailers"]; ok {
+		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			base.DownloadTrailers = b
+		}
+	}
+	if v, ok := db["transcode.downloadThemes"]; ok {
+		if b, err := strconv.ParseBool(strings.TrimSpace(v)); err == nil {
+			base.DownloadThemes = b
+		}
+	}
 	if v, ok := db["transcode.hwAccel"]; ok && !locked("hwAccel") {
 		base.HWAccel = v
 	}
@@ -207,6 +217,7 @@ func (a *App) applyRuntimeConfig(next config.Config) {
 			tmdb = organizerTMDb{a}
 		}
 		org.UpdateConfig(next.Libraries, tmdb, next.FanartAPIKey, next.FFmpegPath, next.FFprobePath, next.YtDlpPath, next.YtDlpCookiesPath, next.EffectiveActorsDir())
+		org.SetExtraDownloads(next.DownloadTrailers, next.DownloadThemes)
 	}
 	if hook != nil {
 		hook(next.Clone())
@@ -272,6 +283,8 @@ type adminTranscodeSettings struct {
 	FFprobePath      string `json:"ffprobePath"`
 	YtDlpPath        string `json:"ytDlpPath"`
 	YtDlpCookiesPath string `json:"ytDlpCookiesPath"`
+	DownloadTrailers bool   `json:"downloadTrailers"`
+	DownloadThemes   bool   `json:"downloadThemes"`
 	HWAccel          string `json:"hwAccel"`
 	HWDevice         string `json:"hwDevice"`
 }
@@ -318,6 +331,8 @@ func (a *App) buildAdminSettingsResponse(cfg config.Config) adminSettingsRespons
 			FFprobePath:      cfg.FFprobePath,
 			YtDlpPath:        cfg.YtDlpPath,
 			YtDlpCookiesPath: cfg.YtDlpCookiesPath,
+			DownloadTrailers: cfg.DownloadTrailers,
+			DownloadThemes:   cfg.DownloadThemes,
 			HWAccel:          cfg.HWAccel,
 			HWDevice:         cfg.HWDevice,
 		},
@@ -365,6 +380,8 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 			FFprobePath      *string `json:"ffprobePath"`
 			YtDlpPath        *string `json:"ytDlpPath"`
 			YtDlpCookiesPath *string `json:"ytDlpCookiesPath"`
+			DownloadTrailers *bool   `json:"downloadTrailers"`
+			DownloadThemes   *bool   `json:"downloadThemes"`
 			HWAccel          *string `json:"hwAccel"`
 			HWDevice         *string `json:"hwDevice"`
 		} `json:"transcode"`
@@ -434,6 +451,16 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 		setStr("ffprobePath", "transcode.ffprobePath", in.Transcode.FFprobePath)
 		setStr("ytDlpPath", "transcode.ytDlpPath", in.Transcode.YtDlpPath)
 		setStr("ytDlpCookiesPath", "transcode.ytDlpCookiesPath", in.Transcode.YtDlpCookiesPath)
+		if in.Transcode.DownloadTrailers != nil {
+			v := strconv.FormatBool(*in.Transcode.DownloadTrailers)
+			cur["transcode.downloadTrailers"] = v
+			pending["transcode.downloadTrailers"] = v
+		}
+		if in.Transcode.DownloadThemes != nil {
+			v := strconv.FormatBool(*in.Transcode.DownloadThemes)
+			cur["transcode.downloadThemes"] = v
+			pending["transcode.downloadThemes"] = v
+		}
 		setStr("hwAccel", "transcode.hwAccel", in.Transcode.HWAccel)
 		setStr("hwDevice", "transcode.hwDevice", in.Transcode.HWDevice)
 	}

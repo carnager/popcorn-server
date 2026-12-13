@@ -334,7 +334,7 @@ func isMP3(b []byte) bool {
 }
 
 func (s *Service) saveTheme(ctx context.Context, dir string, tmdb int, warnings *[]string) {
-	if tmdb <= 0 {
+	if tmdb <= 0 || !s.themesEnabled() {
 		return
 	}
 	data, err := s.fetchTheme(ctx, tmdb)
@@ -513,7 +513,7 @@ func (s *Service) downloadTrailer(ctx context.Context, tmdb int, dest string) (b
 }
 
 func (s *Service) saveTrailer(ctx context.Context, dir string, tmdb int, warnings *[]string) {
-	if tmdb <= 0 || s.fetchTrailer == nil {
+	if tmdb <= 0 || s.fetchTrailer == nil || !s.trailersEnabled() {
 		return
 	}
 	_, err := s.fetchTrailer(ctx, tmdb, filepath.Join(dir, "trailer.mp4"))

@@ -50,9 +50,11 @@ func (a *App) startOrganizer() {
 		FanartKey: cfg.FanartAPIKey,
 		FFmpeg:       cfg.FFmpegPath,
 		FFprobe:      cfg.FFprobePath,
-		YtDlp:        cfg.YtDlpPath,
-		YtDlpCookies: cfg.YtDlpCookiesPath,
-		ActorsDir:    cfg.EffectiveActorsDir(),
+		YtDlp:            cfg.YtDlpPath,
+		YtDlpCookies:     cfg.YtDlpCookiesPath,
+		DownloadTrailers: &cfg.DownloadTrailers,
+		DownloadThemes:   &cfg.DownloadThemes,
+		ActorsDir:        cfg.EffectiveActorsDir(),
 		ScanPaths: func(lib config.Library, paths []string) { a.enqueueScopedScan(lib, paths) },
 		Indexed: func(ctx context.Context, paths []string) bool {
 			items, err := a.store.ItemsByPaths(ctx, paths)
