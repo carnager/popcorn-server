@@ -143,6 +143,15 @@ function App() {
     });
   }, []);
 
+  useEffect(() => {
+    if (phase !== "login") return;
+    api("/api/setup/status")
+      .then((st) => {
+        if (st?.needsSetup) window.location.replace("/studio/setup");
+      })
+      .catch(() => {});
+  }, [phase]);
+
   if (phase === "login") return html`<${Login} onDone=${start} />`;
   if (phase === "offline") {
     return html`<main class="login"><div class="login-card"><${Empty} title="Can't reach the server">

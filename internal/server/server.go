@@ -179,6 +179,9 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/items/{id}", a.item)
 	mux.HandleFunc("GET /api/items/{id}/ratings", a.itemRatings)
 	mux.HandleFunc("GET /api/items/{id}/similar", a.itemSimilar)
+	mux.HandleFunc("GET /api/setup/status", a.setupStatus)
+	mux.HandleFunc("POST /api/setup/admin", a.setupCreateAdmin)
+	mux.HandleFunc("POST /api/setup/complete", a.setupComplete)
 	mux.HandleFunc("POST /api/auth/login", a.login)
 	mux.HandleFunc("POST /api/auth/logout", a.logout)
 	mux.HandleFunc("GET /api/auth/me", a.me)
@@ -329,6 +332,10 @@ func publicAPIRoute(r *http.Request) bool {
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/health":
 		return true
+	case r.Method == http.MethodGet && r.URL.Path == "/api/setup/status":
+		return true
+	case r.Method == http.MethodPost && r.URL.Path == "/api/setup/admin":
+		return true
 	case r.Method == http.MethodPost && r.URL.Path == "/api/auth/login":
 		return true
 	case r.Method == http.MethodPost && r.URL.Path == "/api/auth/qr/start":
@@ -347,6 +354,7 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	comp, compOK, _ := a.effectiveAppUpdate(r.Context(), "companion")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":                         true,
+		"needsSetup":                 a.needsInitialSetup(r.Context()),
 		"version":                    version.Version,
 		"commit":                     version.Commit,
 		"buildTime":                  version.BuildTime,

@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"flag"
 	"log/slog"
@@ -42,24 +40,16 @@ func main() {
 
 	store := media.NewStore(db)
 	authStore := auth.NewStore(db)
-	adminUser := envDefault("POPCORN_ADMIN_USER", "admin")
-	adminPassword, passwordFromEnv := os.LookupEnv("POPCORN_ADMIN_PASSWORD")
-	if !passwordFromEnv {
-		adminPassword, err = randomBootstrapPassword()
-		if err != nil {
-			log.Error("generate bootstrap admin password", "error", err)
+	if adminPassword, ok := os.LookupEnv("POPCORN_ADMIN_PASSWORD"); ok && adminPassword != "" {
+		adminUser := envDefault("POPCORN_ADMIN_USER", "admin")
+		if created, user, err := authStore.EnsureBootstrap(context.Background(), adminUser, adminPassword); err != nil {
+			log.Error("bootstrap admin user", "error", err)
 			os.Exit(1)
-		}
-	}
-	if created, user, err := authStore.EnsureBootstrap(context.Background(), adminUser, adminPassword); err != nil {
-		log.Error("bootstrap admin user", "error", err)
-		os.Exit(1)
-	} else if created {
-		if passwordFromEnv {
+		} else if created {
 			log.Warn("created bootstrap admin user", "username", user.Username, "passwordEnv", "POPCORN_ADMIN_PASSWORD")
-		} else {
-			log.Warn("created bootstrap admin user with generated password", "username", user.Username, "password", adminPassword, "passwordEnv", "POPCORN_ADMIN_PASSWORD")
 		}
+	} else if count, err := authStore.UserCount(context.Background()); err == nil && count == 0 {
+		log.Info("first-time setup required; open Popcorn in a browser to create an admin account", "addr", cfg.Listen)
 	}
 	app := server.New(server.Options{
 		Config:      cfg,
@@ -111,14 +101,6 @@ func envDefault(key, fallback string) string {
 		return fallback
 	}
 	return v
-}
-
-func randomBootstrapPassword() (string, error) {
-	b := make([]byte, 18)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func logLevel(level string) slog.Level {

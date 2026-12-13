@@ -24,6 +24,7 @@ import { HealthView } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
 import { ActivityView } from "./views/ActivityView";
 import { SettingsView, type SettingsSection } from "./views/SettingsView";
+import { SetupWizard, type SetupStatus } from "./views/SetupWizard";
 
 type StudioTab = "library" | "inbox" | "health" | "renamer" | "activity" | "settings";
 
@@ -153,6 +154,7 @@ function ThemeSwitcher() {
 function StudioShell() {
   const { toast } = useToast();
   const [user, setUser] = useState<User | null | undefined>(undefined);
+  const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [bootError, setBootError] = useState<string>("");
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [catalog, setCatalog] = useState<StudioCatalog | null>(null);
@@ -217,36 +219,45 @@ function StudioShell() {
     }
   }, []);
 
-  // Auth boot
+  // Auth + first-time setup boot
   const bootAuth = useCallback(() => {
     setBootError("");
     setUser(undefined);
-    api<{ user?: User } | User>("/api/auth/me")
-      .then((res) => {
-        const u = "user" in res && res.user ? res.user : (res as User);
-        setUser(u);
-      })
-      .catch((err) => {
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          setUser(null);
-        } else {
-          setBootError((err as Error)?.message || "Could not reach Popcorn server");
-          setUser(null);
-        }
-      });
+    Promise.all([
+      api<SetupStatus>("/api/setup/status").catch(() => null),
+      api<{ user?: User } | User>("/api/auth/me")
+        .then((res) => ({ ok: true as const, user: "user" in res && res.user ? res.user : (res as User) }))
+        .catch((err) => ({ ok: false as const, err })),
+    ]).then(([st, me]) => {
+      setSetupStatus(st);
+      if (me.ok) {
+        setUser(me.user);
+      } else if (st?.needsSetup) {
+        setUser(null);
+      } else if (me.err instanceof ApiError && (me.err.status === 401 || me.err.status === 403)) {
+        setUser(null);
+      } else {
+        setBootError((me.err as Error)?.message || "Could not reach Popcorn server");
+        setUser(null);
+      }
+    });
   }, []);
 
   useEffect(() => {
     bootAuth();
   }, [bootAuth]);
 
-  // Initial data load once admin verified
+  const showSetup = Boolean(
+    setupStatus && (setupStatus.needsSetup || (setupStatus.inProgress && user?.isAdmin)),
+  );
+
+  // Initial data load once admin verified and not inside setup wizard
   useEffect(() => {
-    if (!user?.isAdmin) return;
+    if (!user?.isAdmin || showSetup) return;
     void loadCatalog();
     void loadInbox();
     void loadUpkeep();
-  }, [user?.isAdmin, loadCatalog, loadInbox, loadUpkeep]);
+  }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep]);
 
   const postUpkeep = useCallback(
     async (action: string, body: unknown = {}) => {
@@ -379,6 +390,26 @@ function StudioShell() {
           Retry
         </Button>
       </div>
+    );
+  }
+
+  if (showSetup && setupStatus) {
+    return (
+      <SetupWizard
+        initialStep={setupStatus.needsSetup ? 1 : 2}
+        status={setupStatus}
+        onAdminCreated={(u) => {
+          setUser(u);
+          setSetupStatus((prev) => (prev ? { ...prev, needsSetup: false, inProgress: true } : prev));
+        }}
+        onFinished={() => {
+          setSetupStatus((prev) => (prev ? { ...prev, needsSetup: false, inProgress: false } : null));
+          if (window.location.pathname === "/studio/setup") {
+            window.history.replaceState(null, "", "/studio");
+          }
+          setTab("library");
+        }}
+      />
     );
   }
 

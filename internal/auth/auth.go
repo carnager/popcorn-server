@@ -30,6 +30,7 @@ const (
 var (
 	ErrInvalidCredentials = errors.New("invalid username or password")
 	ErrForbidden          = errors.New("forbidden")
+	ErrSetupComplete      = errors.New("initial setup is already complete")
 )
 
 type Store struct {
@@ -85,6 +86,60 @@ type UpdateUserInput struct {
 
 func NewStore(db *sql.DB) *Store {
 	return &Store{db: db}
+}
+
+func (s *Store) UserCount(ctx context.Context) (int, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// BootstrapAdmin atomically creates the very first admin account when the
+// database has no users yet. Returns ErrSetupComplete if any user already exists.
+func (s *Store) BootstrapAdmin(ctx context.Context, username, displayName, password string) (User, error) {
+	username = normalizeUsername(username)
+	if username == "" || len(username) > 80 {
+		return User{}, fmt.Errorf("invalid username")
+	}
+	if len(password) < 6 {
+		return User{}, fmt.Errorf("password must be at least 6 characters")
+	}
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = username
+	}
+	hash, err := hashPassword(password)
+	if err != nil {
+		return User{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return User{}, err
+	}
+	if count > 0 {
+		return User{}, ErrSetupComplete
+	}
+	res, err := tx.ExecContext(ctx, `
+INSERT INTO users(username, display_name, password_hash, is_admin, restrict_libraries)
+VALUES (?, ?, ?, 1, 0)`, username, displayName, hash)
+	if err != nil {
+		return User{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return User{}, err
+	}
+	return s.User(ctx, id)
 }
 
 func (s *Store) EnsureBootstrap(ctx context.Context, username, password string) (bool, User, error) {
