@@ -113,6 +113,8 @@ export function LibraryView({
   catalog,
   loading,
   externalSelectedId,
+  idRemap,
+  onConsumeIdRemap,
   refreshKey = 0,
   onReload,
   onFillTitles,
@@ -122,6 +124,8 @@ export function LibraryView({
   catalog: StudioCatalog | null;
   loading: boolean;
   externalSelectedId?: string;
+  idRemap?: Record<string, string>;
+  onConsumeIdRemap?: (oldId: string) => void;
   refreshKey?: number;
   onReload: (fresh?: boolean) => void;
   onFillTitles: (ids: string[], kinds?: string[]) => void;
@@ -489,6 +493,24 @@ export function LibraryView({
       setSearch("");
     }
   }, [externalSelectedId]);
+
+  // Follow renamed TV show folder IDs once the rescan adds the new path to the catalog
+  useEffect(() => {
+    if (!idRemap || !selectedId) return;
+    const nextId = idRemap[selectedId];
+    if (!nextId) return;
+    if (allTitles.some((t) => t.id === nextId)) {
+      setSelectedId(nextId);
+      setChecked((prev) => {
+        if (!prev.has(selectedId)) return prev;
+        const next = new Set(prev);
+        next.delete(selectedId);
+        next.add(nextId);
+        return next;
+      });
+      onConsumeIdRemap?.(selectedId);
+    }
+  }, [idRemap, selectedId, allTitles, onConsumeIdRemap]);
 
   // Select first item automatically once catalog loads
   useEffect(() => {

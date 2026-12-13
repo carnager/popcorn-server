@@ -239,7 +239,7 @@ export function HealthView({
                 <ShieldCheck className="h-3.5 w-3.5" />
                 {hygiene ? "Re-scan NFOs" : "Scan NFOs"}
               </Button>
-              {hygiene && hygiene.items.length > 0 && (
+              {hygiene && (hygiene.items?.length || 0) > 0 && (
                 <Button
                   size="sm"
                   variant="primary"
@@ -573,7 +573,7 @@ export function HealthView({
                 )}
               </div>
 
-              {hygiene.items.length > 0 && (
+              {(hygiene.items?.length || 0) > 0 && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 border-t border-line text-xs">
                   <label className="inline-flex items-center gap-1.5 cursor-pointer text-ink-2">
                     <input
@@ -687,7 +687,7 @@ export function HealthView({
                   </Button>
                 }
               />
-            ) : hygiene.items.length === 0 ? (
+            ) : (hygiene.items?.length || 0) === 0 ? (
               <EmptyBox
                 icon={<CheckCircle2 className="h-7 w-7 text-ok/80" />}
                 title="Library NFOs are spotless"

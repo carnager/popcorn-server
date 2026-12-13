@@ -795,7 +795,7 @@ export function SetupWizard({
                     <span className="truncate font-mono">{e.name}</span>
                   </button>
                 ))}
-              {browseData.entries.filter((e) => e.dir).length === 0 && (
+              {(browseData.entries || []).filter((e) => e.dir).length === 0 && (
                 <div className="px-4 py-6 text-center text-xs text-ink-3">No subfolders here</div>
               )}
             </div>

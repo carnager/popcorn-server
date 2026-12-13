@@ -25,7 +25,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api, itemImageUrl, q, tmdbPosterUrl } from "../lib/api";
+import { api, ApiError, itemImageUrl, q, tmdbPosterUrl } from "../lib/api";
 import { countMissing, cx, formatBytes, formatMissingSummary, resolutionTag } from "../lib/format";
 import type { Candidate, StudioNFO, StudioRescrapePreviewResult, StudioTitleDetail } from "../lib/types";
 import { AssetChip, Button } from "../components/ui";
@@ -217,6 +217,7 @@ export function TitleInspector({
       }
     } catch (e) {
       if ((e as Error).name === "AbortError" || seq !== loadSeqRef.current) return;
+      if (silent && e instanceof ApiError && e.status === 404) return;
       toast(`Failed to load title: ${(e as Error).message}`, "error");
     } finally {
       if (seq === loadSeqRef.current) {
@@ -399,6 +400,8 @@ export function TitleInspector({
   }
 
   const t = detail.title;
+  const files = detail.files || [];
+  const seasons = detail.seasons || [];
   const missingCount = countMissing(detail.missing);
   const posterSrc = detail.assets.poster?.present
     ? itemImageUrl(t.itemId, "poster", detail.assets.poster.mtime)
@@ -766,7 +769,7 @@ export function TitleInspector({
                   </div>
 
                   <div className="max-h-60 overflow-y-auto rounded-md border border-line bg-surface divide-y divide-line/60">
-                    {rescrapePreview.showChanges.map((ch, idx) => (
+                    {(rescrapePreview.showChanges || []).map((ch, idx) => (
                       <div key={`show-${idx}`} className="px-2.5 py-1.5 flex flex-col gap-0.5">
                         <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-3">
                           <span>{ch.field}</span>
@@ -800,7 +803,7 @@ export function TitleInspector({
                           )}
                         </div>
                         <div className="flex flex-col gap-0.5 pl-2 border-l border-line">
-                          {ep.changes.map((ch, cidx) => (
+                          {(ep.changes || []).map((ch, cidx) => (
                             <div key={cidx} className="flex flex-wrap items-baseline gap-1.5 text-[12px]">
                               <span className="text-[11px] font-medium uppercase text-ink-3 shrink-0">{ch.field}:</span>
                               {ch.before ? (
@@ -878,7 +881,7 @@ export function TitleInspector({
               ["overview", "Overview"],
               ["nfo", dirty ? "NFO •" : "NFO"],
               ["artwork", "Artwork"],
-              ["files", t.kind === "tv" ? `Episodes (${t.episodeCount || 0})` : `Files (${detail.files.length})`],
+              ["files", t.kind === "tv" ? `Episodes (${t.episodeCount || 0})` : `Files (${files.length})`],
             ] as Array<[InspectorTab, string]>
           ).map(([k, label]) => (
             <button
@@ -1133,11 +1136,10 @@ export function TitleInspector({
                     </span>
                     <span className="font-mono text-[12.5px] text-ink-3 tabular-nums">
                       {(() => {
-                        const ss = detail.seasons || [];
-                        const sp = ss.filter((s) => s.hasPoster).length;
-                        const eps = ss.flatMap((s) => s.episodes);
+                        const sp = seasons.filter((s) => s.hasPoster).length;
+                        const eps = seasons.flatMap((s) => s.episodes || []);
                         const st = eps.filter((e) => e.hasThumb).length;
-                        return `${sp}/${ss.length} seasons · ${st}/${eps.length} stills`;
+                        return `${sp}/${seasons.length} seasons · ${st}/${eps.length} stills`;
                       })()}
                     </span>
                   </button>
@@ -1523,13 +1525,14 @@ export function TitleInspector({
 
         {tab === "files" && (
           <div className="flex flex-col gap-4">
-            {t.kind === "tv" && (detail.seasons?.length || 0) > 0 && (
+            {t.kind === "tv" && seasons.length > 0 && (
               <div className="flex flex-col gap-2">
                 <div className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                   Seasons & Episodes
                 </div>
-                {detail.seasons!.map((sec) => {
+                {seasons.map((sec) => {
                   const open = Boolean(openSeasons[sec.number]);
+                  const secEps = sec.episodes || [];
                   return (
                     <div key={sec.number} className="overflow-hidden rounded-lg border border-line bg-surface">
                       <div className="flex items-center gap-2 px-2.5 py-2 hover:bg-surface-2">
@@ -1547,7 +1550,7 @@ export function TitleInspector({
                             {sec.number === 0 ? "Specials" : `Season ${sec.number}`}
                           </span>
                           <span className="text-[12.5px] text-ink-3 tabular-nums">
-                            {sec.episodes.length} ep · {sec.folder || "root"}
+                            {secEps.length} ep · {sec.folder || "root"}
                           </span>
                         </button>
                         <button
@@ -1561,7 +1564,7 @@ export function TitleInspector({
                       </div>
                       {open && (
                         <div className="divide-y divide-line border-t border-line bg-panel">
-                          {sec.episodes.map((ep) => (
+                          {secEps.map((ep) => (
                             <div key={ep.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
                               <span className="w-14 shrink-0 font-mono text-[12.5px] text-ink-3">
                                 S{String(ep.season).padStart(2, "0")}E{String(ep.episode).padStart(2, "0")}
@@ -1591,14 +1594,14 @@ export function TitleInspector({
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
                   <FolderOpen className="h-3 w-3" />
-                  Folder Files ({detail.files.length})
+                  Folder Files ({files.length})
                 </span>
                 <span className="font-mono text-[11.5px] text-ink-3 truncate max-w-[260px]" title={t.dir}>
                   {t.dir}
                 </span>
               </div>
               <div className="divide-y divide-line rounded-lg border border-line bg-surface">
-                {detail.files.map((f) => (
+                {files.map((f) => (
                   <div key={f.relPath} className="flex items-center gap-2 px-3 py-1.5 text-xs">
                     <span className="w-12 shrink-0 rounded bg-panel px-1.5 py-0.5 text-center font-mono text-[11px] uppercase text-ink-3">
                       {f.kind}
@@ -1657,7 +1660,7 @@ export function TitleInspector({
                   {t.kind === "tv" ? "TV Show" : "Movie"}
                   {libraryName ? ` · ${libraryName}` : ""}
                   {t.sizeBytes > 0 ? ` · ${formatBytes(t.sizeBytes)}` : ""}
-                  {!t.flat && detail.files.length > 0 ? ` · ${detail.files.length} files` : ""}
+                  {!t.flat && files.length > 0 ? ` · ${files.length} files` : ""}
                 </div>
               </div>
 
@@ -1668,7 +1671,7 @@ export function TitleInspector({
                 <span className="font-mono text-[12px] text-ink-2 break-all">
                   {t.flat
                     ? (() => {
-                        const vid = detail.files.find((f) => f.kind === "video")?.name;
+                        const vid = files.find((f) => f.kind === "video")?.name;
                         return vid ? `${t.dir}/${vid}` : t.dir;
                       })()
                     : t.dir}

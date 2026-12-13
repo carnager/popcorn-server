@@ -511,6 +511,7 @@ export interface StudioRenameApplyResult {
   renamed: number;
   skipped: number;
   errors?: string[];
+  idMap?: Record<string, string>;
 }
 
 export interface AdminSettings {

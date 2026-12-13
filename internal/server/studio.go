@@ -394,6 +394,9 @@ func (a *App) studioRenameApply(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	if res.Renamed > 0 {
+		a.invalidateResponseCache()
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

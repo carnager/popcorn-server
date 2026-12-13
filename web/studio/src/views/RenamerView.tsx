@@ -111,7 +111,7 @@ export function RenamerView({
   scopedIds: string[];
   modal?: boolean;
   onClearScope: () => void;
-  onRenamed: () => void;
+  onRenamed: (res: StudioRenameApplyResult) => void;
 }) {
   const { toast } = useToast();
   const [templates, setTemplates] = useState<StudioRenameTemplates>(DEFAULT_TEMPLATES);
@@ -247,8 +247,17 @@ export function RenamerView({
         `Renamed ${res.renamed} item${res.renamed === 1 ? "" : "s"}${res.skipped ? ` · ${res.skipped} skipped` : ""}${res.errors?.length ? ` · ${res.errors.length} errors` : ""}`,
         res.errors?.length ? "error" : "ok",
       );
-      onRenamed();
-      await runPreview();
+      onRenamed(res);
+      const cleanSuccess = res.renamed > 0 && res.skipped === 0 && !(res.errors?.length);
+      if (modal && cleanSuccess) {
+        onClearScope();
+        return;
+      }
+      if (!res.idMap || Object.keys(res.idMap).length === 0) {
+        await runPreview();
+      } else {
+        setPreview(null);
+      }
     } catch (e) {
       toast(`Rename failed: ${(e as Error).message}`, "error");
     } finally {
@@ -326,11 +335,12 @@ export function RenamerView({
   }, [templates.showFolder, templates.seasonFolder, templates.episodeFile, templates.ascii]);
 
   const runnableCount = preview ? preview.total - preview.conflicts : 0;
+  const previewOps = preview?.ops || [];
 
   const visibleOps = useMemo(() => {
     if (!preview) return [];
     const q = search.trim().toLowerCase();
-    return preview.ops.filter((op) => {
+    return (preview.ops || []).filter((op) => {
       if (statusFilter === "ready" && op.conflict) return false;
       if (statusFilter === "conflicts" && !op.conflict) return false;
       if (q) {
@@ -616,7 +626,7 @@ export function RenamerView({
           </span>
         )}
 
-        {preview && preview.ops.length > 0 && (
+        {preview && previewOps.length > 0 && (
           <label className="relative ml-auto flex items-center w-60">
             <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
             <input
@@ -645,7 +655,7 @@ export function RenamerView({
                 </Button>
               }
             />
-          ) : preview.ops.length === 0 ? (
+          ) : previewOps.length === 0 ? (
             <EmptyBox
               icon={<Check className="h-7 w-7 text-ok" />}
               title="Everything already matches"

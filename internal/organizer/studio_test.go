@@ -329,4 +329,25 @@ func TestStudioRenameTVShowUsesNFOYear(t *testing.T) {
 	if len(prev.Ops) != 1 || prev.Ops[0].OpType != "dir" || prev.Ops[0].NewRel != "Raumschiff Enterprise (1966)" {
 		t.Fatalf("expected show folder rename to include NFO year 1966, got %+v", prev.Ops)
 	}
+
+	applied, err := h.s.StudioRenameApply(context.Background(), StudioRenameRequest{
+		IDs:       []string{"s:" + showDir},
+		Templates: DefaultRenameTemplates(),
+	})
+	if err != nil {
+		t.Fatalf("StudioRenameApply: %v", err)
+	}
+	wantNewID := "s:" + filepath.Join(h.shows, "Raumschiff Enterprise (1966)")
+	if applied.Renamed != 1 || applied.IDMap["s:"+showDir] != wantNewID {
+		t.Fatalf("expected IDMap[%q]=%q, got %+v", "s:"+showDir, wantNewID, applied)
+	}
+	// Even if a client reloads the old ID before the async scan prunes DB rows,
+	// StudioTitleDetail must never return a nil Files slice (JSON null).
+	detail, err := h.s.StudioTitleDetail(context.Background(), "s:"+showDir)
+	if err != nil {
+		t.Fatalf("StudioTitleDetail stale id: %v", err)
+	}
+	if detail.Files == nil {
+		t.Fatalf("expected non-nil Files slice on StudioTitleDetail, got nil")
+	}
 }

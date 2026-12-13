@@ -834,7 +834,7 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 	}
 
 	// List top-level files in title folder (not recursive for huge shows)
-	var files []StudioFile
+	files := []StudioFile{}
 	if t.flat {
 		if st, err := os.Stat(t.item.Path); err == nil {
 			files = append(files, StudioFile{
@@ -893,6 +893,7 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 					Folder:    filepath.ToSlash(folder),
 					HasPoster: posterSt.Present,
 					PosterV:   posterSt.MTime,
+					Episodes:  []StudioEpisode{},
 				}
 				bySeason[ep.SeasonNumber] = sec
 			}

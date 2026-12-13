@@ -69,9 +69,10 @@ type StudioRenamePreviewResult struct {
 
 // StudioRenameApplyResult is returned by POST /api/studio/rename/apply.
 type StudioRenameApplyResult struct {
-	Renamed int      `json:"renamed"`
-	Skipped int      `json:"skipped"`
-	Errors  []string `json:"errors,omitempty"`
+	Renamed int               `json:"renamed"`
+	Skipped int               `json:"skipped"`
+	Errors  []string          `json:"errors,omitempty"`
+	IDMap   map[string]string `json:"idMap,omitempty"`
 }
 
 func renameResolution(w, h int) string {
@@ -551,6 +552,12 @@ func (s *Service) StudioRenameApply(ctx context.Context, req StudioRenameRequest
 				continue
 			}
 			out.Renamed++
+			if op.Kind == "tv" && op.TitleID != "" {
+				if out.IDMap == nil {
+					out.IDMap = map[string]string{}
+				}
+				out.IDMap[op.TitleID] = "s:" + op.NewPath
+			}
 			mark(op.LibraryID, op.OldPath)
 			mark(op.LibraryID, op.NewPath)
 			continue
@@ -579,6 +586,9 @@ func (s *Service) StudioRenameApply(ctx context.Context, req StudioRenameRequest
 		mark(op.LibraryID, filepath.Dir(op.NewPath))
 	}
 
+	if out.Renamed > 0 {
+		s.InvalidateStudioCatalog()
+	}
 	if len(changed) > 0 {
 		s.rescan(changed)
 	}

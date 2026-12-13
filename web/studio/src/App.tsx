@@ -22,6 +22,7 @@ import type {
   StudioCatalog,
   StudioHygieneReport,
   StudioHygieneResult,
+  StudioRenameApplyResult,
   UpkeepState,
   User,
 } from "./lib/types";
@@ -226,6 +227,7 @@ function StudioShell() {
   const [renameScope, setRenameScope] = useState<string[]>([]);
   const [renameModalIds, setRenameModalIds] = useState<string[] | null>(null);
   const [inspectorRefreshKey, setInspectorRefreshKey] = useState(0);
+  const [idRemap, setIdRemap] = useState<Record<string, string>>({});
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
 
   useEffect(() => {
@@ -468,11 +470,31 @@ function StudioShell() {
     }
   });
 
+  const handleRenamed = useCallback(
+    (res: StudioRenameApplyResult) => {
+      if (res.idMap && Object.keys(res.idMap).length > 0) {
+        setIdRemap((prev) => ({ ...prev, ...res.idMap }));
+      } else {
+        setInspectorRefreshKey((v) => v + 1);
+      }
+      void loadCatalog(true);
+      void loadScans();
+      window.setTimeout(() => {
+        void loadScans();
+      }, 350);
+      window.setTimeout(() => {
+        void loadCatalog(true);
+      }, 1200);
+    },
+    [loadCatalog, loadScans],
+  );
+
   // Refresh catalog whenever a library scan finishes
   const prevScanBusy = useRef(false);
   useEffect(() => {
     if (prevScanBusy.current && !scanBusy) {
       void loadCatalog(true);
+      setInspectorRefreshKey((v) => v + 1);
       const failed = scans.filter((s) => s.status === "failed");
       if (failed.length > 0) {
         toast(`Library scan failed: ${failed[0].message || failed[0].libraryId}`, "error");
@@ -716,6 +738,15 @@ function StudioShell() {
             catalog={catalog}
             loading={catalogLoading}
             externalSelectedId={focusTitleId}
+            idRemap={idRemap}
+            onConsumeIdRemap={(oldId) => {
+              setIdRemap((prev) => {
+                if (!(oldId in prev)) return prev;
+                const next = { ...prev };
+                delete next[oldId];
+                return next;
+              });
+            }}
             refreshKey={inspectorRefreshKey}
             onReload={loadCatalog}
             onFillTitles={fillTitles}
@@ -750,7 +781,7 @@ function StudioShell() {
           <RenamerView
             scopedIds={renameScope}
             onClearScope={() => setRenameScope([])}
-            onRenamed={() => void loadCatalog(true)}
+            onRenamed={handleRenamed}
           />
         )}
         {tab === "activity" && (
@@ -822,10 +853,7 @@ function StudioShell() {
                 scopedIds={renameModalIds}
                 modal
                 onClearScope={() => setRenameModalIds(null)}
-                onRenamed={() => {
-                  void loadCatalog(true);
-                  setInspectorRefreshKey((v) => v + 1);
-                }}
+                onRenamed={handleRenamed}
               />
             </div>
           </div>

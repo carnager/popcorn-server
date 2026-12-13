@@ -204,7 +204,7 @@ export function ArtworkPicker({
 
       {/* Language & Source filters */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <Pill active={lang === "all"} count={data?.candidates.length || 0} onClick={() => setLang("all")}>
+        <Pill active={lang === "all"} count={data?.candidates?.length || 0} onClick={() => setLang("all")}>
           All languages
         </Pill>
         {(langs.get("en") || 0) > 0 && (

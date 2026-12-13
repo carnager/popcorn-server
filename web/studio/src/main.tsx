@@ -13,6 +13,10 @@ class StudioErrorBoundary extends React.Component<
     return { error };
   }
 
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error("Popcorn Studio crashed:", error, info.componentStack);
+  }
+
   render() {
     if (this.state.error) {
       return (

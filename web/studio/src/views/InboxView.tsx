@@ -567,7 +567,7 @@ export function InboxView({
             )}
             {browsing && !browseData ? (
               <div className="py-6 text-center text-xs text-ink-3">Loading…</div>
-            ) : (browseData?.entries.length || 0) === 0 ? (
+            ) : (browseData?.entries?.length || 0) === 0 ? (
               <div className="py-6 text-center text-xs text-ink-3">No folders, videos, or archives here.</div>
             ) : (
               browseData!.entries.map((e) => (
