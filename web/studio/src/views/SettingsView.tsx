@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
+  Copy,
   Cpu,
   Folder,
   FolderOpen,
   HardDrive,
   KeyRound,
+  Link2,
   Lock,
   Plus,
   RefreshCw,
@@ -19,6 +21,7 @@ import {
 import { api, q } from "../lib/api";
 import { cx, formatBytes } from "../lib/format";
 import type {
+  AcquisitionConfig,
   AdminLibrariesResponse,
   AdminLibrary,
   AdminSettings,
@@ -30,7 +33,14 @@ import type {
 import { Button } from "../components/ui";
 import { useToast } from "../components/Toast";
 
-export type SettingsSection = "libraries" | "integrations" | "transcode" | "scanner" | "users" | "apps";
+export type SettingsSection =
+  | "libraries"
+  | "integrations"
+  | "acquisition"
+  | "transcode"
+  | "scanner"
+  | "users"
+  | "apps";
 
 const inputCls =
   "h-8 w-full rounded-md border border-line-strong bg-panel px-2.5 text-xs text-ink outline-none focus:border-accent disabled:opacity-50";
@@ -116,6 +126,7 @@ export function SettingsView({
   const sections: Array<{ id: SettingsSection; label: string; icon: React.ReactNode }> = [
     { id: "libraries", label: "Libraries", icon: <HardDrive className="h-3.5 w-3.5" /> },
     { id: "integrations", label: "Integrations", icon: <KeyRound className="h-3.5 w-3.5" /> },
+    { id: "acquisition", label: "Acquisition Bridge", icon: <Link2 className="h-3.5 w-3.5" /> },
     { id: "transcode", label: "Transcoding & Tools", icon: <Cpu className="h-3.5 w-3.5" /> },
     { id: "scanner", label: "Scanner", icon: <RefreshCw className="h-3.5 w-3.5" /> },
     { id: "users", label: "Users & Access", icon: <Users className="h-3.5 w-3.5" /> },
@@ -168,6 +179,7 @@ export function SettingsView({
           {section === "integrations" && settings && (
             <IntegrationsPanel settings={settings} onUpdated={setSettings} />
           )}
+          {section === "acquisition" && <AcquisitionPanel users={users} />}
           {section === "transcode" && settings && (
             <TranscodePanel settings={settings} onUpdated={setSettings} />
           )}
@@ -2095,6 +2107,275 @@ function AppBuildCard({
             <Upload className="h-3 w-3" />
             Upload APK
           </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AcquisitionPanel({ users }: { users: User[] }) {
+  const { toast } = useToast();
+  const [cfg, setCfg] = useState<AcquisitionConfig | null>(null);
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [tokenInput, setTokenInput] = useState("");
+  const [revealedToken, setRevealedToken] = useState("");
+  const [autoMode, setAutoMode] = useState<"admin" | "all" | "users">("admin");
+  const [autoUsers, setAutoUsers] = useState<number[]>([]);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; detail: string } | undefined>(undefined);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api<AcquisitionConfig>("/api/admin/acquisition");
+      setCfg(res);
+      setWebhookUrl(res.webhookUrl || "");
+      setAutoMode(res.autoApproveMode || "admin");
+      setAutoUsers(res.autoApproveUsers || []);
+    } catch (e) {
+      toast(`Could not load acquisition settings: ${(e as Error).message}`, "error");
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async (extra?: { generateToken?: boolean; clearToken?: boolean }) => {
+    setSaving(true);
+    try {
+      const res = await api<AcquisitionConfig>("/api/admin/acquisition", {
+        method: "PUT",
+        body: {
+          webhookUrl,
+          apiToken: tokenInput.trim() || undefined,
+          generateToken: extra?.generateToken || false,
+          clearToken: extra?.clearToken || false,
+          autoApproveMode: autoMode,
+          autoApproveUsers: autoUsers,
+        },
+      });
+      setCfg(res);
+      setTokenInput("");
+      if (res.apiToken) {
+        setRevealedToken(res.apiToken);
+        toast("Generated new shared API token — copy it now", "ok");
+      } else if (extra?.clearToken) {
+        setRevealedToken("");
+        toast("API token cleared");
+      } else {
+        toast("Acquisition settings saved", "ok");
+      }
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testWebhook = async () => {
+    setTesting(true);
+    setTestResult(undefined);
+    try {
+      const res = await api<{ ok: boolean; status?: number; error?: string; latencyMs: number }>(
+        "/api/admin/acquisition/test",
+        { method: "POST" },
+      );
+      setTestResult({
+        ok: res.ok,
+        detail: res.ok
+          ? `HTTP ${res.status} · ${res.latencyMs} ms`
+          : res.error || `HTTP ${res.status} (${res.latencyMs} ms)`,
+      });
+    } catch (e) {
+      setTestResult({ ok: false, detail: (e as Error).message });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const toggleAutoUser = (id: number) => {
+    setAutoUsers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const nonAdminUsers = users.filter((u) => !u.isAdmin);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div>
+        <h2 className="text-sm font-semibold text-ink">External Acquisition Bridge</h2>
+        <p className="mt-0.5 text-xs text-ink-3">
+          Connect an external grabber service (zero .NET required) to fulfill approved user requests and monitored TV shows into Popcorn's Inbox.
+        </p>
+      </div>
+
+      {/* Webhook & Shared Token */}
+      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1.5">
+            <label className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
+              Outbound Webhook URL
+            </label>
+            <input
+              value={webhookUrl}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder="http://127.0.0.1:8190/webhook"
+              className={cx(inputCls, "font-mono")}
+            />
+            <span className="text-[11.5px] text-ink-3">
+              Popcorn POSTs <code className="font-mono">request.approved</code> and{" "}
+              <code className="font-mono">show.monitored</code> events here with the shared Bearer token.
+            </span>
+            <div className="mt-1 flex items-center gap-2">
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={!webhookUrl.trim()}
+                loading={testing}
+                onClick={() => void testWebhook()}
+              >
+                Send test ping
+              </Button>
+            </div>
+            <TestResultChip result={testResult} />
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
+                Shared API Token
+              </label>
+              {cfg?.apiTokenSet && (
+                <span className="font-mono text-[11px] text-ok">{cfg.apiTokenPreview}</span>
+              )}
+            </div>
+            <input
+              type="password"
+              value={tokenInput}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder={cfg?.apiTokenSet ? "Enter new token to replace…" : "Generate or paste a shared secret"}
+              className={cx(inputCls, "font-mono")}
+            />
+            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+              <Button size="xs" variant="secondary" loading={saving} onClick={() => void save({ generateToken: true })}>
+                <KeyRound className="h-3 w-3" />
+                Generate token
+              </Button>
+              {cfg?.apiTokenSet && (
+                <Button size="xs" variant="ghost" loading={saving} onClick={() => void save({ clearToken: true })}>
+                  Clear
+                </Button>
+              )}
+            </div>
+            {revealedToken && (
+              <div className="mt-1.5 flex items-center gap-2 rounded-md border border-ok/35 bg-ok/10 px-2.5 py-1.5 text-[11.5px] text-ok">
+                <code className="min-w-0 flex-1 truncate font-mono">{revealedToken}</code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(revealedToken);
+                    toast("Token copied to clipboard", "ok");
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-ok/40 px-1.5 py-0.5 text-[11px] hover:bg-ok/20 cursor-pointer"
+                >
+                  <Copy className="h-3 w-3" />
+                  Copy
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Auto-approve policy */}
+        <div className="pt-3 border-t border-line flex flex-col gap-2">
+          <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
+            Request Auto-Approval Policy
+          </span>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-ink">
+            {(
+              [
+                ["admin", "Admins only (non-admin requests wait in Pending)"],
+                ["all", "Auto-approve all users"],
+                ["users", "Selected users"],
+              ] as const
+            ).map(([mode, label]) => (
+              <label key={mode} className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="radio"
+                  name="autoApproveMode"
+                  checked={autoMode === mode}
+                  onChange={() => setAutoMode(mode)}
+                  className="accent-accent"
+                />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+
+          {autoMode === "users" && (
+            <div className="mt-1 flex flex-wrap gap-2">
+              {nonAdminUsers.length === 0 ? (
+                <span className="text-[11.5px] text-ink-3">No non-admin users yet (admins always auto-approve).</span>
+              ) : (
+                nonAdminUsers.map((u) => (
+                  <label
+                    key={u.id}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-line bg-panel px-2.5 py-1 text-xs text-ink cursor-pointer"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={autoUsers.includes(u.id)}
+                      onChange={() => toggleAutoUser(u.id)}
+                      className="accent-accent"
+                    />
+                    <span>{u.username}</span>
+                  </label>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex justify-end pt-2 border-t border-line">
+          <Button size="sm" variant="primary" loading={saving} onClick={() => void save()}>
+            <Save className="h-3.5 w-3.5" />
+            Save settings
+          </Button>
+        </div>
+      </div>
+
+      {/* Bridge API Reference */}
+      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-2.5 text-xs">
+        <div className="font-semibold text-ink">Bridge API Endpoints</div>
+        <p className="text-ink-3">
+          Authenticate external service requests with <code className="font-mono text-ink-2">Authorization: Bearer &lt;token&gt;</code> or{" "}
+          <code className="font-mono text-ink-2">X-Api-Key: &lt;token&gt;</code>.
+        </p>
+        <div className="divide-y divide-line rounded-md border border-line bg-panel font-mono text-[11.5px]">
+          <div className="px-3 py-2 flex flex-col gap-0.5">
+            <div className="text-ink">
+              <span className="text-ok font-semibold mr-2">GET</span>/api/acquisition/wanted
+            </div>
+            <div className="font-sans text-ink-3">
+              Returns approved/active requests + enabled monitored shows with their existing <code className="font-mono">haveEpisodes</code>.
+            </div>
+          </div>
+          <div className="px-3 py-2 flex flex-col gap-0.5">
+            <div className="text-ink">
+              <span className="text-accent font-semibold mr-2">POST</span>/api/acquisition/status
+            </div>
+            <div className="font-sans text-ink-3">
+              Push progress: <code className="font-mono">{`{ requestId, status, progress, message, externalId }`}</code> (searching, downloading, copying, importing, available, failed).
+            </div>
+          </div>
+          <div className="px-3 py-2 flex flex-col gap-0.5">
+            <div className="text-ink">
+              <span className="text-accent font-semibold mr-2">POST</span>/api/acquisition/arrived
+            </div>
+            <div className="font-sans text-ink-3">
+              Notify Popcorn when copied into Inbox: <code className="font-mono">{`{ path, requestId, kind, tmdbId, libraryId, autoImport }`}</code>.
+            </div>
+          </div>
         </div>
       </div>
     </div>

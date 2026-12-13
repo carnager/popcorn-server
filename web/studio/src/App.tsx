@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   Check,
+  Download,
   FolderEdit,
   Inbox,
   Library,
@@ -18,6 +19,7 @@ import { countMissing, cx, formatBytes } from "./lib/format";
 import { useStudioTheme } from "./lib/themes";
 import type {
   InboxState,
+  MediaRequest,
   ScanStatus,
   StudioCatalog,
   StudioHygieneReport,
@@ -30,18 +32,27 @@ import { ToastProvider, useToast } from "./components/Toast";
 import { Button } from "./components/ui";
 import { LibraryView } from "./views/LibraryView";
 import { InboxView } from "./views/InboxView";
+import { RequestsView } from "./views/RequestsView";
 import { HealthView, type HygieneApplyOptions } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
 import { ActivityView } from "./views/ActivityView";
 import { SettingsView, type SettingsSection } from "./views/SettingsView";
 import { SetupWizard, type SetupStatus } from "./views/SetupWizard";
 
-type StudioTab = "library" | "inbox" | "health" | "renamer" | "activity" | "settings";
+type StudioTab = "library" | "inbox" | "requests" | "health" | "renamer" | "activity" | "settings";
 
 function initialTab(): StudioTab {
   const path = window.location.pathname.replace(/^\/studio\/?/, "").split("/")[0];
   const sp = new URLSearchParams(window.location.search).get("view") || path;
-  if (sp === "inbox" || sp === "health" || sp === "upkeep" || sp === "renamer" || sp === "activity" || sp === "settings") {
+  if (
+    sp === "inbox" ||
+    sp === "requests" ||
+    sp === "health" ||
+    sp === "upkeep" ||
+    sp === "renamer" ||
+    sp === "activity" ||
+    sp === "settings"
+  ) {
     return sp === "upkeep" ? "health" : sp;
   }
   return "library";
@@ -219,6 +230,7 @@ function StudioShell() {
   const [inbox, setInbox] = useState<InboxState | null>(null);
   const [upkeep, setUpkeep] = useState<UpkeepState | null>(null);
   const [scans, setScans] = useState<ScanStatus[]>([]);
+  const [pendingRequests, setPendingRequests] = useState<number>(0);
   const [hygiene, setHygiene] = useState<StudioHygieneReport | null>(null);
   const [scanningHygiene, setScanningHygiene] = useState(false);
   const [applyingHygiene, setApplyingHygiene] = useState(false);
@@ -304,6 +316,15 @@ function StudioShell() {
     }
   }, []);
 
+  const loadPendingRequests = useCallback(async () => {
+    try {
+      const list = await api<MediaRequest[]>("/api/requests?status=pending");
+      setPendingRequests(Array.isArray(list) ? list.length : 0);
+    } catch {
+      /* ignore transient */
+    }
+  }, []);
+
   const triggerScan = useCallback(async () => {
     try {
       await api("/api/scan", { method: "POST" });
@@ -356,7 +377,8 @@ function StudioShell() {
     void loadInbox();
     void loadUpkeep();
     void loadScans();
-  }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep, loadScans]);
+    void loadPendingRequests();
+  }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep, loadScans, loadPendingRequests]);
 
   const postUpkeep = useCallback(
     async (action: string, body: unknown = {}) => {
@@ -630,6 +652,7 @@ function StudioShell() {
   }> = [
     { id: "library", label: "Library", icon: <Library className="h-4 w-4" />, badge: catalog?.titles?.length },
     { id: "inbox", label: "Inbox", icon: <Inbox className="h-4 w-4" />, badge: inboxBadge || undefined },
+    { id: "requests", label: "Requests", icon: <Download className="h-4 w-4" />, badge: pendingRequests || undefined },
     { id: "health", label: "Health", icon: <Sparkles className="h-4 w-4" />, badge: healthBadge || undefined },
     { id: "renamer", label: "Renamer", icon: <FolderEdit className="h-4 w-4" /> },
     {
@@ -757,6 +780,16 @@ function StudioShell() {
           />
         )}
         {tab === "inbox" && <InboxView inbox={inbox} onReload={loadInbox} />}
+        {tab === "requests" && (
+          <RequestsView
+            catalog={catalog}
+            onRequestsChanged={() => void loadPendingRequests()}
+            onOpenAcquisitionSettings={() => {
+              setSettingsSection("acquisition");
+              switchTab("settings");
+            }}
+          />
+        )}
         {tab === "health" && (
           <HealthView
             upkeep={upkeep}

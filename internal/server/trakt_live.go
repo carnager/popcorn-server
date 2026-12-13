@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -68,6 +70,13 @@ type traktLiveEntry struct {
 	RottenTomatoes int     `json:"rottenTomatoes,omitempty"`
 	Runtime        int     `json:"runtime,omitempty"`
 	Genres         string  `json:"genres,omitempty"`
+	// Upcoming recommendation metadata & live request status.
+	ReleaseDate   string  `json:"releaseDate,omitempty"`
+	ReleaseType   string  `json:"releaseType,omitempty"`
+	Reason        string  `json:"reason,omitempty"`
+	Score         float64 `json:"score,omitempty"`
+	RequestStatus string  `json:"requestStatus,omitempty"`
+	RequestID     int64   `json:"requestId,omitempty"`
 }
 
 // traktLiveScope is what a builder needs to say whether a row is on the shelf:
@@ -250,13 +259,9 @@ func (a *App) traktLiveRecommendations(w http.ResponseWriter, r *http.Request) {
 // what is next for the shows you actually have, rather than everything airing.
 // An episode already on the shelf says so, which turns the list into "what has
 // landed and what is still coming".
-func (a *App) traktLiveUpcoming(w http.ResponseWriter, r *http.Request) {
-	days := 14
-	if value, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && value > 0 && value <= 33 {
-		days = value
-	}
-	start := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
-	a.serveTraktLive(w, r, fmt.Sprintf("upcoming:%d", days), func(ctx context.Context, bearer string, scope traktLiveScope) ([]traktLiveEntry, error) {
+func (a *App) upcomingShowsBuilder(days int) func(context.Context, string, traktLiveScope) ([]traktLiveEntry, error) {
+	return func(ctx context.Context, bearer string, scope traktLiveScope) ([]traktLiveEntry, error) {
+		start := time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
 		var rows []struct {
 			FirstAired string `json:"first_aired"`
 			Episode    struct {
@@ -297,6 +302,399 @@ func (a *App) traktLiveUpcoming(w http.ResponseWriter, r *http.Request) {
 			entries = append(entries, entry)
 		}
 		return entries, nil
+	}
+}
+
+func (a *App) traktLiveUpcoming(w http.ResponseWriter, r *http.Request) {
+	days := 14
+	if value, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && value > 0 && value <= 33 {
+		days = value
+	}
+	a.serveTraktLive(w, r, fmt.Sprintf("upcoming:%d", days), a.upcomingShowsBuilder(days))
+}
+
+type userTaste struct {
+	genreWeights map[string]float64
+	topGenres    []string
+}
+
+func (a *App) loadUserTaste(ctx context.Context, userID int64) userTaste {
+	out := userTaste{genreWeights: map[string]float64{}}
+	if a.store == nil || userID <= 0 {
+		return out
+	}
+	counts := map[string]float64{}
+	// Combine completed watches and explicit positive ratings (rating >= 7) into genre affinity.
+	rows, err := a.store.DB().QueryContext(ctx, `
+		SELECT m.genres, 1.0 AS w
+		FROM playback_progress p
+		JOIN media_items m ON m.id = p.item_id
+		WHERE p.user_id = ? AND p.completed = 1 AND m.genres IS NOT NULL AND m.genres != ''
+		UNION ALL
+		SELECT m.genres, CASE WHEN r.rating >= 9 THEN 3.0 WHEN r.rating >= 7 THEN 2.0 ELSE 0.0 END AS w
+		FROM user_ratings r
+		JOIN media_items m ON m.id = r.item_id
+		WHERE r.user_id = ? AND r.rating >= 7 AND m.genres IS NOT NULL AND m.genres != ''
+	`, userID, userID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	var maxW float64
+	for rows.Next() {
+		var genres string
+		var w float64
+		if rows.Scan(&genres, &w) != nil || w <= 0 {
+			continue
+		}
+		for _, g := range strings.Split(genres, ",") {
+			norm := strings.ToLower(strings.TrimSpace(g))
+			if norm == "" {
+				continue
+			}
+			counts[norm] += w
+			if counts[norm] > maxW {
+				maxW = counts[norm]
+			}
+		}
+	}
+	if maxW <= 0 {
+		return out
+	}
+	type kv struct {
+		k string
+		v float64
+	}
+	ranked := make([]kv, 0, len(counts))
+	for k, v := range counts {
+		out.genreWeights[k] = v / maxW
+		ranked = append(ranked, kv{k: k, v: v})
+	}
+	sort.Slice(ranked, func(i, j int) bool { return ranked[i].v > ranked[j].v })
+	for i := 0; i < len(ranked) && i < 6; i++ {
+		out.topGenres = append(out.topGenres, ranked[i].k)
+	}
+	return out
+}
+
+// traktLiveUpcomingRecommendations combines Trakt's upcoming digital movie drops,
+// new show premieres, anticipated titles, and the user's Trakt watchlist, then
+// personalizes and ranks them against the user's Popcorn watch/rating taste.
+func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Request) {
+	user, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("kind")))
+	if kind != "movies" && kind != "shows" {
+		kind = "all"
+	}
+	days := 45
+	if v, err := strconv.Atoi(r.URL.Query().Get("days")); err == nil && v >= 7 && v <= 90 {
+		days = v
+	}
+	listName := fmt.Sprintf("upcoming-recs:%s:%d", kind, days)
+	a.serveTraktLive(w, r, listName, func(ctx context.Context, bearer string, scope traktLiveScope) ([]traktLiveEntry, error) {
+		type candidate struct {
+			entry       traktLiveEntry
+			listCount   int
+			watchlisted bool
+			fromCal     bool
+		}
+		byKey := map[string]*candidate{}
+		upsert := func(e traktLiveEntry, listCount int, watchlisted, fromCal bool) {
+			if e.TMDbID <= 0 {
+				return
+			}
+			// Skip anything already in the library.
+			if e.Kind == "movie" {
+				reason := matchTraktMovie(&e, scope.index)
+				if matchedByID(reason) || e.InLibrary {
+					return
+				}
+			} else {
+				if matchTraktShow(&e, scope) == "show-title" || e.InLibrary {
+					return
+				}
+			}
+			key := fmt.Sprintf("%s:%d", e.Kind, e.TMDbID)
+			cur, exists := byKey[key]
+			if !exists {
+				c := &candidate{entry: e, listCount: listCount, watchlisted: watchlisted, fromCal: fromCal}
+				byKey[key] = c
+				return
+			}
+			if listCount > cur.listCount {
+				cur.listCount = listCount
+			}
+			if watchlisted {
+				cur.watchlisted = true
+			}
+			if fromCal {
+				cur.fromCal = true
+			}
+			if cur.entry.ReleaseDate == "" && e.ReleaseDate != "" {
+				cur.entry.ReleaseDate = e.ReleaseDate
+				cur.entry.ReleaseType = e.ReleaseType
+			} else if fromCal && e.ReleaseDate != "" && (cur.entry.ReleaseType == "" || cur.entry.ReleaseType == "anticipated" || cur.entry.ReleaseType == "watchlist") {
+				cur.entry.ReleaseDate = e.ReleaseDate
+				cur.entry.ReleaseType = e.ReleaseType
+			}
+			if cur.entry.IMDbID == "" && e.IMDbID != "" {
+				cur.entry.IMDbID = e.IMDbID
+			}
+			if cur.entry.TVDbID == 0 && e.TVDbID > 0 {
+				cur.entry.TVDbID = e.TVDbID
+			}
+		}
+
+		start := time.Now().UTC().Format("2006-01-02")
+		calDays := days
+		if calDays > 33 {
+			calDays = 33
+		}
+		var anyOK bool
+		var lastErr error
+
+		// 1. User's Trakt watchlist (titles not in library get top personalization priority).
+		if wl, err := a.traktWatchlist(ctx, bearer); err == nil {
+			anyOK = true
+			if kind == "all" || kind == "movies" {
+				for _, row := range wl.Movies {
+					e := traktLiveEntry{
+						Kind:        "movie",
+						Title:       row.Movie.Title,
+						Year:        row.Movie.Year,
+						ListedAt:    row.ListedAt,
+						ReleaseType: "watchlist",
+					}
+					applyTraktIDs(&e, row.Movie.IDs)
+					upsert(e, 0, true, false)
+				}
+			}
+			if kind == "all" || kind == "shows" {
+				for _, row := range wl.Shows {
+					e := traktLiveEntry{
+						Kind:        "show",
+						Title:       row.Show.Title,
+						Year:        row.Show.Year,
+						ListedAt:    row.ListedAt,
+						ReleaseType: "watchlist",
+					}
+					applyTraktIDs(&e, row.Show.IDs)
+					upsert(e, 0, true, false)
+				}
+			}
+		}
+
+		// 2. Upcoming Digital / Blu-ray movie drops + Anticipated movies.
+		if kind == "all" || kind == "movies" {
+			var dvdRows []struct {
+				Released string `json:"released"`
+				Movie    struct {
+					Title string          `json:"title"`
+					Year  int             `json:"year"`
+					IDs   traktIDsPayload `json:"ids"`
+				} `json:"movie"`
+			}
+			if err := a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/dvd/%s/%d", start, calDays), &dvdRows); err == nil {
+				anyOK = true
+				for _, row := range dvdRows {
+					e := traktLiveEntry{
+						Kind:        "movie",
+						Title:       row.Movie.Title,
+						Year:        row.Movie.Year,
+						ReleaseDate: row.Released,
+						ReleaseType: "digital",
+					}
+					applyTraktIDs(&e, row.Movie.IDs)
+					upsert(e, 0, false, true)
+				}
+			} else {
+				lastErr = err
+			}
+
+			var antMovies []struct {
+				ListCount int `json:"list_count"`
+				Movie     struct {
+					Title string          `json:"title"`
+					Year  int             `json:"year"`
+					IDs   traktIDsPayload `json:"ids"`
+				} `json:"movie"`
+			}
+			if err := a.traktGetInto(ctx, bearer, "/movies/anticipated?limit=40", &antMovies); err == nil {
+				anyOK = true
+				for _, row := range antMovies {
+					e := traktLiveEntry{
+						Kind:        "movie",
+						Title:       row.Movie.Title,
+						Year:        row.Movie.Year,
+						ReleaseType: "anticipated",
+					}
+					applyTraktIDs(&e, row.Movie.IDs)
+					upsert(e, row.ListCount, false, false)
+				}
+			} else {
+				lastErr = err
+			}
+		}
+
+		// 3. Upcoming new TV series & season premieres + Anticipated shows.
+		if kind == "all" || kind == "shows" {
+			var showCal []struct {
+				FirstAired string `json:"first_aired"`
+				Show       struct {
+					Title string          `json:"title"`
+					Year  int             `json:"year"`
+					IDs   traktIDsPayload `json:"ids"`
+				} `json:"show"`
+			}
+			if err := a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/shows/new/%s/%d", start, calDays), &showCal); err == nil {
+				anyOK = true
+				for _, row := range showCal {
+					relDate := row.FirstAired
+					if len(relDate) >= 10 {
+						relDate = relDate[:10]
+					}
+					e := traktLiveEntry{
+						Kind:        "show",
+						Title:       row.Show.Title,
+						Year:        row.Show.Year,
+						ReleaseDate: relDate,
+						ReleaseType: "new_series",
+					}
+					applyTraktIDs(&e, row.Show.IDs)
+					upsert(e, 0, false, true)
+				}
+			} else {
+				lastErr = err
+			}
+
+			var antShows []struct {
+				ListCount int `json:"list_count"`
+				Show      struct {
+					Title string          `json:"title"`
+					Year  int             `json:"year"`
+					IDs   traktIDsPayload `json:"ids"`
+				} `json:"show"`
+			}
+			if err := a.traktGetInto(ctx, bearer, "/shows/anticipated?limit=40", &antShows); err == nil {
+				anyOK = true
+				for _, row := range antShows {
+					e := traktLiveEntry{
+						Kind:        "show",
+						Title:       row.Show.Title,
+						Year:        row.Show.Year,
+						ReleaseType: "anticipated",
+					}
+					applyTraktIDs(&e, row.Show.IDs)
+					upsert(e, row.ListCount, false, false)
+				}
+			} else {
+				lastErr = err
+			}
+		}
+
+		if !anyOK && lastErr != nil {
+			return nil, lastErr
+		}
+
+		// Pre-rank to keep TMDb enrichment fast (top 55 candidates).
+		cands := make([]*candidate, 0, len(byKey))
+		for _, c := range byKey {
+			cands = append(cands, c)
+		}
+		preScore := func(c *candidate) float64 {
+			s := 0.0
+			if c.watchlisted {
+				s += 100
+			}
+			if c.listCount > 0 {
+				s += math.Log10(float64(c.listCount)+1) * 18
+			}
+			if c.fromCal {
+				s += 15
+			}
+			return s
+		}
+		sort.Slice(cands, func(i, j int) bool { return preScore(cands[i]) > preScore(cands[j]) })
+		if len(cands) > 55 {
+			cands = cands[:55]
+		}
+
+		entries := make([]traktLiveEntry, len(cands))
+		for i, c := range cands {
+			entries[i] = c.entry
+		}
+		// Enrich with TMDb genres/posters/ratings now so we can personalize by genre affinity.
+		a.fillTMDbDetails(ctx, entries)
+		taste := a.loadUserTaste(ctx, user.ID)
+
+		now := time.Now().UTC()
+		for i := range entries {
+			c := cands[i]
+			e := &entries[i]
+			score := 0.0
+			if c.watchlisted {
+				score += 90
+			}
+			if c.listCount > 0 {
+				score += math.Log10(float64(c.listCount)+1) * 16
+			}
+			if e.Rating > 0 {
+				score += e.Rating * 2.5
+			}
+			var matchedGenres []string
+			if e.Genres != "" && len(taste.genreWeights) > 0 {
+				var gSum float64
+				for _, g := range strings.Split(e.Genres, ",") {
+					trimmed := strings.TrimSpace(g)
+					if w := taste.genreWeights[strings.ToLower(trimmed)]; w > 0.25 {
+						gSum += w * 18
+						if len(matchedGenres) < 2 {
+							matchedGenres = append(matchedGenres, trimmed)
+						}
+					}
+				}
+				if gSum > 45 {
+					gSum = 45
+				}
+				score += gSum
+			}
+			if e.ReleaseDate != "" {
+				if dt, err := time.Parse("2006-01-02", e.ReleaseDate); err == nil {
+					diffDays := dt.Sub(now).Hours() / 24
+					if diffDays >= -2 && diffDays <= float64(days) {
+						score += 14 * (1 - math.Max(0, diffDays)/float64(days+1))
+					}
+				}
+			}
+			e.Score = math.Round(score*10) / 10
+			switch {
+			case c.watchlisted && e.ReleaseDate != "":
+				e.Reason = "On your Watchlist · drops " + e.ReleaseDate
+			case c.watchlisted:
+				e.Reason = "On your Trakt Watchlist"
+			case len(matchedGenres) > 0:
+				e.Reason = "Matches " + strings.Join(matchedGenres, " & ")
+			case c.listCount >= 1000:
+				e.Reason = fmt.Sprintf("Anticipated · %.1fk watchlisted", float64(c.listCount)/1000)
+			case c.listCount > 0:
+				e.Reason = fmt.Sprintf("Anticipated · %d watchlisted", c.listCount)
+			case e.ReleaseType == "digital":
+				e.Reason = "Upcoming digital release"
+			case e.ReleaseType == "new_series":
+				e.Reason = "New series premiere"
+			default:
+				e.Reason = "Upcoming release"
+			}
+		}
+
+		sort.SliceStable(entries, func(i, j int) bool { return entries[i].Score > entries[j].Score })
+		if len(entries) > 36 {
+			entries = entries[:36]
+		}
+		return entries, nil
 	})
 }
 
@@ -328,7 +726,8 @@ func (a *App) serveTraktLive(w http.ResponseWriter, r *http.Request, name string
 			// at a list you already have is the wrong trade.
 			go a.refreshTraktLive(user.ID, name)
 		}
-		writeJSONBytes(w, http.StatusOK, []byte(traktLiveWithStale(cached.Payload, stale)))
+		out := a.annotateTraktLivePayload(r.Context(), traktLiveWithStale(cached.Payload, stale))
+		writeJSONBytes(w, http.StatusOK, out)
 		return
 	}
 
@@ -337,12 +736,56 @@ func (a *App) serveTraktLive(w http.ResponseWriter, r *http.Request, name string
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	a.annotateTraktLiveEntries(r.Context(), list.Entries)
 	payload, err := json.Marshal(list)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	writeJSONBytes(w, http.StatusOK, payload)
+}
+
+func (a *App) annotateTraktLiveEntries(ctx context.Context, entries []traktLiveEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	reqIdx := a.currentRequestIndex(ctx)
+	if len(reqIdx) == 0 {
+		return
+	}
+	for i := range entries {
+		e := &entries[i]
+		rk := normalizeRequestKind(e.Kind)
+		tid := e.TMDbID
+		if e.Kind == "episode" && e.ShowTMDbID > 0 {
+			rk = "tv"
+			tid = e.ShowTMDbID
+		}
+		if rk == "" || tid <= 0 {
+			continue
+		}
+		if req, ok := reqIdx[fmt.Sprintf("%s:%d", rk, tid)]; ok {
+			e.RequestStatus = req.Status
+			e.RequestID = req.ID
+		}
+	}
+}
+
+func (a *App) annotateTraktLivePayload(ctx context.Context, payload string) []byte {
+	reqIdx := a.currentRequestIndex(ctx)
+	if len(reqIdx) == 0 {
+		return []byte(payload)
+	}
+	var list traktLiveList
+	if err := json.Unmarshal([]byte(payload), &list); err != nil {
+		return []byte(payload)
+	}
+	a.annotateTraktLiveEntries(ctx, list.Entries)
+	out, err := json.Marshal(list)
+	if err != nil {
+		return []byte(payload)
+	}
+	return out
 }
 
 // The builders are registered as they are used, so the refresher renews exactly

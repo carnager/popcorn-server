@@ -461,6 +461,42 @@ CREATE TABLE IF NOT EXISTS user_libraries (
 	library_id TEXT NOT NULL,
 	PRIMARY KEY(user_id, library_id)
 );
+CREATE TABLE IF NOT EXISTS media_requests (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	kind TEXT NOT NULL,
+	tmdb_id INTEGER NOT NULL,
+	imdb_id TEXT NOT NULL DEFAULT '',
+	tvdb_id INTEGER NOT NULL DEFAULT 0,
+	title TEXT NOT NULL,
+	year INTEGER NOT NULL DEFAULT 0,
+	poster_url TEXT NOT NULL DEFAULT '',
+	overview TEXT NOT NULL DEFAULT '',
+	seasons_json TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'pending',
+	progress REAL NOT NULL DEFAULT 0,
+	status_message TEXT NOT NULL DEFAULT '',
+	external_id TEXT NOT NULL DEFAULT '',
+	note TEXT NOT NULL DEFAULT '',
+	approved_by INTEGER,
+	approved_at TEXT,
+	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS monitored_shows (
+	tmdb_id INTEGER PRIMARY KEY,
+	imdb_id TEXT NOT NULL DEFAULT '',
+	tvdb_id INTEGER NOT NULL DEFAULT 0,
+	title TEXT NOT NULL,
+	year INTEGER NOT NULL DEFAULT 0,
+	library_id TEXT NOT NULL DEFAULT '',
+	enabled INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_media_requests_target ON media_requests(kind, tmdb_id);
+CREATE INDEX IF NOT EXISTS idx_media_requests_status ON media_requests(status, updated_at);
+CREATE INDEX IF NOT EXISTS idx_media_requests_user ON media_requests(user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_media_show ON media_items(library_id, show_title, season_number, episode_number);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);

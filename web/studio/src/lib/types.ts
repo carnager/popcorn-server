@@ -576,3 +576,118 @@ export interface AppBuildsResponse {
   tv: AppBuildInfo;
   companion: AppBuildInfo;
 }
+
+export type MediaRequestStatus =
+  | "pending"
+  | "approved"
+  | "searching"
+  | "downloading"
+  | "copying"
+  | "importing"
+  | "available"
+  | "declined"
+  | "failed";
+
+export interface MediaRequest {
+  id: number;
+  userId: number;
+  username?: string;
+  kind: "movie" | "tv";
+  tmdbId: number;
+  imdbId?: string;
+  tvdbId?: number;
+  title: string;
+  year?: number;
+  posterUrl?: string;
+  overview?: string;
+  seasons?: number[];
+  status: MediaRequestStatus;
+  progress?: number;
+  statusMessage?: string;
+  externalId?: string;
+  note?: string;
+  approvedBy?: number;
+  approvedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MonitoredShow {
+  tmdbId: number;
+  imdbId?: string;
+  tvdbId?: number;
+  title: string;
+  year?: number;
+  libraryId?: string;
+  enabled: boolean;
+  haveEpisodes?: Record<string, number[]>;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RequestSearchHit {
+  kind: "movie" | "tv";
+  tmdbId: number;
+  title: string;
+  originalTitle?: string;
+  year?: number;
+  posterUrl?: string;
+  overview?: string;
+  rating?: number;
+  inLibrary: boolean;
+  libraryItemId?: number;
+  librarySeasons?: number[];
+  requestStatus?: MediaRequestStatus;
+  requestId?: number;
+}
+
+export interface TraktLiveEntry {
+  kind: "movie" | "show" | "episode";
+  title: string;
+  year?: number;
+  showTitle?: string;
+  season?: number;
+  episode?: number;
+  imdbId?: string;
+  tmdbId?: number;
+  showTmdbId?: number;
+  tvdbId?: number;
+  airedAt?: string;
+  inLibrary: boolean;
+  posterUrl?: string;
+  overview?: string;
+  rating?: number;
+  imdbRating?: number;
+  rottenTomatoes?: number;
+  runtime?: number;
+  genres?: string;
+  releaseDate?: string;
+  releaseType?: string;
+  reason?: string;
+  score?: number;
+  requestStatus?: MediaRequestStatus;
+  requestId?: number;
+}
+
+export interface TraktLiveList {
+  entries: TraktLiveEntry[];
+  fetchedAt: string;
+  source: string;
+  stale?: boolean;
+}
+
+export interface ClientCalendarResponse {
+  traktLinked: boolean;
+  days: number;
+  episodes: TraktLiveEntry[];
+  requests: MediaRequest[];
+}
+
+export interface AcquisitionConfig {
+  webhookUrl: string;
+  apiTokenSet: boolean;
+  apiTokenPreview?: string;
+  apiToken?: string;
+  autoApproveMode: "admin" | "all" | "users";
+  autoApproveUsers: number[];
+}

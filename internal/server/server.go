@@ -241,9 +241,26 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/trakt/live/history", a.traktLiveHistory)
 	mux.HandleFunc("GET /api/trakt/live/recommendations", a.traktLiveRecommendations)
 	mux.HandleFunc("GET /api/trakt/live/upcoming", a.traktLiveUpcoming)
+	mux.HandleFunc("GET /api/trakt/live/upcoming-recommendations", a.traktLiveUpcomingRecommendations)
 	mux.HandleFunc("POST /api/trakt/live/watchlist", a.traktLiveWatchlistAdd)
 	mux.HandleFunc("DELETE /api/trakt/live/watchlist", a.traktLiveWatchlistRemove)
 	mux.HandleFunc("POST /api/trakt/live/hide", a.traktLiveHide)
+	mux.HandleFunc("GET /api/calendar", a.clientCalendar)
+	mux.HandleFunc("GET /api/requests/search", a.requestsSearch)
+	mux.HandleFunc("GET /api/requests", a.requestsList)
+	mux.HandleFunc("POST /api/requests", a.requestsCreate)
+	mux.HandleFunc("DELETE /api/requests/{id}", a.requestsDelete)
+	mux.HandleFunc("POST /api/requests/{id}/approve", a.requestsApprove)
+	mux.HandleFunc("POST /api/requests/{id}/decline", a.requestsDecline)
+	mux.HandleFunc("GET /api/requests/monitored", a.requestsMonitoredList)
+	mux.HandleFunc("POST /api/requests/monitored", a.requestsMonitoredUpsert)
+	mux.HandleFunc("DELETE /api/requests/monitored/{tmdbId}", a.requestsMonitoredDelete)
+	mux.HandleFunc("GET /api/admin/acquisition", a.adminAcquisitionGet)
+	mux.HandleFunc("PUT /api/admin/acquisition", a.adminAcquisitionSave)
+	mux.HandleFunc("POST /api/admin/acquisition/test", a.adminAcquisitionTestWebhook)
+	mux.HandleFunc("GET /api/acquisition/wanted", a.acquisitionWanted)
+	mux.HandleFunc("POST /api/acquisition/status", a.acquisitionStatus)
+	mux.HandleFunc("POST /api/acquisition/arrived", a.acquisitionArrived)
 	mux.HandleFunc("POST /api/trakt/device", a.traktDeviceCode)
 	mux.HandleFunc("POST /api/trakt/device/token", a.traktDeviceToken)
 	mux.HandleFunc("POST /api/trakt/sync-collection", a.traktSyncCollectionEndpoint)
@@ -324,7 +341,7 @@ func (a *App) Routes() http.Handler {
 func (a *App) authGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		needsAuth := strings.HasPrefix(r.URL.Path, "/api/")
-		if !needsAuth || publicAPIRoute(r) {
+		if !needsAuth || publicAPIRoute(r) || strings.HasPrefix(r.URL.Path, "/api/acquisition/") {
 			next.ServeHTTP(w, r)
 			return
 		}
