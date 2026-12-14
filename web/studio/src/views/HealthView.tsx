@@ -585,7 +585,7 @@ export function HealthView({
             <div className="shrink-0 border-b border-line bg-rail px-4 py-2.5 flex flex-col gap-2.5">
               <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12.5px] tabular-nums">
                 <span className="text-ink-3">
-                  Scanned <strong className="font-semibold text-ink">{hygiene.scannedNfos.toLocaleString()}</strong> NFOs
+                  Movie and show NFOs in top-level folders <strong className="font-semibold text-ink">{hygiene.scannedNfos.toLocaleString()}</strong>
                 </span>
                 <span className="text-ink-3">
                   Scene NFOs <strong className={cx("font-semibold", hygiene.sceneNfoCount > 0 ? "text-warn" : "text-ink")}>{hygiene.sceneNfoCount.toLocaleString()}</strong>
@@ -686,7 +686,7 @@ export function HealthView({
               <EmptyBox
                 icon={<Wrench className="h-7 w-7" />}
                 title="Storage has not been inspected"
-                subtitle="Reads library folders on disk to find leftover release notes, unused artwork and old actor folders. This may take time on network storage."
+                subtitle="Inspects top-level movie and show folders for release notes, unused artwork and old actor folders. For episode metadata, open Metadata health."
                 action={
                   <Button size="sm" variant="primary" loading={scanningHygiene} onClick={scanHygiene}>
                     <ShieldCheck className="h-3.5 w-3.5" />
@@ -697,8 +697,8 @@ export function HealthView({
             ) : (hygiene.items?.length || 0) === 0 ? (
               <EmptyBox
                 icon={<CheckCircle2 className="h-7 w-7 text-ok/80" />}
-                title="Library NFOs are spotless"
-                subtitle={`Scanned ${hygiene.scannedNfos.toLocaleString()} NFO files with no issues found.`}
+                title="No cleanup candidates found"
+                subtitle="Storage cleanup skips season folders and episode NFOs. Metadata health includes saved episode records."
               />
             ) : hygieneRows.length === 0 ? (
               <EmptyBox title="No matching findings" subtitle="Try a different search term." />

@@ -57,10 +57,10 @@ export function MetadataHealth({ onOpenTitle, onChanged }: {
   return <div className="min-h-0 flex-1 overflow-y-auto p-4 text-sm">
     <div className="mx-auto max-w-5xl space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">{report ? `${report.scannedNfos.toLocaleString()} documents checked · ${items.length.toLocaleString()} findings` : "Metadata health"}</h2>
+        <h2 className="font-semibold">{report ? `${report.scannedNfos.toLocaleString()} metadata records checked · ${items.length.toLocaleString()} findings` : "Metadata health"}</h2>
         <Button size="xs" disabled={busy} onClick={() => setReload(n => n + 1)}>Refresh results</Button>
       </div>
-      <p className="text-xs text-ink-2">popcornd checks saved metadata after each change. These checks use the database and work while storage is offline.</p>
+      <p className="text-xs text-ink-2">popcornd checks saved movies, shows and episodes after each change, even while storage is offline. Multiple records can share one NFO file.</p>
       {error && <p role="alert" className="text-danger">{error}</p>}
       {report?.pending ? <p role="status">{report.pending.toLocaleString()} documents waiting for checks…</p> : null}
       {result && <div role="status" className="text-xs">
