@@ -387,7 +387,8 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	scope := a.buildTraktLiveScope(ctx, items)
+	// Use DB-only scope here so GET /api/requests never blocks on a cold NFS StudioCatalog scan.
+	scope := a.buildTraktLiveScopeDBOnly(ctx, items)
 	showSeasonsByTitle := map[string]map[int]bool{}
 	showSeasonsByTMDb := map[int]map[int]bool{}
 	for _, it := range items {
@@ -467,21 +468,26 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 			}
 			continue
 		}
-		// Backfill missing release dates on approved/searching requests for current/future years;
-		// if not released yet, park them as upcoming instead of spamming trackers.
+		// Backfill missing release dates asynchronously so GET /api/requests never blocks on TMDb HTTP calls.
 		if (r.Status == reqStatusApproved || r.Status == reqStatusSearching) && r.ReleaseDate == "" && r.Year >= time.Now().UTC().Year() && a.tmdbConfigured() {
-			_, _, _, _, _, _, rd := a.fetchTMDbRequestMeta(ctx, r.Kind, r.TMDbID, a.userMetadataLanguage(ctx, r.UserID))
-			if rd != "" {
+			reqCopy := r
+			go func() {
+				bctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
+				defer cancel()
+				_, _, _, _, _, _, rd := a.fetchTMDbRequestMeta(bctx, reqCopy.Kind, reqCopy.TMDbID, a.userMetadataLanguage(bctx, reqCopy.UserID))
+				if rd == "" {
+					return
+				}
 				if isUpcomingReleaseDate(rd) {
-					_, _ = a.store.DB().ExecContext(ctx, `
+					_, _ = a.store.DB().ExecContext(bctx, `
 						UPDATE media_requests
 						SET release_date = ?, status = ?, status_message = ?, updated_at = CURRENT_TIMESTAMP
-						WHERE id = ?`, rd, reqStatusUpcoming, "Releases "+rd, r.ID)
+						WHERE id = ? AND status IN ('approved', 'searching')`, rd, reqStatusUpcoming, "Releases "+rd, reqCopy.ID)
 				} else {
-					_, _ = a.store.DB().ExecContext(ctx, `
-						UPDATE media_requests SET release_date = ? WHERE id = ?`, rd, r.ID)
+					_, _ = a.store.DB().ExecContext(bctx, `
+						UPDATE media_requests SET release_date = ? WHERE id = ?`, rd, reqCopy.ID)
 				}
-			}
+			}()
 		}
 	}
 }

@@ -1021,6 +1021,7 @@ a.person:hover strong { color: var(--accent); }
   display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; gap: 14px; align-items: center;
   padding: 12px 14px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line);
 }
+.req-row.is-skeleton { min-height: 88px; opacity: 0.45; }
 .req-row-art {
   width: 44px; height: 64px; border-radius: var(--radius-s); overflow: hidden;
   background: var(--surface-2); display: grid; place-items: center; color: var(--text-3);
@@ -1033,6 +1034,8 @@ a.person:hover strong { color: var(--accent); }
 .req-cancel { height: 32px; padding: 0 12px; font-size: 13px; }
 .req-progress { height: 5px; max-width: 320px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 3px; }
 .req-progress span { display: block; height: 100%; background: var(--accent); transition: width 240ms var(--ease); }
+.req-progress.is-indeterminate span { width: 35%; animation: req-pulse 1.4s ease-in-out infinite; }
+@keyframes req-pulse { 0%, 100% { transform: translateX(-20%); opacity: 0.65; } 50% { transform: translateX(210%); opacity: 1; } }
 
 .search-request-cta {
   margin-top: 28px; padding: 16px 20px; border-radius: var(--radius);

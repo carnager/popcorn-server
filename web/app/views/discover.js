@@ -10,14 +10,19 @@ import { Empty } from "../ui/controls.js";
 
 const ACTIVE_STATUSES = new Set(["pending", "upcoming", "approved", "searching", "downloading", "copying", "importing"]);
 
-function statusLabel(status, releaseDate) {
+function statusLabel(status, releaseDate, statusMessage) {
   switch (status) {
     case "pending": return "Pending approval";
     case "upcoming": return releaseDate ? `Upcoming · ${formatDateShort(releaseDate)}` : "Upcoming";
     case "approved": return "Approved";
     case "searching": return "Searching";
     case "downloading": return "Downloading";
-    case "copying": return "Copying";
+    case "copying": {
+      const m = String(statusMessage || "").toLowerCase();
+      if (m.includes("ocr") || m.includes("subtitle")) return "OCR subtitles";
+      if (m.includes("transcod") || m.includes("analyz")) return "Transcoding";
+      return "Copying";
+    }
     case "importing": return "Importing";
     case "available": return "Available";
     case "declined": return "Declined";
@@ -118,7 +123,8 @@ export function DiscoverView({ query, user }) {
 
   // Requests queue state
   const [requests, setRequests] = useState([]);
-  const [loadingReqs, setLoadingReqs] = useState(false);
+  const [loadingReqs, setLoadingReqs] = useState(true);
+  const [loadedReqsOnce, setLoadedReqsOnce] = useState(false);
   const [reqFilter, setReqFilter] = useState("active");
   const [mineOnly, setMineOnly] = useState(false);
   const [cancellingId, setCancellingId] = useState(0);
@@ -163,15 +169,16 @@ export function DiscoverView({ query, user }) {
     }
   }, [kind]);
 
-  const loadRequests = useCallback(async () => {
-    setLoadingReqs(true);
+  const loadRequests = useCallback(async (silent = false) => {
+    if (!silent) setLoadingReqs(true);
     try {
       const list = await api(q("/api/requests", { mine: mineOnly ? 1 : undefined }));
       setRequests(Array.isArray(list) ? list : []);
+      setLoadedReqsOnce(true);
     } catch (e) {
-      toast(e.message || "Could not load requests");
+      if (!silent) toast(e.message || "Could not load requests");
     } finally {
-      setLoadingReqs(false);
+      if (!silent) setLoadingReqs(false);
     }
   }, [mineOnly]);
 
@@ -195,8 +202,46 @@ export function DiscoverView({ query, user }) {
   }, []);
 
   useEffect(() => {
-    void loadRequests();
+    void loadRequests(false);
   }, [loadRequests]);
+
+  // Live auto-refresh on Requests tab (every 4s while visible, non-overlapping)
+  useEffect(() => {
+    if (tab !== "requests") return undefined;
+    let alive = true;
+    let timer = 0;
+    let inflight = false;
+    const tick = async () => {
+      timer = 0;
+      if (!alive || document.hidden || inflight) return;
+      inflight = true;
+      try {
+        await loadRequests(true);
+      } finally {
+        inflight = false;
+        if (alive && !document.hidden) {
+          timer = window.setTimeout(tick, 4000);
+        }
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) {
+        if (timer) {
+          window.clearTimeout(timer);
+          timer = 0;
+        }
+      } else if (!timer && !inflight) {
+        void tick();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    timer = window.setTimeout(tick, 4000);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onVis);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [tab, loadRequests]);
 
   useEffect(() => {
     if (tab === "upcoming") void loadUpcoming(false);
@@ -507,35 +552,39 @@ export function DiscoverView({ query, user }) {
           </button>
         </div>
 
-        ${visibleRequests.length === 0
-          ? html`<${Empty} title=${reqFilter === "active" ? "No active requests" : "No requests yet"}>Use <button type="button" class="btn btn-text" onClick=${() => switchTab("request")}>Request a title</button> or pick something from Upcoming.<//>`
-          : html`<ul class="req-list">
-              ${visibleRequests.map((req) => {
-                const showBar = (req.status === "downloading" || req.status === "copying") && (req.progress || 0) > 0;
-                const canCancel = user?.isAdmin || (req.status === "pending" && req.userId === user?.id);
-                return html`<li key=${req.id} class="req-row">
-                  <div class="req-row-art">
-                    ${req.posterUrl ? html`<img src=${req.posterUrl} alt="" loading="lazy" />` : html`<${Icon} name="film" size=${20} />`}
-                  </div>
-                  <div class="req-row-copy">
-                    <div class="req-row-head">
-                      <strong>${req.title}</strong>
-                      ${req.year ? html`<span class="req-year">${req.year}</span>` : ""}
-                      <span class="req-kind-chip">${req.kind === "tv" ? "TV" : "Movie"}</span>
+        ${!loadedReqsOnce && loadingReqs
+          ? html`<div class="req-list">${Array.from({ length: 3 }, (_, i) => html`<div key=${i} class="req-row is-skeleton"></div>`)}</div>`
+          : visibleRequests.length === 0
+            ? html`<${Empty} title=${reqFilter === "active" ? "No active requests" : "No requests yet"}>Use <button type="button" class="btn btn-text" onClick=${() => switchTab("request")}>Request a title</button> or pick something from Upcoming.<//>`
+            : html`<ul class="req-list">
+                ${visibleRequests.map((req) => {
+                  const pct = Math.min(100, Math.round(req.progress || 0));
+                  const isWorking = req.status === "downloading" || req.status === "copying" || req.status === "importing";
+                  const showBar = isWorking && (pct > 0 || req.status === "copying");
+                  const canCancel = user?.isAdmin || (req.status === "pending" && req.userId === user?.id);
+                  return html`<li key=${req.id} class="req-row">
+                    <div class="req-row-art">
+                      ${req.posterUrl ? html`<img src=${req.posterUrl} alt="" loading="lazy" />` : html`<${Icon} name="film" size=${20} />`}
                     </div>
-                    <div class="req-row-meta">
-                      ${req.username ? html`<span>Requested by ${req.username}</span>` : ""}
-                      ${req.statusMessage ? html`<span>· ${req.statusMessage}</span>` : ""}
+                    <div class="req-row-copy">
+                      <div class="req-row-head">
+                        <strong>${req.title}</strong>
+                        ${req.year ? html`<span class="req-year">${req.year}</span>` : ""}
+                        <span class="req-kind-chip">${req.kind === "tv" ? "TV" : "Movie"}</span>
+                      </div>
+                      <div class="req-row-meta">
+                        ${req.username ? html`<span>Requested by ${req.username}</span>` : ""}
+                        ${req.statusMessage ? html`<span>· ${req.statusMessage}</span>` : ""}
+                      </div>
+                      ${showBar && html`<div class=${cx("req-progress", pct <= 0 && "is-indeterminate")}><span style=${pct > 0 ? `width:${pct}%` : undefined}></span></div>`}
                     </div>
-                    ${showBar && html`<div class="req-progress"><span style=${`width:${Math.min(100, Math.round(req.progress || 0))}%`}></span></div>`}
-                  </div>
-                  <div class="req-row-end">
-                    <span class=${cx("req-pill", statusClass(req.status))}>${statusLabel(req.status, req.releaseDate)}</span>
-                    ${canCancel && html`<button type="button" class="btn req-cancel" disabled=${cancellingId === req.id} onClick=${() => void cancelRequest(req.id)}>${req.status === "available" || req.status === "declined" || req.status === "failed" ? "Remove" : "Cancel"}</button>`}
-                  </div>
-                </li>`;
-              })}
-            </ul>`}
+                    <div class="req-row-end">
+                      <span class=${cx("req-pill", statusClass(req.status))}>${statusLabel(req.status, req.releaseDate, req.statusMessage)}</span>
+                      ${canCancel && html`<button type="button" class="btn req-cancel" disabled=${cancellingId === req.id} onClick=${() => void cancelRequest(req.id)}>${req.status === "available" || req.status === "declined" || req.status === "failed" ? "Remove" : "Cancel"}</button>`}
+                    </div>
+                  </li>`;
+                })}
+              </ul>`}
       </div>
     `}
 

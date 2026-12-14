@@ -66,7 +66,7 @@ function statusBadgeStyle(status: MediaRequestStatus): string {
   }
 }
 
-function statusLabel(status: MediaRequestStatus): string {
+function statusLabel(status: MediaRequestStatus, statusMessage?: string): string {
   switch (status) {
     case "pending":
       return "Pending";
@@ -78,8 +78,12 @@ function statusLabel(status: MediaRequestStatus): string {
       return "Searching";
     case "downloading":
       return "Downloading";
-    case "copying":
+    case "copying": {
+      const m = (statusMessage || "").toLowerCase();
+      if (m.includes("ocr") || m.includes("subtitle")) return "OCR subtitles";
+      if (m.includes("transcod") || m.includes("analyz")) return "Transcoding";
       return "Copying";
+    }
     case "importing":
       return "Importing";
     case "available":
@@ -148,15 +152,15 @@ export function RequestsView({
   const [monitoredOnly, setMonitoredOnly] = useState(false);
   const [togglingTmdb, setTogglingTmdb] = useState<number | null>(null);
 
-  const loadRequests = useCallback(async () => {
-    setLoadingReqs(true);
+  const loadRequests = useCallback(async (silent = false) => {
+    if (!silent) setLoadingReqs(true);
     try {
       const list = await api<MediaRequest[]>("/api/requests");
       setRequests(Array.isArray(list) ? list : []);
     } catch (e) {
-      toast(`Could not load requests: ${(e as Error).message}`, "error");
+      if (!silent) toast(`Could not load requests: ${(e as Error).message}`, "error");
     } finally {
-      setLoadingReqs(false);
+      if (!silent) setLoadingReqs(false);
     }
   }, [toast]);
 
@@ -204,9 +208,47 @@ export function RequestsView({
   );
 
   useEffect(() => {
-    void loadRequests();
+    void loadRequests(false);
     void loadMonitored();
   }, [loadRequests, loadMonitored]);
+
+  // Live auto-refresh on Queue sub-tab (every 4s while visible, non-overlapping)
+  useEffect(() => {
+    if (subTab !== "queue") return undefined;
+    let alive = true;
+    let timer = 0;
+    let inflight = false;
+    const tick = async () => {
+      timer = 0;
+      if (!alive || document.hidden || inflight) return;
+      inflight = true;
+      try {
+        await loadRequests(true);
+      } finally {
+        inflight = false;
+        if (alive && !document.hidden) {
+          timer = window.setTimeout(tick, 4000);
+        }
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) {
+        if (timer) {
+          window.clearTimeout(timer);
+          timer = 0;
+        }
+      } else if (!timer && !inflight) {
+        void tick();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    timer = window.setTimeout(tick, 4000);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onVis);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [subTab, loadRequests]);
 
   useEffect(() => {
     if (subTab === "upcoming") {
@@ -723,7 +765,7 @@ export function RequestsView({
                         {showProgress ? (
                           <div className="mt-1.5 max-w-md">
                             <ProgressBar
-                              label={req.statusMessage || `${statusLabel(req.status)}…`}
+                              label={req.statusMessage || `${statusLabel(req.status, req.statusMessage)}…`}
                               done={Math.round(req.progress || 0)}
                               total={100}
                             />
@@ -745,7 +787,7 @@ export function RequestsView({
                           {ACTIVE_STATUSES.has(req.status) && req.status !== "approved" && (
                             <Loader2 className="h-3 w-3 animate-spin" />
                           )}
-                          {statusLabel(req.status)}
+                          {statusLabel(req.status, req.statusMessage)}
                         </span>
 
                         {(req.status === "pending" || req.status === "failed" || req.status === "declined") && (

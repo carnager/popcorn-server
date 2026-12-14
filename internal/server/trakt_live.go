@@ -95,7 +95,9 @@ type traktLiveScope struct {
 	showTMDbByTitle map[string]map[int]bool
 }
 
-func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) traktLiveScope {
+// buildTraktLiveScopeDBOnly builds an ownership scope purely from SQLite
+// (zero NFS/disk NFO scans) so hot endpoints like GET /api/requests stay <5ms.
+func (a *App) buildTraktLiveScopeDBOnly(ctx context.Context, items []media.Item) traktLiveScope {
 	shows, _ := a.store.ShowTitleIndex(ctx)
 	if shows == nil {
 		shows = map[string]bool{}
@@ -125,6 +127,11 @@ func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) trakt
 			}
 		}
 	}
+	return scope
+}
+
+func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) traktLiveScope {
+	scope := a.buildTraktLiveScopeDBOnly(ctx, items)
 	if a.organizer != nil {
 		if cat, err := a.organizer.StudioCatalog(ctx); err == nil {
 			for _, t := range cat.Titles {
