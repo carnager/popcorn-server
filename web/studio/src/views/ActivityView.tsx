@@ -396,7 +396,7 @@ export function ActivityView({
         {visibleRows.length > 0 && (
           <div
             className="shrink-0 grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
-            style={{ gridTemplateColumns: "24px 86px minmax(160px,1fr) minmax(220px,2fr) 110px 76px" }}
+            data-layout="activity" style={{ gridTemplateColumns: "24px 86px minmax(160px,1fr) minmax(220px,2fr) 110px 76px" }}
           >
             <div />
             <div>Type</div>
@@ -422,7 +422,7 @@ export function ActivityView({
             visibleRows.map((row) => (
               <div key={row.key} className="hover:bg-surface/60 transition-colors">
                 <div
-                  style={{ gridTemplateColumns: "24px 86px minmax(160px,1fr) minmax(220px,2fr) 110px 76px" }}
+                  data-layout="activity" style={{ gridTemplateColumns: "24px 86px minmax(160px,1fr) minmax(220px,2fr) 110px 76px" }}
                   className="grid items-center gap-3 px-4 py-2.5 text-[12.5px]"
                 >
                   <div className="flex items-center justify-center">

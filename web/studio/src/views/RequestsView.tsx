@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Calendar,
   Check,
@@ -208,10 +208,12 @@ export function RequestsView({
     }
   }, []);
 
+  const upcomingSeq = useRef(0);
   const loadUpcomingRecs = useCallback(
     async (refresh = false) => {
       const cached = !refresh ? cachedUpcomingByKind[upcomingKind] : undefined;
-      if (cached) setUpcomingRecs(cached);
+      const seq = ++upcomingSeq.current;
+      setUpcomingRecs(cached || null);
       setUpcomingLoading(true);
       setUpcomingError("");
       try {
@@ -222,18 +224,19 @@ export function RequestsView({
             refresh: refresh ? 1 : undefined,
           }),
         );
-        if (recs) {
+        if (seq === upcomingSeq.current && recs) {
           cachedUpcomingByKind[upcomingKind] = recs;
           setUpcomingRecs(recs);
         }
       } catch (e) {
+        if (seq !== upcomingSeq.current) return;
         if (e instanceof ApiError && e.status === 409) {
-          setUpcomingError("Link your Trakt account in Popcorn to get personalized upcoming recommendations.");
+          setUpcomingError("Link your Trakt account in Cinnamon to get personalized upcoming recommendations.");
         } else {
           setUpcomingError((e as Error).message);
         }
       } finally {
-        setUpcomingLoading(false);
+        if (seq === upcomingSeq.current) setUpcomingLoading(false);
       }
     },
     [upcomingKind],
@@ -539,12 +542,13 @@ export function RequestsView({
         </div>
 
         <div className="ml-auto flex items-center gap-1.5">
-          {subTab === "queue" && (
-            <Button size="sm" variant="primary" onClick={() => setAddOpen((v) => !v)}>
+          <Button size="sm" variant="primary" onClick={() => {
+              setAddOpen(subTab !== "queue" || !addOpen);
+              setSubTab("queue");
+            }}>
               <Plus className="h-3.5 w-3.5" />
               Request title
             </Button>
-          )}
           <Button
             size="sm"
             variant="ghost"
@@ -552,7 +556,7 @@ export function RequestsView({
             title="Configure external acquisition webhook, API token, and auto-approve policy"
           >
             <Settings className="h-3.5 w-3.5" />
-            External service
+            Acquisition settings
           </Button>
           <Button
             size="sm"
@@ -762,7 +766,7 @@ export function RequestsView({
                 title={requests.length === 0 ? "No media requests yet" : "No matching requests"}
                 subtitle={
                   requests.length === 0
-                    ? "User requests from Popcorn clients and Studio appear here. Approved requests are pushed to your external acquisition service."
+                    ? "User requests from Cinnamon clients and Studio appear here. Approved requests are pushed to your external acquisition service."
                     : "Try clearing the filter or search."
                 }
                 action={
@@ -977,7 +981,10 @@ export function RequestsView({
                   Building personalized upcoming recommendations from Trakt…
                 </div>
               ) : upcomingError ? (
-                <EmptyBox icon={<Sparkles className="h-7 w-7" />} title="Upcoming recommendations unavailable" subtitle={upcomingError} />
+                <div className="text-center">
+                  <EmptyBox icon={<Sparkles className="h-7 w-7" />} title="Upcoming recommendations unavailable" subtitle={upcomingError} />
+                  {upcomingError.startsWith("Link your Trakt") && <a className="text-accent underline" href="/settings/trakt">Open Trakt settings</a>}
+                </div>
               ) : upcomingEntries.length === 0 ? (
                 <EmptyBox
                   icon={<Sparkles className="h-7 w-7" />}

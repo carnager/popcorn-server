@@ -3,7 +3,7 @@ import {
   Activity,
   ArrowLeft,
   Check,
-  Download,
+  Menu,
   FolderEdit,
   Inbox,
   Library,
@@ -35,11 +35,12 @@ import { InboxView } from "./views/InboxView";
 import { RequestsView } from "./views/RequestsView";
 import { HealthView, type HygieneApplyOptions } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
+import { ExportQueue } from "./views/ExportQueue";
 import { ActivityView } from "./views/ActivityView";
 import { SettingsView, type SettingsSection } from "./views/SettingsView";
 import { SetupWizard, type SetupStatus } from "./views/SetupWizard";
 
-type StudioTab = "library" | "inbox" | "requests" | "health" | "renamer" | "activity" | "settings";
+type StudioTab = "library" | "inbox" | "requests" | "health" | "renamer" | "activity" | "exports" | "settings";
 
 function initialTab(): StudioTab {
   const path = window.location.pathname.replace(/^\/studio\/?/, "").split("/")[0];
@@ -50,6 +51,7 @@ function initialTab(): StudioTab {
     sp === "health" ||
     sp === "upkeep" ||
     sp === "renamer" ||
+    sp === "exports" ||
     sp === "activity" ||
     sp === "settings"
   ) {
@@ -224,6 +226,14 @@ function StudioShell() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [bootError, setBootError] = useState<string>("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [draft, setDraft] = useState(false);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const dismiss = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [menuOpen]);
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [catalog, setCatalog] = useState<StudioCatalog | null>(null);
   const [catalogLoading, setCatalogLoading] = useState(false);
@@ -256,21 +266,25 @@ function StudioShell() {
   const tabRef = useRef<StudioTab>(tab);
   tabRef.current = tab;
 
-  const switchTab = (next: StudioTab) => {
+  const switchTab = (next: StudioTab, section?: SettingsSection) => {
+    setMenuOpen(false);
+    setSettingsSection(section);
     setTab(next);
-    if (next === "library" && !catalogRef.current) {
-      void loadCatalog();
-    } else if (next === "activity") {
+    if (next === "activity") {
       void loadScans();
     }
-    const target = next === "library" ? "/studio" : `/studio/${next}`;
-    if (window.location.pathname !== target) {
+    const target = next === "library" ? "/studio" : `/studio/${next}` + (section ? "?section=" + section : "");
+    if (window.location.pathname + window.location.search !== target) {
       window.history.pushState(null, "", target);
     }
   };
 
   useEffect(() => {
-    const onPopState = () => setTab(initialTab());
+    const onPopState = () => {
+      setMenuOpen(false);
+      setTab(initialTab());
+      setSettingsSection(undefined);
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
@@ -403,9 +417,6 @@ function StudioShell() {
   // non-library tabs (e.g. /studio/requests, /studio/inbox) load it on demand.
   useEffect(() => {
     if (!user?.isAdmin || showSetup) return;
-    if (tabRef.current === "library") {
-      void loadCatalog();
-    }
     void loadInbox();
     void loadUpkeep();
     void loadScans();
@@ -413,6 +424,10 @@ function StudioShell() {
       void loadPendingRequests();
     }
   }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep, loadScans, loadPendingRequests]);
+
+  useEffect(() => {
+    if (tab === "library" && user?.isAdmin && !showSetup && !catalogRef.current) void loadCatalog();
+  }, [tab, user?.isAdmin, showSetup, loadCatalog]);
 
   const postUpkeep = useCallback(
     async (action: string, body: unknown = {}) => {
@@ -508,13 +523,15 @@ function StudioShell() {
   useVisibilityPoll(inboxSettling && !inboxBusy && !showSetup, 5000, loadInbox);
 
   // Watch /api/inbox/pulse (and /api/scan) so background scans and _incoming drops appear live
+  const [exportConflicts, setExportConflicts] = useState(0);
   const pulseRev = useRef<number | null>(null);
   useVisibilityPoll(Boolean(user?.isAdmin) && !showSetup, 4000, async () => {
     try {
-      const [{ revision }] = await Promise.all([
-        api<{ revision: number }>("/api/inbox/pulse"),
+      const [{ revision, exportConflicts: conflicts }] = await Promise.all([
+        api<{ revision: number; exportConflicts?: number }>("/api/inbox/pulse"),
         scanBusy ? Promise.resolve() : loadScans(),
       ]);
+      if (conflicts !== undefined) setExportConflicts(conflicts);
       if (pulseRev.current !== null && revision !== pulseRev.current) {
         void loadInbox();
         void loadUpkeep();
@@ -533,13 +550,13 @@ function StudioShell() {
       } else {
         setInspectorRefreshKey((v) => v + 1);
       }
-      void loadCatalog(true);
+      void loadCatalog();
       void loadScans();
       window.setTimeout(() => {
         void loadScans();
       }, 350);
       window.setTimeout(() => {
-        void loadCatalog(true);
+        void loadCatalog();
       }, 1200);
     },
     [loadCatalog, loadScans],
@@ -549,7 +566,7 @@ function StudioShell() {
   const prevScanBusy = useRef(false);
   useEffect(() => {
     if (prevScanBusy.current && !scanBusy) {
-      void loadCatalog(true);
+      void loadCatalog();
       setInspectorRefreshKey((v) => v + 1);
       const failed = scans.filter((s) => s.status === "failed");
       if (failed.length > 0) {
@@ -685,10 +702,9 @@ function StudioShell() {
     pulse?: boolean;
   }> = [
     { id: "library", label: "Library", icon: <Library className="h-4 w-4" />, badge: catalog?.titles?.length },
-    { id: "inbox", label: "Inbox", icon: <Inbox className="h-4 w-4" />, badge: inboxBadge || undefined },
-    { id: "requests", label: "Requests", icon: <Download className="h-4 w-4" />, badge: pendingRequests || undefined },
-    { id: "health", label: "Health", icon: <Sparkles className="h-4 w-4" />, badge: healthBadge || undefined },
-    { id: "renamer", label: "Renamer", icon: <FolderEdit className="h-4 w-4" /> },
+    { id: "inbox", label: "Inbox", icon: <Inbox className="h-4 w-4" />, badge: inboxBadge + pendingRequests || undefined },
+    { id: "health", label: "Maintenance", icon: <Sparkles className="h-4 w-4" />, badge: healthBadge || undefined },
+
     {
       id: "activity",
       label: "Activity",
@@ -699,10 +715,23 @@ function StudioShell() {
     { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
   ];
 
+  const group = tab === "requests" ? "inbox" : tab === "renamer" ? "health" : tab === "exports" ? "activity" : tab;
+  const pages: [StudioTab, string][] = group === "inbox"
+    ? [["inbox", "Downloads"], ["requests", pendingRequests ? `Requests & discovery (${pendingRequests})` : "Requests & discovery"]]
+    : group === "health" ? [["health", "Library health"], ["renamer", "Rename files"]]
+    : group === "activity" ? [["activity", "Jobs"], ["exports", "NFO synchronization"]] : [];
+
   return (
-    <div className="flex h-full w-full overflow-hidden bg-canvas">
+    <div className="studio-shell flex h-full w-full overflow-hidden bg-canvas">
+      <div className="studio-mobile-bar">
+        <button type="button" className="flex items-center gap-2" onClick={() => setMenuOpen(true)} aria-expanded={menuOpen}>
+          <Menu size={18} /> {navItems.find(item => item.id === group)?.label}
+        </button>
+        <span className="font-semibold text-ink-2">Cinnamon Studio</span>
+      </div>
+      {menuOpen && <button className="fixed inset-0 z-40 bg-black/50" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
       {/* Left workstation rail */}
-      <aside className="flex w-[216px] shrink-0 flex-col border-r border-line bg-rail select-none">
+      <aside data-open={menuOpen} className="studio-rail flex w-[184px] shrink-0 flex-col border-r border-line bg-rail select-none">
         <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-3">
           <svg className="h-5 w-5 shrink-0 fill-none stroke-accent" strokeWidth={3.6} strokeLinecap="round" viewBox="0 0 48 48">
             <path d="M39.3 35.1a18.5 18.5 0 1 1 0-22.2" />
@@ -717,12 +746,13 @@ function StudioShell() {
 
         <nav className="flex flex-1 flex-col gap-0.5 p-2">
           {navItems.map((item) => {
-            const on = tab === item.id;
+            const on = group === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                onClick={() => switchTab(item.id)}
+                aria-current={on ? "page" : undefined}
+                onClick={() => { if (item.id === group) setMenuOpen(false); else switchTab(item.id); }}
                 className={cx(
                   "flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer",
                   on
@@ -732,7 +762,7 @@ function StudioShell() {
               >
                 <span className="flex items-center gap-2.5">
                   {item.icon}
-                  <span>{item.label}</span>
+                  <span>{item.label}{item.id === "library" && draft && <span className="text-warn"> · Draft</span>}</span>
                 </span>
                 {item.badge !== undefined && (
                   <span
@@ -791,9 +821,29 @@ function StudioShell() {
       </aside>
 
       {/* Active workspace view */}
-      <main className="min-w-0 flex-1 overflow-hidden">
-        {tab === "library" && (
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {exportConflicts > 0 && tab !== "exports" && (
+          <button type="button" className="shrink-0 cursor-pointer bg-warn/10 px-4 py-2 text-left text-xs font-medium text-warn"
+            onClick={() => switchTab("exports")}>
+            {exportConflicts} NFO {exportConflicts === 1 ? "conflict" : "conflicts"} · Review files →
+          </button>
+        )}
+        {pages.length > 0 && (
+          <div className="flex shrink-0 gap-4 border-b border-line bg-rail px-4">
+            {pages.map(([id, label]) => (
+              <button key={id} type="button" aria-current={tab === id ? "page" : undefined}
+                className={cx("cursor-pointer border-b-2 py-3 text-xs font-semibold", tab === id ? "border-accent text-ink" : "border-transparent text-ink-2")}
+                onClick={() => switchTab(id)}>{label}</button>
+            ))}
+          </div>
+        )}
+        <div className="studio-page min-h-0 flex-1">
+        {(tab === "library" || catalog) && (
+          <div className="h-full" hidden={tab !== "library"} inert={tab !== "library"}>
           <LibraryView
+            active={tab === "library" && !renameModalIds && !menuOpen}
+            onDraftChange={setDraft}
+            onFocusConsumed={() => setFocusTitleId("")}
             catalog={catalog}
             loading={catalogLoading}
             externalSelectedId={focusTitleId}
@@ -814,6 +864,7 @@ function StudioShell() {
               setRenameModalIds(ids);
             }}
           />
+          </div>
         )}
         {tab === "inbox" && <InboxView inbox={inbox} onReload={loadInbox} />}
         {tab === "requests" && (
@@ -823,8 +874,7 @@ function StudioShell() {
             onPendingCountChange={setPendingRequests}
             onRequestsChanged={() => void loadPendingRequests()}
             onOpenAcquisitionSettings={() => {
-              setSettingsSection("acquisition");
-              switchTab("settings");
+              switchTab("settings", "acquisition");
             }}
           />
         )}
@@ -843,8 +893,7 @@ function StudioShell() {
               switchTab("library");
             }}
             onOpenCookiesSettings={() => {
-              setSettingsSection("transcode");
-              switchTab("settings");
+              switchTab("settings", "transcode");
             }}
           />
         )}
@@ -855,6 +904,10 @@ function StudioShell() {
             onRenamed={handleRenamed}
           />
         )}
+        {tab === "exports" && <ExportQueue
+          onSettings={() => switchTab("settings", "libraries")}
+          onChanged={() => { setExportConflicts(n => Math.max(0, n - 1)); void loadCatalog(); setInspectorRefreshKey(v => v + 1); }}
+        />}
         {tab === "activity" && (
           <ActivityView
             inbox={inbox}
@@ -883,6 +936,7 @@ function StudioShell() {
             }}
           />
         )}
+        </div>
       </main>
 
       {/* Scoped Renamer modal overlay so Library stays open underneath */}

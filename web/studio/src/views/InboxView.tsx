@@ -859,7 +859,7 @@ export function InboxView({
         /* Split master–detail matching LibraryView + TitleInspector */
         <div className="flex min-h-0 flex-1 overflow-hidden">
           {/* Left release queue */}
-          <div className="w-[360px] xl:w-[400px] shrink-0 flex flex-col border-r border-line bg-rail overflow-hidden">
+          <div className="studio-downloads w-[360px] xl:w-[400px] shrink-0 flex flex-col border-r border-line bg-rail overflow-hidden">
             <div className="p-2.5 border-b border-line bg-panel">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-3" />

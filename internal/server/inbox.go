@@ -107,7 +107,14 @@ func (a *App) inboxPulse(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int64{"revision": a.organizer.Pulse(a.ctx)})
+	pulse := map[string]int64{"revision": a.organizer.Pulse(a.ctx)}
+	// Reuse the Studio heartbeat. Only check the indexed conflict range,
+	// leaving paths, messages and XML out of this frequent response.
+	var conflicts int64
+	if err := a.store.DB().QueryRowContext(r.Context(), "SELECT count(*) FROM studio_metadata WHERE state='conflict'").Scan(&conflicts); err == nil {
+		pulse["exportConflicts"] = conflicts
+	}
+	writeJSON(w, http.StatusOK, pulse)
 }
 
 func (a *App) inboxBatch(w http.ResponseWriter, r *http.Request) {

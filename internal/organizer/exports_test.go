@@ -345,6 +345,10 @@ func TestLibraryExportPauseAndResume(t *testing.T) {
 	if raw, err := os.ReadFile(nfoFor(item.Path)); err != nil || string(raw) != sampleNFO {
 		t.Fatal(string(raw), err)
 	}
+	queue, err := s.ExportQueue(h.ctx)
+	if err != nil || len(queue.Paused) != 1 || len(queue.Documents) != 1 || queue.Documents[0].ID != "m:7" || queue.Documents[0].State != "paused" {
+		t.Fatal(queue, err)
+	}
 	if state := s.visibleExportState("tv", "pending"); state != "pending" {
 		t.Fatal(state)
 	}
@@ -352,6 +356,10 @@ func TestLibraryExportPauseAndResume(t *testing.T) {
 	s.UpdateConfig(libs, nil, "", "", "", "", "", "")
 	if err = s.exportOne(h.ctx); err != nil {
 		t.Fatal(err)
+	}
+	queue, err = s.ExportQueue(h.ctx)
+	if err != nil || len(queue.Paused) != 0 || len(queue.Documents) != 0 {
+		t.Fatal(queue, err)
 	}
 	if doc, ok := readStudioNFO(nfoFor(item.Path), filepath.Dir(item.Path), nil); !ok || doc.Title != "Latest" {
 		t.Fatal(doc)

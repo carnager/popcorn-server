@@ -567,6 +567,19 @@ func (a *App) studioDeleteTitle(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (a *App) studioExports(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	queue, err := a.organizer.ExportQueue(r.Context())
+	if err != nil {
+		http.Error(w, "could not load NFO export queue", 500)
+		return
+	}
+	writeJSON(w, 200, queue)
+}
+
 func (a *App) studioExportReview(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return

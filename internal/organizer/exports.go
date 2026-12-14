@@ -15,6 +15,47 @@ import (
 	"popcorn/internal/media"
 )
 
+// ExportQueue lists unsynchronized documents without opening NFOs or decoding
+// their XML and full Studio snapshots.
+type ExportQueue struct {
+	Paused    []string         `json:"paused"`
+	Documents []ExportDocument `json:"documents"`
+}
+
+type ExportDocument struct {
+	ID      string `json:"id"`
+	Library string `json:"library"`
+	Path    string `json:"path"`
+	State   string `json:"state"`
+	Message string `json:"message,omitempty"`
+}
+
+func (s *Service) ExportQueue(ctx context.Context) (ExportQueue, error) {
+	out := ExportQueue{Paused: []string{}, Documents: []ExportDocument{}}
+	s.mu.RLock()
+	for _, lib := range s.libs {
+		if lib.PauseNFOExports {
+			out.Paused = append(out.Paused, lib.ID)
+		}
+	}
+	s.mu.RUnlock()
+	rows, err := s.db.QueryContext(ctx, `SELECT title_id,library_id,path,state,message FROM studio_metadata
+ WHERE state IN ('conflict','pending') ORDER BY state, attempts DESC,library_id,path,title_id`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var doc ExportDocument
+		if err := rows.Scan(&doc.ID, &doc.Library, &doc.Path, &doc.State, &doc.Message); err != nil {
+			return out, err
+		}
+		doc.State = s.visibleExportState(doc.Library, doc.State)
+		out.Documents = append(out.Documents, doc)
+	}
+	return out, rows.Err()
+}
+
 // A snapshot and its export intent share a row. A new edit replaces the
 // desired XML, never the last acknowledged XML or the in-flight write.
 func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTitleDetail, xml string, observed int64) error {

@@ -68,6 +68,7 @@ function cachePutDetail(id: string, d: StudioTitleDetail) {
 }
 
 export function TitleInspector({
+  active = true,
   titleId,
   libraryName,
   refreshKey = 0,
@@ -78,6 +79,7 @@ export function TitleInspector({
   onSendToRenamer,
   onDirtyChange,
 }: {
+  active?: boolean;
   titleId: string;
   libraryName?: string;
   refreshKey?: number;
@@ -103,6 +105,10 @@ export function TitleInspector({
     writers: "",
   });
   const [dirty, setDirty] = useState(false);
+  const [stale, setStale] = useState(false);
+  const editing = useRef(false);
+  const previewSeq = useRef(0);
+  const [moreActions, setMoreActions] = useState(false);
   const [saving, setSaving] = useState(false);
   const loadAbortRef = useRef<AbortController | null>(null);
   const loadSeqRef = useRef(0);
@@ -116,6 +122,8 @@ export function TitleInspector({
       directors: csvFrom(nfo.directors),
       writers: csvFrom(nfo.writers),
     });
+    setStale(false);
+    editing.current = false;
     setDirty(false);
   };
 
@@ -135,12 +143,15 @@ export function TitleInspector({
 
   // Selective re-scrape / Identify panel
   const [showRescrape, setShowRescrape] = useState(false);
-  const [sections, setSections] = useState<Record<string, boolean>>({
-    metadata: true,
-    cast: true,
-    ratings: true,
-    ids: true,
-    episodes: true,
+  const [sections, setSections] = useState<Record<string, boolean>>(() => {
+    const defaults = { metadata: true, cast: true, ratings: true, ids: true, episodes: true };
+    try {
+      const saved = JSON.parse(localStorage.getItem("studio.refreshFields") || "null");
+      if (saved && Object.keys(defaults).every(key => typeof saved[key] === "boolean")) {
+        return Object.fromEntries(Object.keys(defaults).map(key => [key, saved[key]]));
+      }
+    } catch { /* Storage is optional. */ }
+    return defaults;
   });
   const [rescraping, setRescraping] = useState(false);
   const [rescrapePreview, setRescrapePreview] = useState<StudioRescrapePreviewResult | null>(null);
@@ -188,7 +199,7 @@ export function TitleInspector({
         audioRef.current = null;
       }
     };
-  }, [titleId]);
+  }, [titleId, active]);
 
   const toggleTheme = () => {
     if (!detail) return;
@@ -241,7 +252,7 @@ export function TitleInspector({
       const d = await api<StudioTitleDetail>(q("/api/v1/studio/title", { id: titleId }), {
         signal: ac.signal,
       });
-      if (seq !== loadSeqRef.current) return;
+      if (seq !== loadSeqRef.current || editing.current) return;
       cachePutDetail(titleId, d);
       setDetail(d);
       syncFormState(d.nfo);
@@ -275,32 +286,36 @@ export function TitleInspector({
     };
   }, [titleId]);
 
+  const lastRefresh = useRef(refreshKey);
   useEffect(() => {
-    if (refreshKey > 0) {
+    if (active && !dirty && refreshKey !== lastRefresh.current) {
+      lastRefresh.current = refreshKey;
       void load(true);
     }
-  }, [refreshKey]);
+  }, [refreshKey, active, dirty]);
 
   // Ctrl+S / Cmd+S saves NFO when on Edit NFO tab
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && tab === "nfo" && dirty) {
+      if (active && !saving && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s" && tab === "nfo" && dirty) {
         e.preventDefault();
         void saveNFO();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tab, dirty, form]);
+  }, [active, tab, dirty, saving, form, csvDraft, detail, rescraping, stale]);
 
   const updateField = <K extends keyof StudioNFO>(k: K, v: StudioNFO[K]) => {
     setForm((prev) => (prev ? { ...prev, [k]: v } : prev));
+    editing.current = true;
     setDirty(true);
   };
 
   type CsvKey = "genres" | "studios" | "countries" | "directors" | "writers";
   const updateCsv = (k: CsvKey, raw: string) => {
     setCsvDraft((prev) => ({ ...prev, [k]: raw }));
+    editing.current = true;
     setDirty(true);
   };
   const commitCsv = (k: CsvKey) => {
@@ -308,7 +323,7 @@ export function TitleInspector({
   };
 
   useEffect(() => {
-    if (!detail || (detail.exportState !== "pending" && !detail.seasons?.some(s => s.episodes.some(e => e.exportState === "pending")))) return;
+    if (!active || !detail || (detail.exportState !== "pending" && !detail.seasons?.some(s => s.episodes.some(e => e.exportState === "pending")))) return;
     const id = detail.title.id;
     const timer = window.setTimeout(async () => {
       try {
@@ -322,7 +337,7 @@ export function TitleInspector({
       }
     }, detail.exportError ? 15000 : 3000);
     return () => window.clearTimeout(timer);
-  }, [detail]);
+  }, [detail, active]);
 
   type ExportReview = { id: string; label: string; disk: string; saved: string; fingerprint: string; revision: number };
   const [review, setReview] = useState<ExportReview | null>(null);
@@ -359,7 +374,7 @@ export function TitleInspector({
   };
 
   const saveNFO = async () => {
-    if (!form || !detail) return;
+    if (!form || !detail || saving || rescraping || stale) return;
     const payload: StudioNFO = {
       ...form,
       genres: toCsvList(csvDraft.genres),
@@ -380,7 +395,8 @@ export function TitleInspector({
       toast(updated.exportState === "pending" ? "Metadata saved. NFO export queued." : "Metadata saved", "ok");
       onMutated();
     } catch (e) {
-      toast(`Could not save NFO: ${(e as Error).message}`, "error");
+      if (e instanceof ApiError && e.status === 409) setStale(true);
+      else toast(`Could not save metadata: ${(e as Error).message}`, "error");
     } finally {
       setSaving(false);
     }
@@ -388,12 +404,14 @@ export function TitleInspector({
 
   const loadRescrapePreview = async (nextSections?: Record<string, boolean>, overrideTmdbId?: number) => {
     if (!detail) return;
+    const seq = ++previewSeq.current;
+    setRescrapePreview(null);
     const active = nextSections || sections;
     const picked = Object.entries(active)
       .filter(([k, on]) => on && (k !== "episodes" || detail.title.kind === "tv"))
       .map(([k]) => k);
     if (!picked.length && !overrideTmdbId) {
-      setRescrapePreview(null);
+      setPreviewingRescrape(false);
       setPreviewError("");
       return;
     }
@@ -412,17 +430,18 @@ export function TitleInspector({
             : picked,
         },
       });
-      setRescrapePreview(res);
+      if (seq === previewSeq.current) setRescrapePreview(res);
     } catch (e) {
+      if (seq !== previewSeq.current) return;
       setRescrapePreview(null);
       setPreviewError((e as Error).message);
     } finally {
-      setPreviewingRescrape(false);
+      if (seq === previewSeq.current) setPreviewingRescrape(false);
     }
   };
 
   const runRescrape = async (overrideTmdbId?: number) => {
-    if (!detail) return;
+    if (!detail || dirty || saving) return;
     const picked = Object.entries(sections)
       .filter(([k, on]) => on && (k !== "episodes" || detail.title.kind === "tv"))
       .map(([k]) => k);
@@ -640,7 +659,7 @@ export function TitleInspector({
           <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="truncate font-display text-[17px] font-bold text-ink leading-snug">
+                <h2 title={t.title} className="line-clamp-2 break-words font-display text-[17px] font-bold text-ink leading-snug">
                   {t.title}
                 </h2>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-ink-2 tabular-nums">
@@ -678,13 +697,17 @@ export function TitleInspector({
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
-              {missingCount > 0 && (
-                <Button size="xs" variant="primary" onClick={() => onFillOne(t.id)}>
-                  <Download className="h-3 w-3" />
-                  Fill {missingCount}
-                </Button>
-              )}
-              <Button
+              {tab !== "nfo" && <Button size="xs" variant="primary" onClick={() => setTab("nfo")}>
+                {dirty ? "Resume draft" : "Edit metadata"}
+              </Button>}
+              <Button size="xs" aria-expanded={moreActions} onClick={() => {
+                setMoreActions(!moreActions);
+                setSearchOpen(false);
+                setShowRescrape(false);
+              }}>More actions</Button>
+              {moreActions && <div className="flex w-full flex-wrap gap-1.5">
+              {dirty && <p className="w-full text-xs text-warn">Save or revert your draft before changing this title.</p>}
+              <Button disabled={dirty || saving}
                 size="xs"
                 variant="secondary"
                 onClick={() => {
@@ -700,9 +723,9 @@ export function TitleInspector({
                 }}
               >
                 <Sparkles className="h-3 w-3 text-accent" />
-                Re-scrape
+                Refresh from TMDb
               </Button>
-              <Button
+              <Button disabled={dirty || saving}
                 size="xs"
                 variant="secondary"
                 onClick={() => {
@@ -711,12 +734,12 @@ export function TitleInspector({
                 }}
               >
                 <Search className="h-3 w-3" />
-                Identify
+                Change match
               </Button>
-              <Button size="xs" variant="secondary" onClick={() => onSendToRenamer([t.id])}>
+              <Button disabled={dirty || saving} size="xs" variant="secondary" onClick={() => onSendToRenamer([t.id])}>
                 Rename
               </Button>
-              <Button
+              <Button disabled={dirty || saving}
                 size="xs"
                 variant="ghost"
                 onClick={() => {
@@ -728,6 +751,7 @@ export function TitleInspector({
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </Button>
+              </div>}
               {(tmdbLink || imdbLink) && (
                 <div className="ml-auto flex items-center gap-2 text-[12.5px] text-ink-3">
                   {tmdbLink && (
@@ -760,8 +784,9 @@ export function TitleInspector({
         {showRescrape && (
           <div className="border-t border-line bg-surface flex flex-col">
             <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <span className="font-medium text-ink-2">Refresh from TMDb:</span>
+              <details className="w-full text-xs text-ink-2">
+                <summary>Fine-tune fields · {Object.entries(sections).filter(([key, enabled]) => enabled && (key !== "episodes" || t.kind === "tv")).map(([key]) => key === "ids" ? "IDs" : key).join(", ") || "none selected"}</summary>
+                <div className="flex flex-wrap gap-3">
                 {(t.kind === "tv"
                   ? (["metadata", "episodes", "cast", "ratings", "ids"] as const)
                   : (["metadata", "cast", "ratings", "ids"] as const)
@@ -773,6 +798,7 @@ export function TitleInspector({
                       onChange={(e) => {
                         const next = { ...sections, [sec]: e.target.checked };
                         setSections(next);
+                        try { localStorage.setItem("studio.refreshFields", JSON.stringify(next)); } catch { /* Session only. */ }
                         void loadRescrapePreview(next);
                       }}
                       className="accent-accent rounded"
@@ -780,7 +806,8 @@ export function TitleInspector({
                     <span className="capitalize">{sec}</span>
                   </label>
                 ))}
-              </div>
+                </div>
+              </details>
               <div className="flex items-center gap-1.5">
                 <Button
                   size="xs"
@@ -796,7 +823,7 @@ export function TitleInspector({
                   size="xs"
                   variant="primary"
                   loading={rescraping}
-                  disabled={previewingRescrape || (rescrapePreview !== null && rescrapePreview.totalChanges === 0)}
+                  disabled={dirty || previewingRescrape || !rescrapePreview?.totalChanges}
                   onClick={() => void runRescrape()}
                 >
                   {rescrapePreview
@@ -824,7 +851,7 @@ export function TitleInspector({
               {previewingRescrape ? (
                 <div className="flex items-center gap-2 text-ink-3 py-1">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
-                  Comparing local NFO files against TMDb…
+                  Comparing saved metadata with TMDb…
                 </div>
               ) : previewError ? (
                 <div className="flex items-center gap-2 text-danger py-1">
@@ -946,7 +973,7 @@ export function TitleInspector({
                     key={`${c.kind}:${c.id}`}
                     type="button"
                     disabled={rescraping}
-                    onClick={() => runRescrape(c.id)}
+                    onClick={() => { if (window.confirm("Change the match and replace existing metadata with this title?")) void runRescrape(c.id); }}
                     className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left hover:bg-surface-2 transition-colors cursor-pointer"
                   >
                     <div className="h-10 w-7 shrink-0 overflow-hidden rounded bg-surface">
@@ -967,11 +994,16 @@ export function TitleInspector({
         )}
 
         {/* Inspector tabs */}
-        <div className="flex items-center gap-1 border-t border-line px-3 pt-1">
+        {detail.exportState && detail.exportState !== "synced" && tab !== "nfo" && (
+          <button className="w-full px-4 py-2 text-left text-xs text-warn" onClick={() => setTab("nfo")}>
+            {detail.exportState === "conflict" ? "NFO conflict · Review changes" : detail.exportState === "paused" ? "NFO exports paused" : detail.exportError ? "NFO export will retry · Details" : "NFO export pending"}
+          </button>
+        )}
+        <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap border-t border-line px-3 pt-1">
           {(
             [
               ["overview", "Overview"],
-              ["nfo", dirty ? "NFO •" : "NFO"],
+              ["nfo", dirty ? "Metadata •" : "Metadata"],
               ["artwork", "Artwork"],
               ["files", t.kind === "tv" ? `Episodes (${t.episodeCount || 0})` : `Files (${files.length})`],
             ] as Array<[InspectorTab, string]>
@@ -1097,10 +1129,10 @@ export function TitleInspector({
                 >
                   <span className="flex items-center gap-2 min-w-0">
                     <span className={cx("h-2 w-2 shrink-0 rounded-full", detail.hasNfo ? "bg-ok" : "bg-warn")} />
-                    <span className="font-medium text-ink">NFO Metadata</span>
+                    <span className="font-medium text-ink">NFO file</span>
                   </span>
                   <span className="truncate text-[12.5px] text-ink-3">
-                    {detail.hasNfo ? "Present · Edit →" : "Missing"}
+                    {detail.exportState === "conflict" ? "Review conflict" : detail.exportState === "paused" ? "Export paused" : detail.exportState === "pending" ? "Pending" : detail.hasNfo ? "Present · Edit metadata →" : "Missing"}
                   </span>
                 </button>
 
@@ -1403,18 +1435,18 @@ export function TitleInspector({
 
         {tab === "nfo" && (
           <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
+            <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface px-3 py-2">
               <div className="min-w-0">
                 <div className="text-xs font-medium text-ink flex items-center gap-1.5">
                   <FileCode2 className="h-3.5 w-3.5 text-accent" />
-                  Metadata and NFO export
+                  {dirty ? "Unsaved changes" : "Saved in popcornd"}
                 </div>
                 <div className="truncate font-mono text-[11.5px] text-ink-3" title={detail.nfoPath}>
                   {detail.nfoPath}
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                {dirty && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {dirty && !stale && (
                   <Button
                     size="xs"
                     variant="ghost"
@@ -1428,13 +1460,29 @@ export function TitleInspector({
                 {detail.exportState === "conflict" && <Button size="xs" disabled={dirty || saving} onClick={() => void reviewExport()}>Review NFO conflict</Button>}
                 {detail.exportState === "paused" && <span role="status">Saved in popcornd. NFO exports paused.</span>}
                 {detail.exportState === "pending" && <span role="status">{detail.exportError ? "NFO export will retry" : "NFO export pending"}</span>}
-                <Button size="sm" variant="primary" loading={saving} disabled={!dirty && detail.hasNfo} onClick={saveNFO}>
+                <Button size="sm" variant="primary" loading={saving} disabled={stale || rescraping || (!dirty && detail.hasNfo)} onClick={saveNFO}>
                   <Save className="h-3.5 w-3.5" />
                   Save metadata
                 </Button>
               </div>
             </div>
 
+            {stale && <div role="alert" className="space-y-2 rounded-md border border-warn/40 p-3 text-xs text-warn">
+              <p>This title changed elsewhere. Your draft is still here. Copy any edits you want to keep before reloading.</p>
+              <Button size="xs" onClick={async () => {
+                if (!window.confirm("Discard your draft and load the latest metadata?")) return;
+                setSaving(true);
+                try {
+                  const next = await api<StudioTitleDetail>(q("/api/v1/studio/title", { id: titleId }));
+                  cachePutDetail(titleId, next);
+                  setDetail(next);
+                  syncFormState(next.nfo);
+                } catch (e) {
+                  toast((e as Error).message, "error");
+                } finally { setSaving(false); }
+              }} disabled={saving}>Discard draft and reload</Button>
+            </div>}
+            {detail.exportError && <p role="status" className="break-words text-xs text-warn">{detail.exportError}</p>}
             {review && (
               <section className="rounded-lg border border-line bg-surface p-3 text-xs">
                 <p role="alert">Export paused for {review.label}. Choose which version to keep. This replaces the other version.</p>
@@ -1451,6 +1499,7 @@ export function TitleInspector({
                 </div>
               </section>
             )}
+            <fieldset disabled={saving || rescraping} className="flex min-w-0 flex-col gap-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <Field label="Title">
                 <input
@@ -1593,7 +1642,9 @@ export function TitleInspector({
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5 pt-1 border-t border-line">
+            <details className="border-t border-line pt-3 text-xs text-ink-2">
+              <summary>Provider identifiers</summary>
+              <div className="grid grid-cols-3 gap-2.5">
               <Field label="TMDb ID">
                 <input
                   value={form.tmdbId}
@@ -1618,7 +1669,9 @@ export function TitleInspector({
                   />
                 </Field>
               )}
-            </div>
+              </div>
+            </details>
+            </fieldset>
           </div>
         )}
 

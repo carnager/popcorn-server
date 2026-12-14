@@ -166,6 +166,8 @@ func TestV1IndependentClient(t *testing.T) {
 		}
 		return events, topics
 	}
+	do("GET", "studio/exports", admin.Token, "", 200)
+	do("GET", "studio/exports", read.Token, "", 403)
 	do("GET", "inbox/jobs", admin.Token, "", 200)
 	do("GET", "inbox/jobs", read.Token, "", 403)
 	do("GET", "acquisition/wanted", admin.Token, "", 200)

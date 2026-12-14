@@ -110,6 +110,8 @@ func (s apiSchemas) response(op v1Operation) obj {
 		model = organizer.StudioTitleDetail{}
 	case "/studio/title/rescrape/preview":
 		model = organizer.StudioRescrapePreviewResult{}
+	case "/studio/exports":
+		model = organizer.ExportQueue{}
 	case "/studio/title/export":
 		model = organizer.StudioTitleDetail{}
 		if op.method == "GET" {

@@ -110,6 +110,12 @@ still poll scan status.
 
 ## Reviewing an export conflict
 
+Open **Activity → NFO synchronization** in Studio or use
+`GET /api/v1/studio/exports` with an administrator session. The response
+lists paused library IDs in `paused` and outstanding files in `documents`.
+Each file includes an ID, library, path, state and optional error message.
+The queue reads from SQLite. It does not check the media folders.
+
 With a Studio admin session, request `GET /api/v1/studio/title/export?id=m:7`
 to read the current file. Display `disk` and `saved` as text, then POST to
 the same URL with the returned `revision`, `fingerprint` and a `choice` of

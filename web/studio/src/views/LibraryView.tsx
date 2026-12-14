@@ -114,6 +114,7 @@ const SORTED_ROW_MODEL = getSortedRowModel<StudioTitle>();
 const ESTIMATE_ROW_SIZE = () => 36;
 
 export function LibraryView({
+  active, onDraftChange, onFocusConsumed,
   catalog,
   loading,
   externalSelectedId,
@@ -125,6 +126,9 @@ export function LibraryView({
   onBatchRescrape,
   onSendToRenamer,
 }: {
+  active: boolean;
+  onDraftChange: (dirty: boolean) => void;
+  onFocusConsumed: () => void;
   catalog: StudioCatalog | null;
   loading: boolean;
   externalSelectedId?: string;
@@ -144,6 +148,10 @@ export function LibraryView({
   const [sorting, setSorting] = useState<SortingState>([{ id: "title", desc: false }]);
   const [selectedId, setSelectedId] = useState<string>("");
   const [inspectorDirty, setInspectorDirty] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
+  const [wideList, setWideList] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  useEffect(() => onDraftChange(inspectorDirty), [inspectorDirty, onDraftChange]);
   const [checked, setChecked] = useState<Set<string>>(() => new Set());
   const [batchBusy, setBatchBusy] = useState(false);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
@@ -151,6 +159,8 @@ export function LibraryView({
   const [batchDeleting, setBatchDeleting] = useState(false);
 
   const selectTitle = (nextId: string) => {
+    setWideList(false);
+    setInspecting(true);
     if (nextId === selectedId) return;
     if (inspectorDirty && !window.confirm("You have unsaved NFO edits. Discard changes and switch title?")) {
       return;
@@ -494,6 +504,10 @@ export function LibraryView({
   // Sync external selection when jumping from Health -> Library
   useEffect(() => {
     if (externalSelectedId) {
+      onFocusConsumed();
+      if (inspectorDirty && selectedId !== externalSelectedId && !window.confirm("Discard your draft and inspect another title?")) return;
+      setInspecting(true);
+      setWideList(false);
       setSelectedId(externalSelectedId);
       setKindFilter("all");
       setLibFilter("all");
@@ -504,7 +518,7 @@ export function LibraryView({
 
   // Follow renamed TV show folder IDs once the rescan adds the new path to the catalog
   useEffect(() => {
-    if (!idRemap || !selectedId) return;
+    if (inspectorDirty || !idRemap || !selectedId) return;
     const nextId = idRemap[selectedId];
     if (!nextId) return;
     if (allTitles.some((t) => t.id === nextId)) {
@@ -518,18 +532,24 @@ export function LibraryView({
       });
       onConsumeIdRemap?.(selectedId);
     }
-  }, [idRemap, selectedId, allTitles, onConsumeIdRemap]);
+  }, [idRemap, selectedId, allTitles, onConsumeIdRemap, inspectorDirty]);
 
-  // Select first item automatically once catalog loads
+  const visibleIds = useMemo(() => new Set(filtered.map(t => t.id)), [filtered]);
   useEffect(() => {
-    if (!selectedId && rows.length > 0) {
-      setSelectedId(rows[0].original.id);
-    }
-  }, [rows.length, selectedId]);
+    if (externalSelectedId || !active || idRemap?.[selectedId]) return;
+    if (!inspectorDirty && !visibleIds.has(selectedId)) setSelectedId(rows[0]?.original.id || "");
+    setChecked(prev => {
+      const next = new Set([...prev].filter(id => visibleIds.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [visibleIds, rows, selectedId, inspectorDirty, externalSelectedId, active, idRemap]);
 
   // Keyboard navigation: / search, j/k or Down/Up move selection, Space check, Esc clear
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!active || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey ||
+          document.querySelector('[role="dialog"]') ||
+          document.activeElement?.closest('button,a,summary,[contenteditable=true]')) return;
       const tag = (document.activeElement?.tagName || "").toUpperCase();
       const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
       if (e.key === "/" && !typing) {
@@ -554,7 +574,7 @@ export function LibraryView({
           selectTitle(rows[prev].original.id);
           virtualizer.scrollToIndex(prev, { align: "auto" });
         }
-      } else if (e.key === " " && selectedId) {
+      } else if (e.key === " " && visibleIds.has(selectedId)) {
         e.preventDefault();
         toggleCheck(selectedId);
       } else if (e.key === "Escape") {
@@ -566,12 +586,13 @@ export function LibraryView({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rows, selectedId, checked, search, virtualizer, batchDeleteOpen, batchDeleting]);
+  }, [rows, selectedId, checked, search, virtualizer, batchDeleteOpen, batchDeleting, active, inspectorDirty, visibleIds]);
 
   const checkedTitles = useMemo(
-    () => allTitles.filter((t) => checked.has(t.id)),
-    [allTitles, checked],
+    () => filtered.filter((t) => checked.has(t.id)),
+    [filtered, checked],
   );
+  const draftSelected = inspectorDirty && checked.has(selectedId);
   const checkedTotalBytes = useMemo(
     () => checkedTitles.reduce((acc, t) => acc + (t.sizeBytes || 0), 0),
     [checkedTitles],
@@ -633,8 +654,9 @@ export function LibraryView({
   };
 
   const batchRescrape = async (sections: string[]) => {
-    const ids = Array.from(checked);
+    const ids = checkedTitles.map(t => t.id);
     if (!ids.length) return;
+    if (!window.confirm(`Refresh ${sections.join(", ")} for ${ids.length} selected titles? Existing values may be replaced.`)) return;
     setBatchBusy(true);
     try {
       await onBatchRescrape(ids, sections);
@@ -693,6 +715,7 @@ export function LibraryView({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search library"
               placeholder={`Search ${filtered.length.toLocaleString()} titles, genres, IDs, folders…`}
               className="h-7 w-full rounded-md border border-line-strong bg-surface pl-8 pr-7 text-xs text-ink placeholder:text-ink-3 outline-none focus:border-accent"
             />
@@ -700,6 +723,7 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={() => setSearch("")}
+                aria-label="Clear search"
                 className="absolute right-2 text-ink-3 hover:text-ink cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
@@ -712,15 +736,26 @@ export function LibraryView({
           </label>
 
           <div className="ml-auto flex items-center gap-1.5">
-            <Button size="sm" variant="secondary" onClick={() => onReload(true)} loading={loading}>
+            {wideList && <Button size="sm" onClick={() => setWideList(false)}>Show inspector</Button>}
+            <Button size="sm" variant="ghost" onClick={() => setToolsOpen(!toolsOpen)} aria-expanded={toolsOpen}>More options</Button>
+            <Button size="sm" variant="secondary" onClick={() => onReload()} loading={loading}>
               <RefreshCw className="h-3.5 w-3.5" />
               Refresh
             </Button>
           </div>
         </div>
 
+        {toolsOpen && <div className="flex flex-wrap items-center gap-3 text-xs text-ink-2">
+          <Button size="xs" className="hidden min-[860px]:inline-flex" onClick={() => setWideList(!wideList)}>
+            {wideList ? "Show inspector" : "Expand table"}
+          </Button>
+          <Button size="xs" onClick={() => onReload(true)} loading={loading}>Check files on storage</Button>
+          <span>Reads media folders and may take longer on a NAS.</span>
+          <span>Shortcuts · / Search · ↑ ↓ Browse · Space Select · Esc Clear</span>
+        </div>}
+        {inspectorDirty && !visibleIds.has(selectedId) && <div role="status" className="text-xs text-warn">Your draft is outside the results. Save or revert it before switching titles.</div>}
         {/* Facet filter pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto [&>*]:shrink-0">
           <Pill active={facet === "all"} count={counts.total} onClick={() => setFacet("all")}>
             All
           </Pill>
@@ -790,19 +825,20 @@ export function LibraryView({
         </div>
 
         {/* Multi-select batch bar */}
-        {checked.size > 0 && (
+        {checkedTitles.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-md border border-accent/35 bg-accent-soft px-3 py-1.5 text-xs">
-            <strong className="text-accent tabular-nums">{checked.size} selected</strong>
+            <strong className="text-accent tabular-nums">{checkedTitles.length} selected</strong>
+            {draftSelected && <span className="text-warn">Save or revert the selected draft to continue.</span>}
             <div className="h-3.5 w-px bg-accent/30" />
-            <Button
+            <Button disabled={draftSelected}
               size="xs"
               variant="primary"
-              onClick={() => onFillTitles(Array.from(checked))}
+              onClick={() => onFillTitles(checkedTitles.map(t => t.id))}
             >
               <Download className="h-3 w-3" />
               Fill missing
             </Button>
-            <Button
+            <Button disabled={draftSelected}
               size="xs"
               variant="secondary"
               loading={batchBusy}
@@ -811,7 +847,7 @@ export function LibraryView({
               <Sparkles className="h-3 w-3" />
               Refresh cast
             </Button>
-            <Button
+            <Button disabled={draftSelected}
               size="xs"
               variant="secondary"
               loading={batchBusy}
@@ -819,16 +855,16 @@ export function LibraryView({
             >
               Full re-scrape
             </Button>
-            <Button
+            <Button disabled={draftSelected}
               size="xs"
               variant="secondary"
-              onClick={() => onSendToRenamer(Array.from(checked))}
+              onClick={() => onSendToRenamer(checkedTitles.map(t => t.id))}
             >
               <FolderEdit className="h-3 w-3" />
               Rename selected
             </Button>
             <div className="ml-auto flex items-center gap-1.5">
-              <button
+              <button disabled={draftSelected}
                 type="button"
                 onClick={() => {
                   setBatchDeletePermanent(false);
@@ -851,15 +887,15 @@ export function LibraryView({
       {/* Main master-detail split */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left: Virtualized Table */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden border-r border-line">
+        <div className="studio-table flex min-w-0 flex-1 flex-col overflow-hidden border-r border-line">
           {/* Table header */}
           <div className="shrink-0 border-b border-line bg-rail px-3">
             {table.getHeaderGroups().map((hg) => (
               <div
                 key={hg.id}
-                className="grid items-center gap-2 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
+                className="studio-row grid items-center gap-2 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
                 style={{
-                  gridTemplateColumns: "28px minmax(170px,1fr) 108px 52px 54px 92px 72px 264px",
+                  gridTemplateColumns: "var(--studio-columns)",
                 }}
               >
                 {hg.headers.map((h) => {
@@ -868,6 +904,14 @@ export function LibraryView({
                   return (
                     <div
                       key={h.id}
+                      role={canSort ? "button" : undefined}
+                      tabIndex={canSort ? 0 : undefined}
+                      onKeyDown={e => {
+                        if (canSort && (e.key === "Enter" || e.key === " ")) {
+                          e.preventDefault();
+                          h.column.getToggleSortingHandler()?.(e);
+                        }
+                      }}
                       onClick={canSort ? h.column.getToggleSortingHandler() : undefined}
                       className={cx(
                         "flex items-center gap-1",
@@ -924,6 +968,10 @@ export function LibraryView({
                   return (
                     <div
                       key={row.id}
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && e.key === "Enter") selectTitle(t.id);
+                      }}
                       onClick={() => selectTitle(t.id)}
                       style={{
                         position: "absolute",
@@ -932,10 +980,10 @@ export function LibraryView({
                         width: "100%",
                         height: `${vRow.size}px`,
                         transform: `translateY(${vRow.start}px)`,
-                        gridTemplateColumns: "28px minmax(170px,1fr) 108px 52px 54px 92px 72px 264px",
+                        gridTemplateColumns: "var(--studio-columns)",
                       }}
                       className={cx(
-                        "grid items-center gap-2 border-b border-line/60 px-3 cursor-pointer transition-colors",
+                        "studio-row grid items-center gap-2 border-b border-line/60 px-3 cursor-pointer transition-colors",
                         active
                           ? "bg-accent-soft/80 shadow-[inset_2px_0_0_0_var(--color-accent)]"
                           : isChecked
@@ -957,9 +1005,12 @@ export function LibraryView({
         </div>
 
         {/* Right: Title Inspector */}
-        <div className="w-[480px] xl:w-[560px] shrink-0 overflow-hidden">
+        <div data-wide={wideList} className="studio-inspector flex w-[46%] max-w-[600px] min-w-[440px] shrink-0 flex-col overflow-hidden" data-open={inspecting && !!selectedId}>
+          <button type="button" className="studio-back" onClick={() => setInspecting(false)}>← Back to results</button>
           {selectedId ? (
             <TitleInspector
+              key={selectedId}
+              active={active}
               titleId={selectedId}
               refreshKey={refreshKey}
               libraryName={(() => {
@@ -988,7 +1039,7 @@ export function LibraryView({
               onDirtyChange={setInspectorDirty}
             />
           ) : (
-            <EmptyBox title="Select a title" subtitle="Inspect metadata, edit its NFO, or swap artwork." />
+            <EmptyBox title="Select a title" subtitle="View details, edit metadata or change artwork." />
           )}
         </div>
       </div>

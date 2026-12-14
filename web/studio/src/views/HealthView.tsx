@@ -469,7 +469,7 @@ export function HealthView({
           {rows.length > 0 && (
             <div
               className="shrink-0 grid items-center gap-3 border-b border-line bg-panel px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
-              style={{ gridTemplateColumns: "minmax(200px,1.2fr) 64px minmax(220px,2fr) 144px" }}
+              data-layout="health" style={{ gridTemplateColumns: "minmax(200px,1.2fr) 64px minmax(220px,2fr) 144px" }}
             >
               <div>Title</div>
               <div>Year</div>
@@ -518,7 +518,7 @@ export function HealthView({
               rows.map((t: UpkeepTitle) => (
                 <div
                   key={t.id}
-                  style={{ gridTemplateColumns: "minmax(200px,1.2fr) 64px minmax(220px,2fr) 144px" }}
+                  data-layout="health" style={{ gridTemplateColumns: "minmax(200px,1.2fr) 64px minmax(220px,2fr) 144px" }}
                   className="grid items-center gap-3 px-4 py-2 hover:bg-surface/70 transition-colors"
                 >
                   <button
@@ -690,7 +690,7 @@ export function HealthView({
           {hygiene && hygieneRows.length > 0 && (
             <div
               className="shrink-0 grid items-center gap-3 border-b border-line bg-panel px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
-              style={{ gridTemplateColumns: "minmax(180px,1fr) minmax(220px,1.5fr) minmax(200px,1fr)" }}
+              data-layout="health" style={{ gridTemplateColumns: "minmax(180px,1fr) minmax(220px,1.5fr) minmax(200px,1fr)" }}
             >
               <div>Title</div>
               <div>Path</div>
@@ -725,7 +725,7 @@ export function HealthView({
                 {hygieneRows.slice(0, 500).map((it, i) => (
                   <div
                     key={`${it.relPath}-${i}`}
-                    style={{ gridTemplateColumns: "minmax(180px,1fr) minmax(220px,1.5fr) minmax(200px,1fr)" }}
+                    data-layout="health" style={{ gridTemplateColumns: "minmax(180px,1fr) minmax(220px,1.5fr) minmax(200px,1fr)" }}
                     className="grid items-center gap-3 px-4 py-2 text-[12.5px] hover:bg-surface/70"
                   >
                     <div className="truncate font-medium text-ink">{it.title}</div>

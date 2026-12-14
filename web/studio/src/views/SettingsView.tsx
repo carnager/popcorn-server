@@ -104,10 +104,31 @@ export function SettingsView({
   onLibrariesChanged: () => void;
 }) {
   const { toast } = useToast();
-  const [section, setSection] = useState<SettingsSection>(initialSection || "libraries");
+  const keywords: Record<SettingsSection, string> = {
+    libraries: "folders paths nfo metadata language pause exports portraits actors",
+    integrations: "tmdb tvdb trakt omdb fanart credentials keys",
+    acquisition: "popcorn-fetch requests downloads webhook token bridge",
+    transcode: "ffmpeg subtitles hardware playback youtube cookies yt-dlp",
+    scanner: "scan interval schedule automatic detection",
+    users: "permissions access password accounts admin",
+    apps: "apk android tv phone updates versions",
+  };
+  const readSection = (): SettingsSection => {
+    const value = new URLSearchParams(location.search).get("section") as SettingsSection;
+    return Object.hasOwn(keywords, value) ? value : "libraries";
+  };
+  const [section, setSection] = useState<SettingsSection>(initialSection || readSection);
+  const [query, setQuery] = useState("");
   useEffect(() => {
-    if (initialSection) setSection(initialSection);
-  }, [initialSection]);
+    const restore = () => { setSection(readSection()); setQuery(""); };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  const chooseSection = (next: SettingsSection) => {
+    setSection(next);
+    setQuery("");
+    if (next !== readSection()) history.pushState(null, "", "/studio/settings?section=" + next);
+  };
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [libsResp, setLibsResp] = useState<AdminLibrariesResponse | null>(null);
   const [users, setUsers] = useState<User[]>([]);
@@ -141,23 +162,28 @@ export function SettingsView({
   const sections: Array<{ id: SettingsSection; label: string; icon: React.ReactNode }> = [
     { id: "libraries", label: "Libraries", icon: <HardDrive className="h-3.5 w-3.5" /> },
     { id: "integrations", label: "Integrations", icon: <KeyRound className="h-3.5 w-3.5" /> },
-    { id: "acquisition", label: "Acquisition Bridge", icon: <Link2 className="h-3.5 w-3.5" /> },
+    { id: "acquisition", label: "Acquisition", icon: <Link2 className="h-3.5 w-3.5" /> },
     { id: "transcode", label: "Transcoding & Tools", icon: <Cpu className="h-3.5 w-3.5" /> },
     { id: "scanner", label: "Scanner", icon: <RefreshCw className="h-3.5 w-3.5" /> },
     { id: "users", label: "Users & Access", icon: <Users className="h-3.5 w-3.5" /> },
     { id: "apps", label: "App Builds", icon: <Smartphone className="h-3.5 w-3.5" /> },
   ];
 
+  const matches = sections.filter(s => (s.label + " " + keywords[s.id]).toLowerCase().includes(query.trim().toLowerCase()));
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Top workstation sub-nav bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-panel px-4 py-2.5 shrink-0">
+        <input type="search" aria-label="Find settings" placeholder="Find settings…" value={query} onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => { if (e.key === "Enter" && matches.length === 1) chooseSection(matches[0].id); }}
+          className="h-8 w-40 rounded-md border border-line bg-surface px-2 text-xs" />
+        {!matches.length && <span role="status" className="text-xs text-ink-2">No matching section</span>}
         <div className="inline-flex flex-wrap rounded-md border border-line bg-surface p-0.5">
-          {sections.map((s) => (
+          {matches.map((s) => (
             <button
               key={s.id}
               type="button"
-              onClick={() => setSection(s.id)}
+              onClick={() => chooseSection(s.id)}
               className={cx(
                 "inline-flex items-center gap-1.5 h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer whitespace-nowrap",
                 section === s.id ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
@@ -367,10 +393,10 @@ function LibrariesPanel({
 
   const removeLibrary = async (lib: AdminLibrary) => {
     const ok = window.confirm(
-      `Remove library "${lib.name}" from Popcorn?\n\nYour media files on disk are NEVER deleted.`,
+      `Remove library "${lib.name}" from popcornd?\n\nYour media files on disk are NEVER deleted.`,
     );
     if (!ok) return;
-    const purge = lib.itemCount > 0 && window.confirm(`Also remove its ${lib.itemCount.toLocaleString()} indexed entries from Popcorn's database?`);
+    const purge = lib.itemCount > 0 && window.confirm(`Also remove its ${lib.itemCount.toLocaleString()} indexed entries from the popcornd database?`);
     setSaving(true);
     try {
       const next = await api<AdminLibrariesResponse>(
@@ -431,7 +457,7 @@ function LibrariesPanel({
       <div className="rounded-lg border border-line bg-surface overflow-hidden">
         {libs.length > 0 && (
           <div
-            className="hidden md:grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
+            className="hidden xl:grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
             style={{ gridTemplateColumns: "minmax(150px,1.1fr) 88px minmax(180px,1.6fr) 76px 90px 168px" }}
           >
             <div>Library</div>
@@ -500,7 +526,7 @@ function LibrariesPanel({
                     </div>
                   ) : (
                     <div
-                      className="grid grid-cols-1 md:grid-cols-[minmax(150px,1.1fr)_88px_minmax(180px,1.6fr)_76px_90px_168px] items-center gap-2 md:gap-3"
+                      className="grid grid-cols-1 xl:grid-cols-[minmax(150px,1.1fr)_88px_minmax(180px,1.6fr)_76px_90px_168px] items-center gap-2 md:gap-3"
                     >
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-[13px] text-ink">{lib.name}</div>
@@ -2164,7 +2190,7 @@ function UsersPanel({
                       : !traktStatus.configured
                         ? "Trakt is not configured on this server."
                         : !traktStatus.connected
-                          ? "Not linked — users link their own account in Popcorn Settings → Trakt."
+                          ? "Not linked — users link their own account in Cinnamon Settings → Trakt."
                           : `Linked${traktStatus.expiresAt ? ` · valid until ${new Date(traktStatus.expiresAt).toLocaleDateString()}` : ""}`}
                   </div>
                 </div>
@@ -2203,7 +2229,7 @@ function AppsPanel({
       <div>
         <h2 className="font-display text-base font-bold text-ink">Android App Builds</h2>
         <p className="text-xs text-ink-3">
-          Uploaded APKs are stored in SQLite and served directly to Popcorn Android TV & Companion devices without touching config.toml.
+          Uploaded APKs are stored in SQLite and served directly to Cinnamon Android TV & Companion devices without touching config.toml.
         </p>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2424,9 +2450,9 @@ function AcquisitionPanel({ users }: { users: User[] }) {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <h2 className="text-sm font-semibold text-ink">External Acquisition Bridge</h2>
+        <h2 className="text-sm font-semibold text-ink">Acquisition</h2>
         <p className="mt-0.5 text-xs text-ink-3">
-          Connect an external grabber service (zero .NET required) to fulfill approved user requests and monitored TV shows into Popcorn's Inbox.
+          Connect popcorn-fetch or another service to deliver approved requests and monitored shows to the Inbox.
         </p>
       </div>
 
@@ -2444,7 +2470,7 @@ function AcquisitionPanel({ users }: { users: User[] }) {
               className={cx(inputCls, "font-mono")}
             />
             <span className="text-[11.5px] text-ink-3">
-              Popcorn POSTs <code className="font-mono">request.approved</code> and{" "}
+              popcornd sends <code className="font-mono">request.approved</code> and{" "}
               <code className="font-mono">show.monitored</code> events here with the shared Bearer token.
             </span>
             <div className="mt-1 flex items-center gap-2">
@@ -2594,7 +2620,7 @@ function AcquisitionPanel({ users }: { users: User[] }) {
               <span className="text-accent font-semibold mr-2">POST</span>/api/acquisition/arrived
             </div>
             <div className="font-sans text-ink-3">
-              Notify Popcorn when copied into Inbox: <code className="font-mono">{`{ path, requestId, kind, tmdbId, libraryId, autoImport }`}</code>.
+              Notify popcornd when copied into Inbox: <code className="font-mono">{`{ path, requestId, kind, tmdbId, libraryId, autoImport }`}</code>.
             </div>
           </div>
         </div>
