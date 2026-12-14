@@ -101,6 +101,10 @@ CREATE TABLE IF NOT EXISTS library_events(
  id INTEGER PRIMARY KEY AUTOINCREMENT, library_id TEXT NOT NULL, topic TEXT NOT NULL,
  resource TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS studio_inventory_queue (
+ item_id INTEGER PRIMARY KEY REFERENCES media_items(id) ON DELETE CASCADE ON UPDATE CASCADE,
+ generation INTEGER NOT NULL DEFAULT 1,due INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS studio_metadata (
  title_id TEXT PRIMARY KEY, library_id TEXT NOT NULL, media_path TEXT NOT NULL,
  path TEXT NOT NULL, detail BLOB NOT NULL, xml TEXT NOT NULL, base_xml TEXT NOT NULL,
@@ -526,6 +530,13 @@ CREATE TABLE IF NOT EXISTS monitored_shows (
 	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TRIGGER IF NOT EXISTS inventory_new AFTER INSERT ON media_items BEGIN
+ INSERT OR IGNORE INTO studio_inventory_queue(item_id) VALUES(new.id);
+END;
+CREATE TRIGGER IF NOT EXISTS inventory_updated AFTER UPDATE OF path,nfo_mtime_unix,poster_mtime_unix,backdrop_mtime_unix ON media_items BEGIN
+ INSERT INTO studio_inventory_queue(item_id) VALUES(new.id)
+ ON CONFLICT(item_id) DO UPDATE SET generation=generation+1,due=0;
+END;
 CREATE TRIGGER IF NOT EXISTS event_added AFTER INSERT ON media_items BEGIN
  INSERT INTO library_events(library_id,topic,resource) VALUES(new.library_id,'library.item.added',new.id);
 END;
@@ -573,6 +584,8 @@ CREATE INDEX IF NOT EXISTS idx_app_updates_updated ON app_updates(updated_at);`)
 		`CREATE INDEX IF NOT EXISTS idx_shows_tmdb ON media_shows(tmdb_id, library_id, show_title)`,
 		`CREATE INDEX IF NOT EXISTS idx_episode_inventory ON media_items(show_title COLLATE NOCASE, library_id, season_number, episode_number) WHERE kind='episode'`,
 		`ALTER TABLE media_items ADD COLUMN source_ratings TEXT`,
+		`ALTER TABLE studio_metadata ADD COLUMN summary BLOB`,
+		`CREATE INDEX IF NOT EXISTS idx_studio_inventory_due ON studio_inventory_queue(due)`,
 		`ALTER TABLE media_items ADD COLUMN original_title TEXT`,
 		`ALTER TABLE media_items ADD COLUMN imdb_id TEXT`,
 		`ALTER TABLE media_items ADD COLUMN tmdb_id TEXT`,

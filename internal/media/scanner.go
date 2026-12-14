@@ -151,7 +151,7 @@ func (s *Scanner) scanPaths(ctx context.Context, lib config.Library, paths []str
 		})
 	}()
 	s.log.Info("incremental scan started", "library", lib.ID, "paths", len(paths))
-	snapshot, err := s.store.ScopedSnapshot(ctx,lib.ID,paths)
+	snapshot, err := s.store.ScopedSnapshot(ctx, lib.ID, paths)
 	if err != nil {
 		return err
 	}
@@ -658,6 +658,19 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) (retErr e
 	}
 	if err == nil {
 		err = s.store.BackfillSidecars(ctx, lib.ID, s.log)
+	}
+	if err == nil {
+		const inventoryVersion = "studio-inventory-v1"
+		var due bool
+		due, err = s.store.MetadataBackfillNeeded(ctx, lib.ID, inventoryVersion)
+		if err == nil && due {
+			_, err = s.store.DB().ExecContext(ctx, `INSERT OR IGNORE INTO studio_inventory_queue(item_id)
+ SELECT min(id) FROM media_items WHERE library_id=? AND kind='episode' GROUP BY show_title
+ UNION ALL SELECT id FROM media_items WHERE library_id=? AND kind='movie'`, lib.ID, lib.ID)
+			if err == nil {
+				err = s.store.MarkMetadataBackfillComplete(ctx, lib.ID, inventoryVersion)
+			}
+		}
 	}
 	if err == nil && backfillNeeded {
 		if markErr := s.store.MarkMetadataBackfillComplete(ctx, lib.ID, metadataBackfillNFOActors); markErr != nil {

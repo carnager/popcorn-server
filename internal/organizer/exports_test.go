@@ -66,3 +66,47 @@ func TestOfflineMetadataExport(t *testing.T) {
 		t.Fatal(d, err)
 	}
 }
+
+func TestStudioInventoryAfterRestartWithoutStorage(t *testing.T) {
+	h := newHarness(t)
+	dir, item := h.libraryMovie(t)
+	store := media.NewStore(h.s.db)
+	if err := store.UpsertItem(h.ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{DB: h.s.db, Libraries: h.s.libs, ItemByID: store.GetItem, Items: store.AllItems, Log: h.s.log}
+	first := New(h.ctx, opts)
+	if err := first.refreshBatch(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := New(h.ctx, opts)
+	cat, err := restarted.StudioCatalogFast(h.ctx)
+	if err != nil || len(cat.Titles) != 1 || cat.Titles[0].Title != "Test & Film" || cat.Probing {
+		t.Fatal(cat, err)
+	}
+	d, err := restarted.StudioTitleDetail(h.ctx, cat.Titles[0].ID)
+	if err != nil || d.NFO.Title != "Test & Film" {
+		t.Fatal(d, err)
+	}
+	d.NFO.Title = "Saved offline"
+	if _, err = restarted.SaveMetadata(h.ctx, cat.Titles[0].ID, d.NFO, &d.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir+".offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.db.Exec("UPDATE studio_metadata SET due=0"); err != nil {
+		t.Fatal(err)
+	}
+	resumed := New(h.ctx, opts)
+	if err := resumed.exportOne(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	nfo, ok := readStudioNFO(d.NFOPath, dir, nil)
+	if !ok || nfo.Title != "Saved offline" {
+		t.Fatal(nfo)
+	}
+}

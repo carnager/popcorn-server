@@ -490,12 +490,12 @@ func TestStudioCatalogFastYearlessShowAndCachePatch(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	// Cold StudioCatalogFast returns immediately with Probing=true without blocking on SMB/disk reads.
+	// Cold StudioCatalogFast must not schedule SMB probes.
 	fast, err := h.s.StudioCatalogFast(ctx)
 	if err != nil {
 		t.Fatalf("StudioCatalogFast: %v", err)
 	}
-	if !fast.Probing || len(fast.Titles) != 1 || fast.Titles[0].Title != "Slow Horses" {
+	if fast.Probing || len(fast.Titles) != 1 || fast.Titles[0].Title != "Slow Horses" {
 		t.Fatalf("unexpected cold fast catalog: %+v", fast)
 	}
 

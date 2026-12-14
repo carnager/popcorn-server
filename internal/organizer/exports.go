@@ -22,15 +22,19 @@ func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTi
 	if err != nil {
 		return err
 	}
+	summary, err := json.Marshal(d.Title)
+	if err != nil {
+		return err
+	}
 	path := t.item.Path
 	if t.Kind == "tv" {
 		path = t.dir
 	}
-	_, err = s.db.ExecContext(ctx, `INSERT INTO studio_metadata(title_id,library_id,media_path,path,detail,xml,base_xml)
- VALUES(?,?,?,?,?,?,?) ON CONFLICT(title_id) DO UPDATE SET
+	_, err = s.db.ExecContext(ctx, `INSERT INTO studio_metadata(title_id,library_id,media_path,path,detail,xml,base_xml,summary)
+ VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(title_id) DO UPDATE SET
  library_id=excluded.library_id,media_path=excluded.media_path,path=excluded.path,
- detail=excluded.detail,xml=excluded.xml,base_xml=excluded.xml,
- revision=revision+(xml<>excluded.xml) WHERE state='synced'`, t.ID, t.lib.ID, path, t.nfo, raw, xml, xml)
+ summary=excluded.summary,detail=excluded.detail,xml=excluded.xml,base_xml=excluded.xml,
+ revision=revision+(xml<>excluded.xml) WHERE state='synced'`, t.ID, t.lib.ID, path, t.nfo, raw, xml, xml, summary)
 	return err
 }
 
@@ -103,13 +107,17 @@ func (s *Service) SaveMetadata(ctx context.Context, id string, in StudioNFO, exp
 	if err != nil {
 		return d, err
 	}
+	summary, err := json.Marshal(d.Title)
+	if err != nil {
+		return d, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return d, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE studio_metadata SET detail=?,xml=?,revision=revision+1,
- state='pending',message='',attempts=0,due=unixepoch()+1 WHERE title_id=? AND revision=? AND path=?`, raw, updated, id, d.Revision, d.NFOPath)
+	result, err := tx.ExecContext(ctx, `UPDATE studio_metadata SET summary=?,detail=?,xml=?,revision=revision+1,
+ state='pending',message='',attempts=0,due=unixepoch()+1 WHERE title_id=? AND revision=? AND path=?`, summary, raw, updated, id, d.Revision, d.NFOPath)
 	if err != nil {
 		return d, err
 	}

@@ -223,7 +223,6 @@ type Service struct {
 	studioCache    *StudioCatalog
 	studioCacheAt  time.Time
 	studioCacheRev int64
-	studioWarming  bool
 }
 
 // InvalidateStudioCatalog drops the cached Studio catalog snapshot so the next
@@ -232,29 +231,6 @@ func (s *Service) InvalidateStudioCatalog() {
 	s.studioCacheMu.Lock()
 	s.studioCache = nil
 	s.studioCacheMu.Unlock()
-}
-
-// WarmStudioCatalog populates the Studio catalog cache in the background so
-// Studio Library loads instantly even over high-latency SMB/NFS mounts.
-func (s *Service) WarmStudioCatalog() {
-	s.studioCacheMu.Lock()
-	if s.studioWarming {
-		s.studioCacheMu.Unlock()
-		return
-	}
-	s.studioWarming = true
-	s.studioCacheMu.Unlock()
-	go func() {
-		defer func() {
-			s.studioCacheMu.Lock()
-			s.studioWarming = false
-			s.studioCacheMu.Unlock()
-		}()
-		if s.baseCtx == nil || s.baseCtx.Err() != nil {
-			return
-		}
-		_, _ = s.StudioCatalogFresh(s.baseCtx, true)
-	}()
 }
 
 func (s *Service) patchStudioCacheTitle(row StudioTitle) {

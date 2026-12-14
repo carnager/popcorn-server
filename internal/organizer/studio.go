@@ -403,40 +403,31 @@ func sortStudioTitles(titles []StudioTitle) {
 	})
 }
 
-// StudioCatalogFast returns the cached Studio catalog immediately, or serves
-// the SQLite-indexed catalog right away (~50-100ms) while refreshing disk
-// assets and TV NFO external IDs asynchronously in the background.
+// StudioCatalogFast uses only indexed metadata. Live inspection is explicit.
 func (s *Service) StudioCatalogFast(ctx context.Context) (StudioCatalog, error) {
 	rev := s.revision.Load()
 	s.studioCacheMu.Lock()
-	if s.studioCache != nil && s.studioCacheRev == rev {
-		cached := *s.studioCache
-		stale := time.Since(s.studioCacheAt) >= studioCatalogTTL
+	if s.studioCache != nil && s.studioCacheRev == rev && time.Since(s.studioCacheAt) < studioCatalogTTL {
+		cat := *s.studioCache
 		s.studioCacheMu.Unlock()
-		if stale {
-			s.WarmStudioCatalog()
-		}
-		return cached, nil
+		return cat, nil
 	}
 	s.studioCacheMu.Unlock()
-
-	cat, jobs, builtRev, err := s.buildStudioCatalogIndexed(ctx)
+	cat, _, builtRev, err := s.buildStudioCatalogIndexed(ctx)
 	if err != nil {
 		return StudioCatalog{}, err
 	}
-	sortStudioTitles(cat.Titles)
-	if len(jobs) == 0 {
-		if ctx.Err() == nil {
-			s.studioCacheMu.Lock()
-			s.studioCache = &cat
-			s.studioCacheAt = time.Now()
-			s.studioCacheRev = builtRev
-			s.studioCacheMu.Unlock()
-		}
-		return cat, nil
+	if err = s.applyInventory(ctx, cat.Titles); err != nil {
+		return StudioCatalog{}, err
 	}
-	cat.Probing = true
-	s.WarmStudioCatalog()
+	sortStudioTitles(cat.Titles)
+	s.studioCacheMu.Lock()
+	if builtRev == s.revision.Load() {
+		s.studioCache = &cat
+		s.studioCacheAt = time.Now()
+		s.studioCacheRev = builtRev
+	}
+	s.studioCacheMu.Unlock()
 	return cat, nil
 }
 
@@ -1070,6 +1061,11 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 				t.nfo = filepath.Join(t.dir, "movie.nfo")
 			}
 		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		// Stale title during a rename. Do not persist an empty snapshot.
+		return StudioTitleDetail{Title: StudioTitle{ID: id, LibraryID: t.lib.ID, Kind: t.Kind, Title: t.Title}, Files: files, Assets: map[string]StudioAssetStatus{}, NFOPath: t.nfo}, nil
+	} else {
+		return StudioTitleDetail{}, err
 	}
 
 	// Read title NFO at most ONCE and reuse bytes for both StudioNFO and upkeep.
@@ -1077,6 +1073,8 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 	if t.flat || dirNameSet[filepath.Base(t.nfo)] {
 		if b, rerr := os.ReadFile(t.nfo); rerr == nil {
 			nfoBytes = b
+		} else if !t.flat || !errors.Is(rerr, os.ErrNotExist) {
+			return StudioTitleDetail{}, rerr
 		}
 	}
 	if t.flat && len(nfoBytes) > 0 {
