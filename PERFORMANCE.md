@@ -1,17 +1,27 @@
-# Performance plan for the popcornd server and Cinnamon clients
+# popcornd and Cinnamon roadmap for performance and an open API
 
 **Status** — Proposal. The phases below are independently testable milestones.
 
 After initial import, `popcornd` keeps authoritative library metadata in SQLite.
 Opening a title in Cinnamon, editing its plot and seeing the change on another
-client should work even if the NAS
-is asleep. NFO files remain useful for import, interoperability and recovery.
+client should work even if the NAS is asleep. NFO files remain useful for
+import, interoperability and recovery.
 A successful save means the database committed the edit. Studio shows export
 progress separately.
 
 **The NAS helper is optional.** Every phase must work with ordinary local,
 NFS and SMB paths. Keep existing playback paths and client APIs. A library
 must be able to enable or disable the helper without reimporting anything.
+
+**A developer should be able to build a client from the published API alone.**
+Cinnamon is the reference client. Keep `popcornd` usable headlessly as one
+Go binary with SQLite. Core library, account and playback operations must work
+on the local network without a cloud account, external metadata provider,
+container runtime, separate message broker or acquisition service.
+
+Start the API inventory with phase 1. Deliver each public operation alongside
+the corresponding server change in phases 2–5. Add events once the relevant
+transaction boundaries are in place. Phase 6 can ship independently.
 
 ## Component names and responsibilities
 
@@ -34,6 +44,69 @@ Apply these names in each phase as affected surfaces change.
   connect after a server upgrade.
 - [ ] Report `popcornd` request duration separately from Cinnamon's time to
   display a usable screen. Measure both for the same browse and edit flows.
+
+## Public API and independent clients
+
+- [ ] Inventory routes in `internal/server/server.go` and their consumers,
+  permissions and response formats. Capture compatibility tests for existing
+  Cinnamon, mpv, `popcorn-watch` and `popcorn-fetch` releases before changes.
+- [ ] Publish a versioned OpenAPI document and interactive documentation
+  bundled with `popcornd` for offline use. Start with server capabilities,
+  authentication, libraries, search, item details, artwork, playback and
+  resume progress. Then cover Studio edits, scan jobs and acquisition.
+- [ ] Introduce `/api/v1` incrementally. Keep existing routes as adapters to
+  the same operations. Define stable IDs, bounded pagination, deterministic
+  sorting, filters, machine-readable errors and job status. Use revisions
+  for edits so two clients cannot silently overwrite one another.
+- [ ] Keep changes within v1 additive. Document supported versions, feature
+  discovery, deprecation notices and migration examples before retiring any
+  route. Validate examples and actual responses against OpenAPI in CI.
+- [ ] Offer revocable tokens limited by operation and library, alongside
+  existing user sessions. Apply the same user and library access rules to
+  lists, individual resources, streams and notifications. Give the watcher
+  and acquisition service separate permissions without requiring admin logins.
+- [ ] Move Cinnamon clients to the documented operations as coverage grows.
+  Include a small standalone example that signs in, lists and plays a title,
+  saves progress and resumes it without importing Cinnamon or server code.
+
+**Exit check** — Run the example against a fresh server with internet access
+blocked and no Cinnamon client running. Test restricted and revoked tokens,
+old clients against the upgraded server and conflicting edits from two clients.
+
+## Events and integrations
+
+- [ ] Begin with library additions, updates and removals, metadata saves,
+  import completion and request fulfillment. Add playback start and stop
+  for authorized subscribers. Document event IDs, resource IDs, revisions,
+  payloads and ordering. Distinguish a saved edit from a completed NFO export.
+- [ ] Record durable changes in the same SQLite transaction as the mutation.
+  Deliver after commit. Bound retention and subscriber queues so a slow
+  consumer cannot stall a save or grow the database indefinitely.
+- [ ] Offer Server-Sent Events to clients. Support reconnect by event ID,
+  signal when a fresh snapshot is required and recheck permissions on replay.
+  Replace repeated Cinnamon polling where events cover the same changes.
+- [ ] Build on `dispatchAcquisitionWebhook` in `internal/server/requests.go`.
+  Preserve existing payloads and authentication for `popcorn-fetch`. Offer
+  opt-in signed webhooks with bounded retries and stable IDs for deduplication.
+  Keep periodic reconciliation for missed notifications and scheduled searches.
+
+**Exit check** — Disconnect and reconnect a client during an import. Verify
+it catches up without duplicate UI entries. Test expired history, revoked
+access, a rolled-back edit and an unreachable webhook. Compare idle request
+counts and save latency before and after enabling events.
+
+## Internal boundaries
+
+Refactor one workflow at a time as the phases below touch it. Start with
+Studio saves and acquisition arrivals. Keep HTTP parsing and response formatting
+in `internal/server`. Give library metadata, playback, imports and acquisition
+clear owners for validation and state changes. Reuse those operations from
+legacy routes, v1 and background jobs. Isolate storage access and provider
+calls so tests can substitute slow, unavailable or read-only dependencies.
+
+**Exit check** — Exercise each migrated operation without HTTP, then verify
+that both route versions enforce identical permissions and produce the same
+state changes. Keep the existing single-binary deployment.
 
 ## 1. Establish a baseline and close metadata gaps
 
