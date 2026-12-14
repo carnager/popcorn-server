@@ -71,3 +71,21 @@ the same URL with the returned `revision`, `fingerprint` and a `choice` of
 `disk` to import the file or `saved` to publish the database copy. A stale
 decision returns HTTP 409. Fetch both copies again before asking for a new
 decision. This explicit review needs access to storage.
+
+## Optional acquisition webhook signatures
+
+Upgrade both services before enabling verification. Set the same independent
+random secret in `POPCORN_WEBHOOK_SECRET` on popcornd first, then on
+popcorn-fetch. Keep the existing acquisition token and use HTTPS across
+untrusted networks. Without this setting the original bearer flow still works.
+
+The sender includes `X-Popcorn-Delivery` and, when configured,
+`X-Popcorn-Signature`. The latter is lowercase hex HMAC-SHA256 over the
+delivery ID, one LF byte and the exact JSON request body. The receiver checks
+the signed timestamp within five minutes and suppresses duplicate deliveries
+in memory for up to ten minutes. Keep clocks synchronized.
+
+Approval and monitoring notifications get up to three attempts for transport
+errors, HTTP 408, 429 and 5xx within a 15-second deadline. Retries reuse the
+delivery ID and body. A wanted poll reconciles missed notifications after a
+restart. The reverse arrival callback has a separate persistent delivery ID.

@@ -620,26 +620,8 @@ func (a *App) dispatchAcquisitionWebhook(event string, payload any) {
 	if err != nil {
 		return
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.WebhookURL, bytes.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Popcorn-Event", event)
-	if rawToken != "" {
-		req.Header.Set("Authorization", "Bearer "+rawToken)
-	}
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
-	if err != nil {
-		if a.log != nil {
-			a.log.Warn("acquisition webhook failed", "event", event, "url", cfg.WebhookURL, "error", err)
-		}
-		return
-	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode >= 300 && a.log != nil {
-		a.log.Warn("acquisition webhook non-2xx", "event", event, "url", cfg.WebhookURL, "status", resp.StatusCode)
+	if err := sendWebhook(ctx, cfg.WebhookURL, event, rawToken, body); err != nil && a.log != nil {
+		a.log.Warn("acquisition webhook failed", "event", event, "error", err)
 	}
 }
 
@@ -1361,6 +1343,7 @@ func (a *App) adminAcquisitionTestWebhook(w http.ResponseWriter, r *http.Request
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Popcorn-Event", "ping")
+	signWebhook(req, payload, rand.Text())
 	if rawToken != "" {
 		req.Header.Set("Authorization", "Bearer "+rawToken)
 	}
