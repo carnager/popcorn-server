@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"popcorn/internal/config"
+	"popcorn/internal/inventory"
 )
 
 var videoExts = map[string]struct{}{
@@ -58,6 +59,8 @@ type Scanner struct {
 	log        *slog.Logger
 	nfoCache   sync.Map
 	mtimeCache sync.Map
+	files      directoryIndex
+	Inventory  map[string]inventory.Directory
 	// OnItemsAdded, when set, reports genuinely new items so a caller can act
 	// on them — the server uses it to ask Trakt whether they have been seen.
 	OnItemsAdded ItemsAddedFunc
@@ -148,7 +151,7 @@ func (s *Scanner) scanPaths(ctx context.Context, lib config.Library, paths []str
 		})
 	}()
 	s.log.Info("incremental scan started", "library", lib.ID, "paths", len(paths))
-	snapshot, err := s.store.LibrarySnapshot(ctx, lib.ID)
+	snapshot, err := s.store.ScopedSnapshot(ctx,lib.ID,paths)
 	if err != nil {
 		return err
 	}
@@ -421,13 +424,14 @@ func skipAuxiliaryVideo(lib config.Library, path string) bool {
 }
 
 func (s *Scanner) scanFileChanged(lib config.Library, path string, info os.FileInfo, existing Item) bool {
-	return existing.Path == "" ||
+	if existing.Path == "" ||
 		existing.SizeBytes != info.Size() ||
 		existing.MTimeUnix != info.ModTime().Unix() ||
-		existing.NFOMTimeUnix != expectedNFOMTime(lib, path, s.fileMTimeUnix) ||
-		existing.PosterMTimeUnix != expectedPosterMTime(lib, path, s.fileMTimeUnix) ||
-		existing.BackdropMTimeUnix != expectedBackdropMTime(lib, path, s.fileMTimeUnix) ||
-		!existing.StreamsKnown
+		!existing.StreamsKnown || existing.NFOMTimeUnix != s.files.expectedNFOMTime(lib, path, s.fileMTimeUnix) {
+		return true
+	}
+	poster, backdrop := s.files.artworkPaths(lib, path)
+	return existing.PosterMTimeUnix != s.fileMTimeUnix(poster) || existing.BackdropMTimeUnix != s.fileMTimeUnix(backdrop)
 }
 
 func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) (retErr error) {
@@ -736,7 +740,7 @@ type scanJob struct {
 }
 
 func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string, info os.FileInfo, existing Item) Item {
-	nfo := findSidecar(path, []string{".nfo"})
+	nfo := s.files.findSidecar(path, []string{".nfo"})
 	nfoMTime := s.fileMTimeUnix(nfo)
 	meta := s.readNFO(nfo)
 	title := meta.Title
@@ -761,7 +765,7 @@ func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string
 		if seasonNumber == 0 || episodeNumber == 0 {
 			seasonNumber, episodeNumber = parseEpisodeNumbers(path)
 		}
-		showNFO = findShowNFO(lib.Path, path)
+		showNFO = s.files.findShowNFO(lib.Path, path)
 		showMeta = s.readNFO(showNFO)
 		if showTitle == "" {
 			showTitle = firstNonEmpty(showMeta.Title, readShowTitle(lib.Path, path), fallbackShowTitle(lib.Path, path))
@@ -772,13 +776,13 @@ func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string
 		if showMeta.Title == "" {
 			showMeta.Title = showTitle
 		}
-		seasonNFO = findSeasonNFO(path, seasonNumber)
+		seasonNFO = s.files.findSeasonNFO(path, seasonNumber)
 		seasonMeta = s.readNFO(seasonNFO)
 		nfoMTime = maxInt64(nfoMTime, s.fileMTimeUnix(showNFO))
 		nfoMTime = maxInt64(nfoMTime, s.fileMTimeUnix(seasonNFO))
 		title = episodeDisplayTitle(showTitle, seasonNumber, episodeNumber, episodeTitle)
 	}
-	posterPath, backdropPath := artworkPaths(lib, path)
+	posterPath, backdropPath := s.files.artworkPaths(lib, path)
 	posterMTime := s.fileMTimeUnix(posterPath)
 	backdropMTime := s.fileMTimeUnix(backdropPath)
 	actorDirs := itemActorDirs(lib, path)
@@ -802,7 +806,7 @@ func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string
 			Premiered:     firstNonEmpty(showMeta.Premiered, showMeta.Released),
 			Actors:        actorsFromNFO(showMeta.Actors, showActorDirs...),
 		}
-		seasonPoster := seasonImagePath(path, seasonNumber)
+		seasonPoster := s.files.seasonImagePath(path, seasonNumber)
 		seasonMetadata = &SeasonMetadata{
 			LibraryID:       lib.ID,
 			ShowTitle:       showTitle,
@@ -892,29 +896,31 @@ func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string
 	}
 }
 
-func artworkPaths(lib config.Library, video string) (string, string) {
+func (idx *directoryIndex) artworkPaths(lib config.Library, video string) (string, string) {
 	if lib.Type == "tv" {
-		poster, backdrop := TVShowArtworkPaths(lib.Path, video)
-		if episodeThumb := EpisodeArtworkPath(video); episodeThumb != "" {
+		poster, backdrop := idx.TVShowArtworkPaths(lib.Path, video)
+		if episodeThumb := idx.EpisodeArtworkPath(video); episodeThumb != "" {
 			backdrop = episodeThumb
 		}
 		return poster, backdrop
 	}
-	poster := findSidecar(video, []string{"-poster.jpg", "-poster.png", ".jpg", ".png"})
-	backdrop := findSidecar(video, []string{"-fanart.jpg", "-fanart.png", "-backdrop.jpg", "-backdrop.png"})
+	poster := idx.findSidecar(video, []string{"-poster.jpg", "-poster.png", ".jpg", ".png"})
+	backdrop := idx.findSidecar(video, []string{"-fanart.jpg", "-fanart.png", "-backdrop.jpg", "-backdrop.png"})
 	if movieFolder := filepath.Dir(video); movieFolder != filepath.Clean(lib.Path) {
 		if poster == "" {
-			poster = findNamed(movieFolder, []string{"poster.jpg", "poster.png", "folder.jpg", "folder.png"})
+			poster = idx.findNamed(movieFolder, []string{"poster.jpg", "poster.png", "folder.jpg", "folder.png"})
 		}
 		if backdrop == "" {
-			backdrop = findNamed(movieFolder, []string{"fanart.jpg", "fanart.png", "backdrop.jpg", "backdrop.png"})
+			backdrop = idx.findNamed(movieFolder, []string{"fanart.jpg", "fanart.png", "backdrop.jpg", "backdrop.png"})
 		}
 	}
 	return poster, backdrop
 }
 
-func EpisodeArtworkPath(video string) string {
-	return findSidecar(video, []string{
+func EpisodeArtworkPath(video string) string { return (*directoryIndex)(nil).EpisodeArtworkPath(video) }
+
+func (idx *directoryIndex) EpisodeArtworkPath(video string) string {
+	return idx.findSidecar(video, []string{
 		"-thumb.jpg", "-thumb.jpeg", "-thumb.png", "-thumb.webp",
 		".thumb.jpg", ".thumb.jpeg", ".thumb.png", ".thumb.webp",
 		"-landscape.jpg", "-landscape.jpeg", "-landscape.png", "-landscape.webp",
@@ -922,25 +928,15 @@ func EpisodeArtworkPath(video string) string {
 	})
 }
 
-func expectedNFOMTime(lib config.Library, video string, mtime func(string) int64) int64 {
-	nfo := findSidecar(video, []string{".nfo"})
+func (idx *directoryIndex) expectedNFOMTime(lib config.Library, video string, mtime func(string) int64) int64 {
+	nfo := idx.findSidecar(video, []string{".nfo"})
 	out := mtime(nfo)
 	if lib.Type == "tv" {
-		out = maxInt64(out, mtime(findShowNFO(lib.Path, video)))
+		out = maxInt64(out, mtime(idx.findShowNFO(lib.Path, video)))
 		season, _ := parseEpisodeNumbers(video)
-		out = maxInt64(out, mtime(findSeasonNFO(video, season)))
+		out = maxInt64(out, mtime(idx.findSeasonNFO(video, season)))
 	}
 	return out
-}
-
-func expectedPosterMTime(lib config.Library, video string, mtime func(string) int64) int64 {
-	poster, _ := artworkPaths(lib, video)
-	return mtime(poster)
-}
-
-func expectedBackdropMTime(lib config.Library, video string, mtime func(string) int64) int64 {
-	_, backdrop := artworkPaths(lib, video)
-	return mtime(backdrop)
 }
 
 func isMetadataOrArtwork(path string) bool {
@@ -953,14 +949,18 @@ func isMetadataOrArtwork(path string) bool {
 }
 
 func TVShowArtworkPaths(root, video string) (string, string) {
-	showDir := showDir(root, video)
-	poster := findNamed(showDir, []string{
+	return (*directoryIndex)(nil).TVShowArtworkPaths(root, video)
+}
+
+func (idx *directoryIndex) TVShowArtworkPaths(root, video string) (string, string) {
+	showDir := idx.showDir(root, video)
+	poster := idx.findNamed(showDir, []string{
 		"poster.jpg", "poster.png",
 		"folder.jpg", "folder.png",
 		"cover.jpg", "cover.png",
 		"tvshow-poster.jpg", "tvshow-poster.png",
 	})
-	backdrop := findNamed(showDir, []string{
+	backdrop := idx.findNamed(showDir, []string{
 		"fanart.jpg", "fanart.png",
 		"backdrop.jpg", "backdrop.png",
 		"landscape.jpg", "landscape.png",
@@ -993,6 +993,10 @@ func ClearLogoArtworkPath(root string, item Item) string {
 }
 
 func seasonImagePath(video string, seasonNumber int) string {
+	return (*directoryIndex)(nil).seasonImagePath(video, seasonNumber)
+}
+
+func (idx *directoryIndex) seasonImagePath(video string, seasonNumber int) string {
 	if seasonNumber <= 0 {
 		return ""
 	}
@@ -1009,7 +1013,7 @@ func seasonImagePath(video string, seasonNumber int) string {
 	for _, base := range []string{dir, show} {
 		for _, name := range names {
 			candidate := filepath.Join(base, name)
-			if _, err := os.Stat(candidate); err == nil {
+			if idx.exists(candidate) {
 				return candidate
 			}
 		}
@@ -1029,6 +1033,7 @@ func fileMTimeUnix(path string) int64 {
 }
 
 func (s *Scanner) clearScanCaches() {
+	s.files = directoryIndex{hints: s.Inventory}
 	s.nfoCache = sync.Map{}
 	s.mtimeCache = sync.Map{}
 }
@@ -1052,11 +1057,13 @@ func maxInt64(a, b int64) int64 {
 	return a
 }
 
-func showDir(root, video string) string {
+func showDir(root, video string) string { return (*directoryIndex)(nil).showDir(root, video) }
+
+func (idx *directoryIndex) showDir(root, video string) string {
 	dir := filepath.Dir(video)
 	rootAbs, _ := filepath.Abs(root)
 	for current := dir; ; current = filepath.Dir(current) {
-		if _, err := os.Stat(filepath.Join(current, "tvshow.nfo")); err == nil {
+		if idx.exists(filepath.Join(current, "tvshow.nfo")) {
 			return current
 		}
 		if current == rootAbs || current == filepath.Dir(current) {
@@ -1624,12 +1631,14 @@ func readShowTitle(root, video string) string {
 	return ""
 }
 
-func findShowNFO(root, video string) string {
+func findShowNFO(root, video string) string { return (*directoryIndex)(nil).findShowNFO(root, video) }
+
+func (idx *directoryIndex) findShowNFO(root, video string) string {
 	dir := filepath.Dir(video)
 	rootAbs, _ := filepath.Abs(root)
 	for {
 		candidate := filepath.Join(dir, "tvshow.nfo")
-		if _, err := os.Stat(candidate); err == nil {
+		if idx.exists(candidate) {
 			return candidate
 		}
 		if dir == rootAbs || dir == filepath.Dir(dir) {
@@ -1639,7 +1648,7 @@ func findShowNFO(root, video string) string {
 	}
 }
 
-func findSeasonNFO(video string, seasonNumber int) string {
+func (idx *directoryIndex) findSeasonNFO(video string, seasonNumber int) string {
 	dir := filepath.Dir(video)
 	show := filepath.Dir(dir)
 	n := fmt.Sprintf("%02d", seasonNumber)
@@ -1651,7 +1660,7 @@ func findSeasonNFO(video string, seasonNumber int) string {
 	for _, base := range []string{dir, show} {
 		for _, name := range names {
 			candidate := filepath.Join(base, name)
-			if _, err := os.Stat(candidate); err == nil {
+			if idx.exists(candidate) {
 				return candidate
 			}
 		}
@@ -1716,7 +1725,7 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func findSidecar(video string, names []string) string {
+func (idx *directoryIndex) findSidecar(video string, names []string) string {
 	dir := filepath.Dir(video)
 	base := strings.TrimSuffix(filepath.Base(video), filepath.Ext(video))
 	for _, name := range names {
@@ -1726,7 +1735,7 @@ func findSidecar(video string, names []string) string {
 		} else {
 			candidate = filepath.Join(dir, name)
 		}
-		if _, err := os.Stat(candidate); err == nil {
+		if idx.exists(candidate) {
 			abs, _ := filepath.Abs(candidate)
 			return abs
 		}
@@ -1735,9 +1744,13 @@ func findSidecar(video string, names []string) string {
 }
 
 func findNamed(dir string, names []string) string {
+	return (*directoryIndex)(nil).findNamed(dir, names)
+}
+
+func (idx *directoryIndex) findNamed(dir string, names []string) string {
 	for _, name := range names {
 		candidate := filepath.Join(dir, name)
-		if _, err := os.Stat(candidate); err == nil {
+		if idx.exists(candidate) {
 			abs, _ := filepath.Abs(candidate)
 			return abs
 		}

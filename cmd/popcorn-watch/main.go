@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"popcorn/internal/inventory"
 )
 
 func main() {
@@ -30,6 +31,7 @@ func main() {
 	watch := flag.String("watch", env("POPCORN_WATCH_DIRS", ""), "comma-separated local directories to watch")
 	remap := flag.String("map", env("POPCORN_WATCH_MAP", ""), "comma-separated local=popcorn path prefix maps (e.g. /mnt/tank/movies=/nas/movies)")
 	debounce := flag.Duration("debounce", envDuration("POPCORN_WATCH_DEBOUNCE", 2*time.Second), "coalesce events within this window before notifying")
+	sendInventory := flag.Bool("inventory", false, "send sidecar names for changed directories")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -45,7 +47,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	c := &client{token: *key, scoped: *key != "", base: strings.TrimRight(*server, "/"), user: *user, password: *password, log: log}
+	c := &client{inventory: *sendInventory, token: *key, scoped: *key != "", base: strings.TrimRight(*server, "/"), user: *user, password: *password, log: log}
 	if err := c.login(); err != nil {
 		log.Error("initial login failed", "error", err)
 		os.Exit(1)
@@ -58,7 +60,20 @@ func main() {
 	}
 	defer w.Close()
 	watched := setupWatches(w, roots, log)
-	watchAndNotify(w, roots, watched, maps, *debounce, c.notify, log)
+	watchAndNotify(w, roots, watched, nil, *debounce, func(local []string) error {
+		paths := make([]string, 0, len(local))
+		c.hints = make(map[string]inventory.Directory)
+		for _, p := range local {
+			remote := remapPath(p, maps)
+			paths = append(paths, remote)
+			if c.inventory && len(c.hints) < 64 {
+				if list, err := inventory.Read(p); err == nil && len(list.Names) <= 1024 {
+					c.hints[remote] = list
+				}
+			}
+		}
+		return c.notify(paths)
+	}, log)
 }
 
 // setupWatches registers recursive watches on every root and returns the set
@@ -294,6 +309,8 @@ func splitList(s string) []string {
 // ── popcorn client ──
 
 type client struct {
+	inventory  bool
+	hints      map[string]inventory.Directory
 	scoped     bool
 	base       string
 	user       string
@@ -356,7 +373,13 @@ func (e unauthorizedError) Error() string { return fmt.Sprintf("unauthorized (%d
 func isUnauthorized(err error) bool       { _, ok := err.(unauthorizedError); return ok }
 
 func (c *client) post(paths []string) error {
-	body, _ := json.Marshal(map[string]any{"paths": paths})
+	body, _ := json.Marshal(struct {
+		Paths     []string                       `json:"paths"`
+		Inventory map[string]inventory.Directory `json:"inventory,omitempty"`
+	}{paths, c.hints})
+	if len(body) > 1<<20 {
+		body, _ = json.Marshal(map[string]any{"paths": paths})
+	}
 	endpoint := "/api/scan/path"
 	if c.scoped {
 		endpoint = "/api/v1/scan/path"

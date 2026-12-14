@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"popcorn/internal/config"
+	"popcorn/internal/inventory"
 	"popcorn/internal/media"
 )
 
@@ -28,9 +29,10 @@ func (a *App) scanPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Paths []string `json:"paths"`
+		Paths     []string                       `json:"paths"`
+		Inventory map[string]inventory.Directory `json:"inventory"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&in); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
@@ -54,7 +56,7 @@ func (a *App) scanPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for id, paths := range byLib {
-		a.enqueueScopedScan(libByID[id], paths)
+		a.enqueueScanWithInventory(libByID[id], paths, in.Inventory)
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -66,13 +68,28 @@ func (a *App) scanPath(w http.ResponseWriter, r *http.Request) {
 // starved ones used to give up after a minute and silently lose their paths
 // (a freshly imported show then simply never appeared).
 func (a *App) enqueueScopedScan(lib config.Library, paths []string) {
+	a.enqueueScanWithInventory(lib, paths, nil)
+}
+
+func (a *App) enqueueScanWithInventory(lib config.Library, paths []string, hints map[string]inventory.Directory) {
 	a.scopedMu.Lock()
 	set := a.scopedPending[lib.ID]
 	if set == nil {
 		set = map[string]bool{}
 		a.scopedPending[lib.ID] = set
 	}
+	if a.scopedInventory == nil {
+		a.scopedInventory = map[string]map[string]inventory.Directory{}
+	}
+	if a.scopedInventory[lib.ID] == nil {
+		a.scopedInventory[lib.ID] = map[string]inventory.Directory{}
+	}
+	batch := a.scopedInventory[lib.ID]
 	for _, p := range paths {
+		delete(batch, p)
+		if hint, ok := hints[p]; ok && len(batch) < 64 && len(hint.Names) <= 1024 {
+			batch[p] = hint
+		}
 		set[p] = true
 	}
 	start := !a.scopedRunning[lib.ID]
@@ -95,13 +112,15 @@ func (a *App) scopedScanWorker(lib config.Library) {
 			return
 		}
 		delete(a.scopedPending, lib.ID)
+		hints := a.scopedInventory[lib.ID]
+		delete(a.scopedInventory, lib.ID)
 		a.scopedMu.Unlock()
 		paths := make([]string, 0, len(set))
 		for p := range set {
 			paths = append(paths, p)
 		}
 		sort.Strings(paths)
-		if !a.runScopedScan(lib, paths) {
+		if !a.runScopedScan(lib, paths, hints) {
 			// Lease stayed busy through the whole wait; put the paths back and
 			// keep trying. They stay pending until a scan actually covers them.
 			a.enqueueScopedScanLocked(lib, paths)
@@ -151,10 +170,11 @@ func (a *App) libraryForPath(p string) (config.Library, string, bool) {
 // runScopedScan runs one batched scan, waiting out a busy scan lease (a
 // manual full scan can hold it for a while). Returns false when the lease
 // stayed busy for the whole wait so the caller can requeue the paths.
-func (a *App) runScopedScan(lib config.Library, paths []string) bool {
+func (a *App) runScopedScan(lib config.Library, paths []string, hints map[string]inventory.Directory) bool {
 	cfg := a.config()
 	scanner := media.NewScanner(cfg, a.store, a.log)
 	scanner.OnItemsAdded = a.ItemsAdded
+	scanner.Inventory = hints
 	for attempt := 0; attempt < 30; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), cfg.ScanTimeout)
 		err := scanner.ScanPaths(ctx, lib, paths)

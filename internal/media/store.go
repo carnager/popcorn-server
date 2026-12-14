@@ -715,7 +715,8 @@ func (s *Store) RemovePathPrefix(ctx context.Context, libraryID, prefix string) 
 	if prefix == "" {
 		return nil
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM media_items WHERE library_id = ? AND (path = ? OR path LIKE ?)`, libraryID, prefix, prefix+string(filepath.Separator)+"%"); err != nil {
+	start, end := descendantRange(prefix)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM media_items WHERE library_id=? AND (path=? OR (path>=? AND path<?))`, libraryID, prefix, start, end); err != nil {
 		return err
 	}
 	return nil

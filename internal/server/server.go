@@ -19,6 +19,7 @@ import (
 
 	"popcorn/internal/auth"
 	"popcorn/internal/config"
+	"popcorn/internal/inventory"
 	"popcorn/internal/media"
 	"popcorn/internal/organizer"
 	"popcorn/internal/version"
@@ -69,9 +70,10 @@ type App struct {
 	similar           map[int64]similarCacheEntry
 	similarWork       map[int64]bool
 
-	scopedMu      sync.Mutex
-	scopedPending map[string]map[string]bool
-	scopedRunning map[string]bool
+	scopedMu        sync.Mutex
+	scopedInventory map[string]map[string]inventory.Directory
+	scopedPending   map[string]map[string]bool
+	scopedRunning   map[string]bool
 
 	backfillMu      sync.Mutex
 	backfillPending map[string]bool

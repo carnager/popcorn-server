@@ -114,3 +114,13 @@ One watch is used per directory. Large libraries can exceed the kernel default
 ```
 sysctl -w fs.inotify.max_user_watches=524288
 ```
+
+## Optional sidecar inventory
+
+Add `-inventory` to send NFO and artwork names for up to 64 changed
+directories per batch. The watcher lists files locally and includes the
+directory modification timestamp. It sends no file contents. The server
+checks that the directory version matches before using the hint to skip
+lookups for absent files. Oversized, stale and incomplete batches fall back
+to normal mounted storage. The server still checks files it opens and owns
+all writes, playback and decisions about removals. The helper is optional.
