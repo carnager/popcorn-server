@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,6 +37,9 @@ func (s *Service) AcceptDelivery(ctx context.Context, path, delivery string, cho
 	}
 	incoming := s.IncomingDir()
 	if root == incoming || slices.Contains(s.Folders(), root) {
+		if info, err := os.Lstat(path); err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return "", 0, errors.New("release missing or symbolic link")
+		}
 		r, ok := detectEntry(ctx, root, name, s.lister, time.Now())
 		if !ok || r.partial || r.Kind == KindIgnored {
 			return "", 0, errors.New("release unavailable or incomplete")
@@ -77,6 +81,9 @@ func (s *Service) AcceptDelivery(ctx context.Context, path, delivery string, cho
 		s.entries[id] = e
 		s.mu.Unlock()
 	} else {
+		if delivery != "" {
+			return "", 0, errors.New("delivery outside configured Inbox")
+		}
 		// Preserve hand-selected releases supported by the legacy bridge.
 		s.MarkSettled(path)
 		var err error
@@ -85,7 +92,7 @@ func (s *Service) AcceptDelivery(ctx context.Context, path, delivery string, cho
 			return "", 0, err
 		}
 	}
-	if choice != nil || auto {
+	if choice != nil {
 		if err := s.SetChoice(ctx, id, choice); err != nil {
 			return "", 0, err
 		}

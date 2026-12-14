@@ -972,6 +972,15 @@ func TestDeliveryRetryAfterImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	choice := &Choice{Kind: "movie", LibraryID: "movies", TMDbID: 10}
+	link := filepath.Join(root, "symlink.mkv")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{link, filepath.Join(t.TempDir(), "outside.mkv")} {
+		if _, _, err := h.s.AcceptDelivery(h.ctx, bad, "invalid", choice, true); err == nil {
+			t.Fatal("unexpected delivery", bad)
+		}
+	}
 	id, job, err := h.s.AcceptDelivery(h.ctx, path, "delivery-1", choice, true)
 	if err != nil || job == 0 {
 		t.Fatal(id, job, err)

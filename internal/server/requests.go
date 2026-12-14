@@ -1500,6 +1500,10 @@ func (a *App) acquisitionArrived(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if body.DeliveryID != "" && strings.TrimSpace(body.Path) == "" {
+		http.Error(w, "delivery requires a release path", http.StatusBadRequest)
+		return
+	}
 	var releaseID string
 	var jobID int64
 	if p := strings.TrimSpace(body.Path); p != "" {
