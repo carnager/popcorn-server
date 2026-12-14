@@ -52,6 +52,7 @@ func TestV1IndependentClient(t *testing.T) {
 	srv := httptest.NewServer(api.Routes())
 	defer srv.Close()
 	client := &http.Client{Timeout: 5 * time.Second}
+	var checkResponse func(*http.Request, int, []byte)
 	do := func(method, path, token, body string, status int) string {
 		t.Helper()
 		r, err := http.NewRequest(method, srv.URL+"/api/v1/"+path, strings.NewReader(body))
@@ -70,12 +71,13 @@ func TestV1IndependentClient(t *testing.T) {
 		if err != nil || res.StatusCode != status {
 			t.Fatalf("%s %s: %d %s %v", method, path, res.StatusCode, b, err)
 		}
+		if checkResponse != nil && status < 300 && strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
+			checkResponse(r, status, b)
+		}
 		return string(b)
 	}
-	var spec struct{ Paths map[string]any }
-	if err = json.Unmarshal([]byte(do("GET", "openapi.json", "", "", 200)), &spec); err != nil || spec.Paths["/items/{id}/progress"] == nil {
-		t.Fatal(spec, err)
-	}
+	checkResponse = schemaChecks(t, do("GET", "openapi.json", "", "", 200))
+	do("GET", "capabilities", "", "", 200)
 	do("GET", "items", "", "", 401)
 	type credential struct {
 		ID    int64
@@ -88,6 +90,9 @@ func TestV1IndependentClient(t *testing.T) {
 	if err = json.Unmarshal([]byte(do("POST", "tokens", admin.Token, `{"libraryId":"a","scope":"read"}`, 201)), &read); err != nil {
 		t.Fatal(err)
 	}
+	do("GET", "auth/me", admin.Token, "", 200)
+	do("GET", "libraries", admin.Token, "", 200)
+	do("GET", "items/1", admin.Token, "", 200)
 	if body := do("GET", "items", admin.Token, "", 200); !strings.Contains(body, "Movie b") {
 		t.Fatal(body)
 	}
@@ -119,28 +124,127 @@ func TestV1IndependentClient(t *testing.T) {
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/events", nil)
-	req.Header.Set("Authorization", "Bearer "+read.Token)
-	req.Header.Set("Last-Event-ID", "0")
-	res, err := client.Do(req)
+	for _, state := range []string{"playing", "playing", "stopped", "stopped"} {
+		continuous := 180000
+		if state == "stopped" {
+			continuous = 0
+		}
+		do("PUT", "items/1/progress", admin.Token, fmt.Sprintf(`{"positionMs":185000,"continuousMs":%d,"state":"%s"}`, continuous, state), 200)
+	}
+	if _, err := db.Exec(`INSERT INTO organizer_jobs(release_id,title,status) VALUES('sample','test','running');
+ UPDATE organizer_jobs SET status='done';
+ INSERT INTO media_requests(user_id,kind,tmdb_id,title) SELECT id,'movie',1,'test' FROM users WHERE username='admin';
+ UPDATE media_requests SET status='available';
+ UPDATE media_requests SET status='available';`); err != nil {
+		t.Fatal(err)
+	}
+	replay := func(token string) ([]string, []string) {
+		req, _ := http.NewRequest("GET", srv.URL+"/api/v1/events", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Last-Event-ID", "0")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		lines := bufio.NewScanner(res.Body)
+		var events, topics []string
+		for lines.Scan() {
+			line := lines.Text()
+			if strings.HasPrefix(line, "event: ") {
+				topics = append(topics, strings.TrimPrefix(line, "event: "))
+			}
+			if strings.HasPrefix(line, "data:") {
+				events = append(events, line)
+			}
+			if line == ": heartbeat" {
+				break
+			}
+		}
+		if lines.Err() != nil {
+			t.Fatal(lines.Err())
+		}
+		return events, topics
+	}
+	do("GET", "inbox/jobs", admin.Token, "", 200)
+	do("GET", "inbox/jobs", read.Token, "", 403)
+	do("GET", "acquisition/wanted", admin.Token, "", 200)
+	member, err := users.CreateUser(ctx, auth.CreateUserInput{Username: "viewer", Password: "password123"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
-	lines := bufio.NewScanner(res.Body)
-	var events []string
-	for lines.Scan() {
-		line := lines.Text()
-		if strings.HasPrefix(line, "data:") {
-			events = append(events, line)
+	viewer, err := users.CreateSession(ctx, member.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, topics := replay(viewer); strings.Join(topics, ",") != "library.item.added,library.item.added" {
+		t.Fatalf("private events visible to other user: %v", topics)
+	}
+	_, topics := replay(admin.Token)
+	if got := strings.Join(topics, ","); got != "library.item.added,library.item.added,playback.started,playback.stopped,import.completed,request.fulfilled" {
+		t.Fatal(got)
+	}
+	var player credential
+	if err := json.Unmarshal([]byte(do("POST", "tokens", admin.Token, `{"libraryId":"a","scope":"play"}`, 201)), &player); err != nil {
+		t.Fatal(err)
+	}
+	if _, topics := replay(player.Token); strings.Join(topics, ",") != "library.item.added,playback.started,playback.stopped" {
+		t.Fatal(topics)
+	}
+	events, _ := replay(read.Token)
+	if len(events) != 1 || !strings.Contains(events[0], `"libraryId":"a"`) {
+		t.Fatal(events)
+	}
+	for _, lib := range cfg.Libraries {
+		if err := s.UpsertItem(ctx, media.Item{LibraryID: lib.ID, Kind: "episode", Path: filepath.Join(lib.Path, "episode.mkv"), ShowTitle: "Show " + lib.ID, Title: "Pilot", SeasonNumber: 1, EpisodeNumber: 1}); err != nil {
+			t.Fatal(err)
 		}
-		if line == ": heartbeat" {
-			break
+		if err := s.SetScanStatus(ctx, media.ScanStatus{LibraryID: lib.ID, Status: "done"}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	res.Body.Close()
-	if len(events) != 1 || !strings.Contains(events[0], `"libraryId":"a"`) {
-		t.Fatal(events, lines.Err())
+	for _, path := range []string{"search?q=Movie", "tv/shows", "scan"} {
+		if body := do("GET", path, admin.Token, "", 200); !strings.Contains(body, `"libraryId":"b"`) {
+			t.Fatal(path, body)
+		}
+		if body := do("GET", path, read.Token, "", 200); strings.Contains(body, `"libraryId":"b"`) || !strings.Contains(body, `"libraryId":"a"`) {
+			t.Fatal(path, body)
+		}
+	}
+	var limited credential
+	if err := json.Unmarshal([]byte(do("POST", "tokens", admin.Token, `{"libraryId":"b","scope":"read"}`, 201)), &limited); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"search?q=Movie&limit=1", "tv/shows?limit=1", "items?limit=1"} {
+		if body := do("GET", path, limited.Token, "", 200); !strings.Contains(body, `"libraryId":"b"`) {
+			t.Fatal("scope must precede pagination", path, body)
+		}
+	}
+	do("GET", "tv/episodes?libraryId=b&showTitle=Show+b", read.Token, "", 403)
+	do("GET", "tv/seasons?libraryId=a&showTitle=Show+a", read.Token, "", 200)
+	do("GET", "tv/episodes?libraryId=a&showTitle=Show+a&season=1", read.Token, "", 200)
+	do("POST", "scan", read.Token, "{}", 403)
+	do("GET", "acquisition/wanted", read.Token, "", 401)
+	var watcher credential
+	if err := json.Unmarshal([]byte(do("POST", "tokens", admin.Token, `{"libraryId":"a","scope":"scan"}`, 201)), &watcher); err != nil {
+		t.Fatal(err)
+	}
+	if body := do("GET", "scan", watcher.Token, "", 200); strings.Contains(body, `"libraryId":"b"`) {
+		t.Fatal(body)
+	}
+	do("GET", "search", watcher.Token, "", 403)
+	do("POST", "scan", watcher.Token, "{}", 403)
+	bad, _ := http.NewRequest("GET", srv.URL+"/api/v1/items?offset=-1", nil)
+	bad.Header.Set("Accept", "application/problem+json")
+	bad.Header.Set("Authorization", "Bearer "+read.Token)
+	failure, err := client.Do(bad)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer failure.Body.Close()
+	var problem problemDetails
+	if err := json.NewDecoder(failure.Body).Decode(&problem); err != nil || problem.Code != "bad_request" || problem.Status != 400 || failure.Header.Get("Content-Type") != "application/problem+json" {
+		t.Fatal(problem, err)
 	}
 	do("DELETE", fmt.Sprintf("tokens/%d", read.ID), admin.Token, "", 204)
 	do("GET", "items", read.Token, "", 401)

@@ -34,6 +34,23 @@ func (a *App) v1Routes() http.Handler {
 		{"GET", "/capabilities", "Discover the server version and API features", "public", a.capabilities},
 		{"POST", "/auth/login", "Create a session with username and password", "public", a.login},
 		{"POST", "/auth/logout", "End the current session", "session", a.logout},
+		{"GET", "/auth/me", "Read the signed-in user", "session", a.me},
+		{"GET", "/search", "Search visible media by field", "read", a.search},
+		{"GET", "/tv/shows", "Browse and search series", "read", a.tvShows},
+		{"GET", "/tv/seasons", "List seasons of a series", "read", a.tvSeasons},
+		{"GET", "/tv/episodes", "List episodes of a series or season", "read", a.tvEpisodes},
+		{"GET", "/items/{id}/ratings", "Read indexed ratings and schedule stale provider refreshes", "read", a.itemRatings},
+		{"GET", "/items/{id}/streams", "List media tracks and codecs", "read", a.streams},
+		{"GET", "/scan", "Read scan status for accessible libraries", "read", a.scanStatus},
+		{"POST", "/scan", "Start an administrator library scan", "session", a.scan},
+		{"GET", "/studio/titles", "Browse the Studio inventory", "session", a.studioCatalog},
+		{"POST", "/studio/title/rescrape/preview", "Preview provider metadata changes", "session", a.studioRescrapePreview},
+		{"POST", "/studio/title/rescrape", "Refresh selected metadata from a provider", "session", a.studioRescrape},
+		{"GET", "/inbox/jobs", "List up to 30 recent imports, active jobs first", "session", a.inboxJobs},
+		{"POST", "/inbox/jobs/{id}/cancel", "Cancel an import job", "session", a.inboxJobCancel},
+		{"GET", "/acquisition/wanted", "Read active requests and monitored series", "acquisition", a.acquisitionWanted},
+		{"POST", "/acquisition/status", "Report acquisition progress", "acquisition", a.acquisitionStatus},
+		{"POST", "/acquisition/arrived", "Acknowledge a completed Inbox delivery", "acquisition", a.acquisitionArrived},
 		{"GET", "/libraries", "List accessible libraries", "read", a.libraries},
 		{"GET", "/items", "Browse and search items", "read", a.items},
 		{"GET", "/items/{id}", "Read an item and cast", "read", a.item},
@@ -52,13 +69,25 @@ func (a *App) v1Routes() http.Handler {
 	}
 	for _, op := range operations {
 		mux.HandleFunc(op.method+" /api/v1"+op.path, func(w http.ResponseWriter, r *http.Request) {
-			if op.scope != "public" {
+			// Bridge handlers enforce their own credential or administrator check.
+			if op.scope != "public" && op.scope != "acquisition" {
 				user, scope, ok := a.v1Identity(w, r, op.scope)
 				if !ok {
 					return
 				}
 				ctx := context.WithValue(r.Context(), authUserContextKey{}, user)
 				r = r.WithContext(context.WithValue(ctx, integrationScopeKey{}, scope))
+			}
+			if op.path == "/items" || op.path == "/search" || op.path == "/tv/shows" {
+				for _, name := range []string{"limit", "offset"} {
+					if raw := r.URL.Query().Get(name); raw != "" {
+						n, err := strconv.Atoi(raw)
+						if err != nil || n < 0 || name == "limit" && n == 0 {
+							http.Error(w, "invalid "+name, 400)
+							return
+						}
+					}
+				}
 			}
 			if op.path == "/studio/title/nfo" && r.URL.Query().Get("revision") == "" {
 				http.Error(w, "missing revision", http.StatusBadRequest)
@@ -73,11 +102,11 @@ func (a *App) v1Routes() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(apiGuide)
 	})
-	return mux
+	return v1Errors(mux)
 }
 
 func (a *App) capabilities(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"server": "popcornd", "version": version.Version, "api": "v1", "openapi": "/api/v1/openapi.json", "features": []string{"library", "stream", "progress", "events", "studio", "scopedTokens"}})
+	writeJSON(w, 200, map[string]any{"server": "popcornd", "version": version.Version, "api": "v1", "openapi": "/api/v1/openapi.json", "features": []string{"library", "stream", "progress", "events", "studio", "scopedTokens", "search", "tv", "scan", "acquisition", "problemDetails"}})
 }
 
 func (a *App) v1Identity(w http.ResponseWriter, r *http.Request, needed string) (auth.User, string, bool) {
@@ -96,7 +125,7 @@ func (a *App) v1Identity(w http.ResponseWriter, r *http.Request, needed string) 
 		return auth.User{}, "", false
 	}
 	u, err := a.auth.User(r.Context(), owner)
-	if err != nil || u.Disabled || !u.IsAdmin || !(scope == needed || (scope == "play" && needed == "read")) {
+	if err != nil || u.Disabled || !u.IsAdmin || !(scope == needed || (scope == "play" && needed == "read") || (scope == "scan" && needed == "read" && r.URL.Path == "/api/v1/scan" && (r.Method == "GET" || r.Method == "HEAD"))) {
 		http.Error(w, "forbidden", 403)
 		return auth.User{}, "", false
 	}
@@ -167,53 +196,64 @@ func (a *App) libraryEvents(w http.ResponseWriter, r *http.Request) {
 	f.Flush()
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
+	var heartbeat time.Time
 	for {
-		user, _, ok := a.v1Identity(discardResponse{header: http.Header{}}, r, "read")
-		if !ok {
-			return
-		}
 		var first, last int64
 		if err := a.store.DB().QueryRowContext(ctx, "SELECT COALESCE((SELECT min(id) FROM library_events),0),COALESCE((SELECT max(id) FROM library_events),0)").Scan(&first, &last); err != nil {
 			return
 		}
-		if cursor < first-1 || cursor > last {
-			cursor = last
-			fmt.Fprintf(w, "id: %d\nevent: reset\ndata: {}\n\n", last)
-		}
-		if cursor < last {
-			rows, err := a.store.DB().QueryContext(ctx, "SELECT id,library_id,topic,resource FROM library_events WHERE id>? ORDER BY id LIMIT 128", cursor)
-			if err != nil {
+		// Idle connections only need authentication when sending data or
+		// a keepalive. Recheck access before every replay batch.
+		if cursor != last || time.Now().After(heartbeat) {
+			user, scope, ok := a.v1Identity(discardResponse{header: http.Header{}}, r, "read")
+			if !ok {
 				return
 			}
-			var batch strings.Builder
-			for rows.Next() {
-				var lib, topic, resource string
-				if rows.Scan(&cursor, &lib, &topic, &resource) != nil {
-					rows.Close()
+			if cursor < first-1 || cursor > last {
+				cursor = last
+				fmt.Fprintf(w, "id: %d\nevent: reset\ndata: {}\n\n", last)
+			}
+			if cursor < last {
+				rows, err := a.store.DB().QueryContext(ctx, "SELECT id,library_id,topic,resource,coalesce(audience_user,0) FROM library_events WHERE id>? ORDER BY id LIMIT 128", cursor)
+				if err != nil {
 					return
 				}
-				if !user.CanAccessLibrary(lib) {
+				var batch strings.Builder
+				for rows.Next() {
+					var lib, topic, resource string
+					var owner int64
+					if rows.Scan(&cursor, &lib, &topic, &resource, &owner) != nil {
+						rows.Close()
+						return
+					}
+					if !canReadEvent(user, scope, lib, topic, owner) {
+						continue
+					}
+					payload := map[string]string{"resourceId": resource}
+					if lib != "" {
+						payload["libraryId"] = lib
+					}
+					data, _ := json.Marshal(payload)
+					fmt.Fprintf(&batch, "id: %d\nevent: %s\ndata: %s\n\n", cursor, topic, data)
+				}
+				rows.Close()
+				if rows.Err() != nil {
+					return
+				}
+				if _, err := fmt.Fprint(w, batch.String()); err != nil {
+					return
+				}
+				f.Flush()
+				if cursor < last {
 					continue
 				}
-				data, _ := json.Marshal(map[string]string{"libraryId": lib, "resourceId": resource})
-				fmt.Fprintf(&batch, "id: %d\nevent: %s\ndata: %s\n\n", cursor, topic, data)
 			}
-			rows.Close()
-			if rows.Err() != nil {
-				return
-			}
-			if _, err := fmt.Fprint(w, batch.String()); err != nil {
+			if _, err := fmt.Fprintf(w, "id: %d\n: heartbeat\n\n", cursor); err != nil {
 				return
 			}
 			f.Flush()
-			if cursor < last {
-				continue
-			}
+			heartbeat = time.Now().Add(20 * time.Second)
 		}
-		if _, err := fmt.Fprintf(w, "id: %d\n: heartbeat\n\n", cursor); err != nil {
-			return
-		}
-		f.Flush()
 		select {
 		case <-a.ctx.Done():
 			return
@@ -221,6 +261,19 @@ func (a *App) libraryEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+func canReadEvent(user auth.User, scope, lib, topic string, owner int64) bool {
+	switch topic {
+	case "import.completed":
+		return scope == "session" && user.IsAdmin
+	case "request.fulfilled":
+		return scope == "session" && (user.IsAdmin || user.ID == owner)
+	case "playback.started", "playback.stopped":
+		return (scope == "play" || scope == "session") && user.ID == owner && user.CanAccessLibrary(lib)
+	default:
+		return owner == 0 && lib != "" && user.CanAccessLibrary(lib)
 	}
 }
 

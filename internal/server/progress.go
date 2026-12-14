@@ -100,7 +100,6 @@ func (a *App) progressSave(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	a.invalidateResponseCache()
 	durationMS := in.DurationMS
 	if durationMS == 0 {
 		durationMS = item.DurationMS
@@ -126,6 +125,14 @@ func (a *App) progressSave(w http.ResponseWriter, r *http.Request) {
 				"percent", progressPercent(in.PositionMS, durationMS),
 				"claimedCompleted", in.Completed,
 				"continuous", continuousMS, "required", required)
+			// A seek just before closing invalidates the position, but the
+			// player still ended its previously established session.
+			if state == "stopped" {
+				if _, err := a.store.DB().ExecContext(r.Context(), "UPDATE playback_progress SET active=0 WHERE user_id=? AND item_id=? AND active=1", user.ID, item.ID); err != nil {
+					http.Error(w, err.Error(), 500)
+					return
+				}
+			}
 			progress, err := a.store.Progress(r.Context(), user.ID, item.ID)
 			if err == nil {
 				writeJSON(w, http.StatusOK, progress)
@@ -152,11 +159,12 @@ func (a *App) progressSave(w http.ResponseWriter, r *http.Request) {
 			completed = false
 		}
 	}
-	progress, err := a.store.SaveProgress(r.Context(), user.ID, item.ID, in.PositionMS, durationMS, completed)
+	progress, err := a.store.SavePlayback(r.Context(), user.ID, item.ID, in.PositionMS, durationMS, completed, state)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	a.invalidateResponseCache()
 	// A watchlist is a list of things to watch, so finishing one takes it off.
 	if progress.Completed {
 		if err := a.store.DeleteItemWatchlist(r.Context(), user.ID, item.ID); err != nil {

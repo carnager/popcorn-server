@@ -34,6 +34,8 @@ type Options struct {
 }
 
 type App struct {
+	releaseWork       sync.Map
+	releaseSlots      chan struct{}
 	ratingsWork       sync.Map
 	ratingsSlots      chan struct{}
 	thumbLocks        [32]sync.Mutex
@@ -106,6 +108,7 @@ type loginAttempt struct {
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
+		releaseSlots: make(chan struct{}, 4),
 		ratingsSlots: make(chan struct{}, 3),
 		baseCfg:      opts.Config.Clone(),
 		cfg:          opts.Config.Clone(),
@@ -356,6 +359,7 @@ func (a *App) Routes() http.Handler {
 
 func (a *App) authGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Popcornd-API", "v1")
 		needsAuth := strings.HasPrefix(r.URL.Path, "/api/")
 		if !needsAuth || publicAPIRoute(r) || strings.HasPrefix(r.URL.Path, "/api/acquisition/") {
 			next.ServeHTTP(w, r)
@@ -491,6 +495,15 @@ func (a *App) scanStatus(w http.ResponseWriter, r *http.Request) {
 			_, _ = a.store.ResetStaleRunningScans(r.Context(), "interrupted")
 		}
 	}
+	if user, ok := a.currentUser(r); ok {
+		visible := status[:0]
+		for _, row := range status {
+			if user.CanAccessLibrary(row.LibraryID) {
+				visible = append(visible, row)
+			}
+		}
+		status = visible
+	}
 	writeJSON(w, http.StatusOK, status)
 }
 
@@ -510,8 +523,20 @@ func (a *App) items(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	minRating, _ := strconv.ParseFloat(r.URL.Query().Get("minRating"), 64)
-	a.writeCachedJSON(w, r, cacheKey(r, "items", user.ID, libraryID, user.IsAdmin, user.RestrictLibraries, user.AllowedLibraries), 20*time.Second, func() (any, error) {
-		items, err := a.store.ListItemsForUser(r.Context(), libraryID, r.URL.Query().Get("q"), r.URL.Query().Get("genre"), r.URL.Query().Get("decades"), r.URL.Query().Get("sort"), r.URL.Query().Get("seen"), user.ID, minRating, limit, offset)
+	a.writeCachedJSON(w, r, cacheKey(r, "items", user.ID, libraryScopeKey(user)), 20*time.Second, func() (any, error) {
+		items, err := a.store.BrowseItems(r.Context(), media.SearchOptions{
+			LibraryID:    libraryID,
+			LibraryScope: libraryScope(user),
+			Query:        r.URL.Query().Get("q"),
+			Genre:        r.URL.Query().Get("genre"),
+			Decades:      r.URL.Query().Get("decades"),
+			Sort:         r.URL.Query().Get("sort"),
+			SeenStatus:   r.URL.Query().Get("seen"),
+			UserID:       user.ID,
+			MinRating:    minRating,
+			Limit:        limit,
+			Offset:       offset,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -565,8 +590,14 @@ func (a *App) search(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	a.writeCachedJSON(w, r, cacheKey(r, "search", user.ID), 20*time.Second, func() (any, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 500)
+	offset = max(0, offset)
+	a.writeCachedJSON(w, r, cacheKey(r, "search", user.ID, libraryScopeKey(user)), 20*time.Second, func() (any, error) {
 		items, err := a.store.SearchItems(r.Context(), media.SearchOptions{
+			LibraryScope: libraryScope(user),
 			Query:        r.URL.Query().Get("q"),
 			LibraryID:    libraryID,
 			Kind:         r.URL.Query().Get("kind"),
@@ -601,8 +632,22 @@ func (a *App) tvShows(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	a.writeCachedJSON(w, r, cacheKey(r, "tvShows", user.ID), 20*time.Second, func() (any, error) {
-		shows, err := a.store.ListShowsForUserWithFields(r.Context(), libraryID, r.URL.Query().Get("q"), r.URL.Query().Get("genre"), r.URL.Query().Get("decades"), r.URL.Query().Get("sort"), r.URL.Query().Get("seen"), user.ID, queryFloat(r, "minRating"), r.URL.Query().Get("fields"), limit, offset)
+	a.writeCachedJSON(w, r, cacheKey(r, "tvShows", user.ID, libraryScopeKey(user)), 20*time.Second, func() (any, error) {
+		shows, err := a.store.SearchShows(r.Context(), media.ShowOptions{
+			LibraryID:    libraryID,
+			LibraryScope: libraryScope(user),
+			Query:        r.URL.Query().Get("q"),
+			Genre:        r.URL.Query().Get("genre"),
+			Decades:      r.URL.Query().Get("decades"),
+			Sort:         r.URL.Query().Get("sort"),
+			SeenStatus:   r.URL.Query().Get("seen"),
+			UserID:       user.ID,
+			MinRating: queryFloat(r,
+				"minRating"),
+			SearchFields: r.URL.Query().Get("fields"),
+			Limit:        limit,
+			Offset:       offset,
+		})
 		if err != nil {
 			return nil, err
 		}

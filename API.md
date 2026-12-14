@@ -10,14 +10,31 @@ routes coexist with the original endpoints. Clients should ignore additional
 fields and unfamiliar event names. Breaking changes require a new API version
 and a documented migration. No legacy routes are scheduled for removal.
 
+Cinnamon web and Studio use v1 for catalog browsing, scans and metadata
+editing. Android TV and the companion app use the `Popcornd-API: v1` response
+header to select versioned reads after their first ordinary request. An older
+server can keep serving the existing URLs. For example, migrate a library
+query by changing `/api/items?libraryId=movies` to
+`/api/v1/items?libraryId=movies`. Use `limit` and `offset` for paging.
+Permissions are applied before paging. Item IDs are unique within a server.
+The server caps a page at 2,000 items, 1,000 shows or 500 search hits.
+
+Send `Accept: application/json, application/problem+json` to opt into errors
+with `status`, `code`, `title` and `detail`. Check the status before parsing a
+successful response. A stale metadata revision returns HTTP 409 with code
+`conflict`. Plain text errors remain the default.
+
 ## Standalone playback
 
 Run `python3 scripts/play-example.py http://localhost:8097` with Python 3 and
-mpv installed. Pick a movie you can play directly. The example uses only HTTP,
+mpv installed on a Unix system. Pick a movie you can play directly. The example uses only HTTP,
 prompts for credentials, resumes from saved progress and ends its session on
 exit. It passes the session header through a temporary private mpv configuration. The server may discard progress reports until playback is established.
 Send actual uninterrupted playback time in `continuousMs` when available.
-Never count a seek as watched time.
+Never count a seek as watched time. To exercise playback locally with a
+generated clip and two separate sign-ins, install ffmpeg and run
+`POPCORN_TEST_MPV=1 go test ./internal/server -run TestStandalonePlayback -count=1`.
+The first run stops after 32 seconds. The second reads the saved position.
 
 ## Integration credentials
 
@@ -36,9 +53,9 @@ admin session. A disabled owner or loss of admin rights also stops access.
 
 | Scope | Allowed operations in the selected library |
 | --- | --- |
-| read | Browse items, read artwork and subscribe to library events |
+| read | Browse and search movies and TV, read artwork, ratings, streams and scan status, subscribe to library events |
 | play | Read access plus streaming and the owner's playback progress |
-| scan | Submit server-visible file paths to POST /api/v1/scan/path |
+| scan | Submit paths to POST /api/v1/scan/path and check GET /api/v1/scan |
 
 Use a normal session for Studio. Fetch `/api/v1/studio/title?id=m:7`, edit
 the returned `nfo` object and send the full object to
@@ -50,6 +67,18 @@ Each changed episode in `seasons[].episodes[]` can report its own
 a file changes externally, compare it against the Studio version before
 reconciling. Retain both copies until the desired result is clear.
 
+## Imports and popcorn-fetch
+
+Administrator sessions can list the 30 most recent import jobs, with active
+jobs first, using `GET /api/v1/inbox/jobs`. To cancel a queued job, use
+`POST /api/v1/inbox/jobs/{id}/cancel`. The jobs list reads server state
+without requesting a new inventory of the Inbox.
+
+The bridge uses its own credential for `GET /api/v1/acquisition/wanted`,
+`POST /api/v1/acquisition/status` and `POST /api/v1/acquisition/arrived`.
+Keep the same delivery ID on retries. popcorn-fetch learns v1 support from
+the wanted response. It never retries a failed write on a different route.
+
 ## Library events
 
 Use `GET /api/v1/events` with a session cookie or Bearer header. Events use
@@ -58,6 +87,20 @@ the Server-Sent Events format. The event names are `library.item.added`,
 `metadata.exported`. Each data object has a libraryId and a resourceId
 identifying a media item. For TV metadata this is a representative episode.
 Refresh affected data from the API. Multiple changes can refer to one item.
+Read the current Studio revision from the detail endpoint before editing.
+An event ID orders changes across the server and cannot serve as a revision.
+
+| Additional event | Meaning of resourceId | Audience |
+| --- | --- | --- |
+| `import.completed` | Organizer job ID | Administrator sessions |
+| `request.fulfilled` | Request ID | Requester and administrator sessions |
+| `playback.started`, `playback.stopped` | Item ID, with libraryId | The same user's sessions and play keys with library access |
+
+Playback events reflect reported state per user and item. A start requires
+settled playback. A short play may produce no events. Pausing keeps the
+session active. An explicit stop closes it even after a seek. A disconnected
+player may never report a stop. Another report after five idle minutes can
+start a new session. Import and request events omit libraryId.
 
 A new subscription starts at the latest committed change. Reconnect with
 `Last-Event-ID` to replay later changes, in order, within the retained window

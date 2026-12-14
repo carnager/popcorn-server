@@ -38,30 +38,30 @@ func (a *App) startOrganizer() {
 	cfg := a.config()
 	a.organizer = organizer.New(a.ctx, organizer.Options{
 		OnMetadataCommit: a.invalidateResponseCache,
-		DB:        a.store.DB(),
-		Log:       a.log,
-		TMDb:      tmdb,
-		Libraries:     cfg.Libraries,
-		Items:         func(ctx context.Context) ([]media.Item, error) { return a.store.AllItems(ctx) },
-		ItemByID:      func(ctx context.Context, id int64) (media.Item, error) { return a.store.GetItem(ctx, id) },
-		EpisodesByDir: func(ctx context.Context, dir string) ([]media.Item, error) { return a.store.EpisodesByDir(ctx, dir) },
+		DB:               a.store.DB(),
+		Log:              a.log,
+		TMDb:             tmdb,
+		Libraries:        cfg.Libraries,
+		Items:            func(ctx context.Context) ([]media.Item, error) { return a.store.AllItems(ctx) },
+		ItemByID:         func(ctx context.Context, id int64) (media.Item, error) { return a.store.GetItem(ctx, id) },
+		EpisodesByDir:    func(ctx context.Context, dir string) ([]media.Item, error) { return a.store.EpisodesByDir(ctx, dir) },
 		ShowTMDbID: func(ctx context.Context, libraryID, show string) string {
 			_, id, _, _ := a.store.ShowIDs(ctx, libraryID, show)
 			return id
 		},
-		Lister:    organizer.NewShellLister(),
-		FanartKey: cfg.FanartAPIKey,
-		TVDbKey:   cfg.TVDbAPIKey,
-		FFmpeg:       cfg.FFmpegPath,
-		FFprobe:      cfg.FFprobePath,
-		YtDlp:            cfg.YtDlpPath,
-		YtDlpCookies:     cfg.YtDlpCookiesPath,
+		Lister:              organizer.NewShellLister(),
+		FanartKey:           cfg.FanartAPIKey,
+		TVDbKey:             cfg.TVDbAPIKey,
+		FFmpeg:              cfg.FFmpegPath,
+		FFprobe:             cfg.FFprobePath,
+		YtDlp:               cfg.YtDlpPath,
+		YtDlpCookies:        cfg.YtDlpCookiesPath,
 		DownloadTrailers:    &cfg.DownloadTrailers,
 		DownloadThemes:      &cfg.DownloadThemes,
 		NFOLanguage:         cfg.NFOLanguage,
 		NFOFallbackLanguage: &cfg.NFOFallbackLanguage,
 		ActorsDir:           cfg.EffectiveActorsDir(),
-		ScanPaths: func(lib config.Library, paths []string) { a.enqueueScopedScan(lib, paths) },
+		ScanPaths:           func(lib config.Library, paths []string) { a.enqueueScopedScan(lib, paths) },
 		Indexed: func(ctx context.Context, paths []string) bool {
 			items, err := a.store.ItemsByPaths(ctx, paths)
 			return err == nil && len(items) >= len(paths)
@@ -128,6 +128,19 @@ func (a *App) inboxBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (a *App) inboxJobs(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	jobs := a.organizer.Jobs(r.Context())
+	if jobs == nil {
+		http.Error(w, "job history unavailable", 503)
+		return
+	}
+	writeJSON(w, http.StatusOK, jobs)
 }
 
 func (a *App) inboxJobCancel(w http.ResponseWriter, r *http.Request) {

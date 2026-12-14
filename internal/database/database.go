@@ -595,6 +595,27 @@ CREATE INDEX IF NOT EXISTS idx_app_updates_updated ON app_updates(updated_at);`)
 		return err
 	}
 	for _, stmt := range []string{
+		`ALTER TABLE library_events ADD COLUMN audience_user INTEGER`,
+		`ALTER TABLE playback_progress ADD COLUMN active INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TRIGGER IF NOT EXISTS event_import_done AFTER UPDATE OF status ON organizer_jobs
+		 WHEN new.status='done' AND old.status!='done' BEGIN
+		  INSERT INTO library_events(library_id,topic,resource) VALUES('','import.completed',new.id);
+		 END`,
+		`CREATE TRIGGER IF NOT EXISTS event_request_available AFTER UPDATE OF status ON media_requests
+		 WHEN new.status='available' AND old.status!='available' BEGIN
+		  INSERT INTO library_events(library_id,topic,resource,audience_user) VALUES('','request.fulfilled',new.id,new.user_id);
+		 END`,
+		`CREATE TRIGGER IF NOT EXISTS event_playback_first AFTER INSERT ON playback_progress
+		 WHEN new.active=1 BEGIN
+		  INSERT INTO library_events(library_id,topic,resource,audience_user)
+		  SELECT library_id,'playback.started',new.item_id,new.user_id FROM media_items WHERE id=new.item_id;
+		 END`,
+		`CREATE TRIGGER IF NOT EXISTS event_playback_change AFTER UPDATE OF active ON playback_progress
+		 WHEN new.active!=old.active OR (new.active=1 AND old.updated_at < datetime('now','-5 minutes')) BEGIN
+		  INSERT INTO library_events(library_id,topic,resource,audience_user)
+		  SELECT library_id,CASE new.active WHEN 1 THEN 'playback.started' ELSE 'playback.stopped' END,
+		   new.item_id,new.user_id FROM media_items WHERE id=new.item_id;
+		 END`,
 		`ALTER TABLE media_items ADD COLUMN show_title TEXT`,
 		`ALTER TABLE media_shows ADD COLUMN tmdb_id TEXT`,
 		`ALTER TABLE media_shows ADD COLUMN imdb_id TEXT NOT NULL DEFAULT ''`,

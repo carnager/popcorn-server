@@ -193,6 +193,13 @@ func TestRequestsAndAcquisitionBridgeLifecycle(t *testing.T) {
 		t.Fatalf("wanted.MonitoredShows = %+v, want Severance with S01E01", wanted.MonitoredShows)
 	}
 
+	bridge := doJSON(http.MethodGet, "/api/v1/acquisition/wanted", svcToken, nil)
+	if bridge.Code != 200 || !bytes.Contains(bridge.Body.Bytes(), []byte("Severance")) {
+		t.Fatal(bridge.Code, bridge.Body.String())
+	}
+	if rec := doJSON(http.MethodGet, "/api/v1/acquisition/wanted", memberTok, nil); rec.Code != 401 {
+		t.Fatal(rec.Code)
+	}
 	// 6. External service pushes live download progress.
 	rec = doJSON(http.MethodPost, "/api/acquisition/status", svcToken, map[string]any{
 		"requestId":  created.ID,
@@ -438,5 +445,33 @@ INSERT INTO media_items(library_id,kind,path,title,sort_title,show_title,season_
 				}
 			}
 		})
+	}
+}
+
+func TestReconcileOutsideRecentHistory(t *testing.T) {
+	ctx := t.Context()
+	db, err := database.Open(filepath.Join(t.TempDir(), "history.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, user, err := auth.NewStore(db).EnsureBootstrap(ctx, "admin", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(Options{Store: media.NewStore(db), Log: slog.New(slog.DiscardHandler)})
+	defer app.Close()
+	if _, err = db.Exec(`INSERT INTO media_requests(user_id,kind,title,tmdb_id,status,release_date)
+ VALUES(?,'movie','Older request',500,'upcoming','2001-01-01')`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+ INSERT INTO media_requests(user_id,kind,title,tmdb_id,status) SELECT ?,'movie','Recent',i,'available' FROM n`, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	app.reconcileFulfilledRequests(ctx)
+	active, err := app.listMediaRequests(ctx, "active", 0)
+	if err != nil || len(active) != 1 || active[0].Status != reqStatusApproved {
+		t.Fatal(active, err)
 	}
 }

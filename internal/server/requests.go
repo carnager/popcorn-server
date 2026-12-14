@@ -119,15 +119,6 @@ func normalizeRequestKind(raw string) string {
 	}
 }
 
-func isActiveRequestStatus(status string) bool {
-	switch status {
-	case reqStatusPending, reqStatusUpcoming, reqStatusApproved, reqStatusSearching, reqStatusDownloading, reqStatusCopying, reqStatusImporting:
-		return true
-	default:
-		return false
-	}
-}
-
 func isValidExternalStatus(status string) bool {
 	switch status {
 	case reqStatusUpcoming, reqStatusApproved, reqStatusSearching, reqStatusDownloading, reqStatusCopying, reqStatusImporting, reqStatusAvailable, reqStatusFailed:
@@ -279,6 +270,10 @@ func (a *App) currentRequestIndex(ctx context.Context) map[string]MediaRequest {
 }
 
 func (a *App) listMediaRequests(ctx context.Context, statusFilter string, userID int64) ([]MediaRequest, error) {
+	return a.queryMediaRequests(ctx, statusFilter, userID, 200)
+}
+
+func (a *App) queryMediaRequests(ctx context.Context, statusFilter string, userID int64, limit int) ([]MediaRequest, error) {
 	if a.store == nil {
 		return []MediaRequest{}, nil
 	}
@@ -305,7 +300,8 @@ func (a *App) listMediaRequests(ctx context.Context, statusFilter string, userID
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	q += " ORDER BY r.updated_at DESC, r.id DESC LIMIT 200"
+	q += " ORDER BY r.updated_at DESC, r.id DESC LIMIT ?"
+	args = append(args, limit)
 
 	rows, err := a.store.DB().QueryContext(ctx, q, args...)
 	if err != nil {
@@ -369,18 +365,29 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 	if a.store == nil {
 		return
 	}
-	reqs, err := a.listMediaRequests(ctx, "", 0)
-	if err != nil || len(reqs) == 0 {
+	// The user-facing list is capped at 200. Only load matching fields
+	// for outstanding requests, regardless of how much history exists.
+	rows, err := a.store.DB().QueryContext(ctx, `SELECT id,user_id,kind,tmdb_id,imdb_id,tvdb_id,title,year,
+ coalesce(release_date,''),seasons_json,status FROM media_requests
+ WHERE status IN ('pending','upcoming','approved','searching','downloading','copying','importing')`)
+	if err != nil {
 		return
 	}
-	hasActive := false
-	for _, r := range reqs {
-		if isActiveRequestStatus(r.Status) {
-			hasActive = true
-			break
+	var reqs []MediaRequest
+	for rows.Next() {
+		var r MediaRequest
+		var seasons string
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Kind, &r.TMDbID, &r.IMDbID, &r.TVDbID, &r.Title, &r.Year, &r.ReleaseDate, &seasons, &r.Status); err != nil {
+			rows.Close()
+			return
 		}
+		if seasons != "" && json.Unmarshal([]byte(seasons), &r.Seasons) != nil {
+			continue
+		}
+		reqs = append(reqs, r)
 	}
-	if !hasActive {
+	rows.Close()
+	if rows.Err() != nil || len(reqs) == 0 {
 		return
 	}
 	own := a.fastOwnershipScope(ctx)
@@ -389,9 +396,6 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 	showSeasonsByTMDb := own.showSeasonsByTMDb
 
 	for _, r := range reqs {
-		if !isActiveRequestStatus(r.Status) {
-			continue
-		}
 		fulfilled := false
 		if r.Kind == "movie" {
 			if _, owned := scope.ownsMovieByID(r.TMDbID, r.IMDbID); owned {
@@ -423,15 +427,21 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 			_, _ = a.store.DB().ExecContext(ctx, `
 				UPDATE media_requests
 				SET status = ?, progress = 100, status_message = 'Available in library', updated_at = CURRENT_TIMESTAMP
-				WHERE id = ? AND status != ?`, reqStatusAvailable, r.ID, reqStatusAvailable)
+				WHERE id = ? AND status = ?`, reqStatusAvailable, r.ID, r.Status)
 			continue
 		}
 		// Promote upcoming requests to approved once release day is within 1 day.
 		if r.Status == reqStatusUpcoming && !isUpcomingReleaseDate(r.ReleaseDate) {
-			_, _ = a.store.DB().ExecContext(ctx, `
+			result, err := a.store.DB().ExecContext(ctx, `
 				UPDATE media_requests
 				SET status = ?, status_message = '', updated_at = CURRENT_TIMESTAMP
 				WHERE id = ? AND status = ?`, reqStatusApproved, r.ID, reqStatusUpcoming)
+			if err != nil {
+				continue
+			}
+			if changed, _ := result.RowsAffected(); changed == 0 {
+				continue
+			}
 			if updated, err := a.getMediaRequest(ctx, r.ID); err == nil {
 				go a.dispatchAcquisitionWebhook("request.approved", updated)
 			}
@@ -439,8 +449,18 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 		}
 		// Backfill missing release dates asynchronously so GET /api/requests never blocks on TMDb HTTP calls.
 		if (r.Status == reqStatusApproved || r.Status == reqStatusSearching) && r.ReleaseDate == "" && r.Year >= time.Now().UTC().Year() && a.tmdbConfigured() {
+			if _, running := a.releaseWork.LoadOrStore(r.ID, struct{}{}); running {
+				continue
+			}
+			select {
+			case a.releaseSlots <- struct{}{}:
+			default:
+				a.releaseWork.Delete(r.ID)
+				continue
+			}
 			reqCopy := r
 			go func() {
+				defer func() { <-a.releaseSlots; a.releaseWork.Delete(reqCopy.ID) }()
 				bctx, cancel := context.WithTimeout(a.ctx, 10*time.Second)
 				defer cancel()
 				_, _, _, _, _, _, rd := a.fetchTMDbRequestMeta(bctx, reqCopy.Kind, reqCopy.TMDbID, a.userMetadataLanguage(bctx, reqCopy.UserID))
@@ -1377,7 +1397,7 @@ func (a *App) acquisitionWanted(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	a.reconcileFulfilledRequests(r.Context())
 
-	reqs, err := a.listMediaRequests(r.Context(), "active", 0)
+	reqs, err := a.queryMediaRequests(r.Context(), "active", 0, -1)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

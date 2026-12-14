@@ -20,11 +20,12 @@ type Store struct {
 }
 
 type SearchOptions struct {
-	Query     string
-	LibraryID string
-	Kind      string
-	Genre     string
-	Decades   string
+	LibraryScope []string // nil allows all libraries, an empty slice allows none.
+	Query        string
+	LibraryID    string
+	Kind         string
+	Genre        string
+	Decades      string
 	// Filter-shelf dimensions. Studio and Country match a substring of the
 	// comma-separated columns; MaxDurationMS and ContentRatings are ignored
 	// when zero and empty.
@@ -48,10 +49,11 @@ type SearchOptions struct {
 }
 
 type ShowOptions struct {
-	Query     string
-	LibraryID string
-	Genre     string
-	Decades   string
+	LibraryScope []string // nil allows all libraries, an empty slice allows none.
+	Query        string
+	LibraryID    string
+	Genre        string
+	Decades      string
 	// Matched against the episodes that make up the show, the same columns the
 	// item search filters on.
 	Studio         string
@@ -806,13 +808,27 @@ func (s *Store) ListItems(ctx context.Context, libraryID, q, genre, sort string,
 }
 
 func (s *Store) ListItemsForUser(ctx context.Context, libraryID, q, genre, decades, sort, seenStatus string, userID int64, minRating float64, limit, offset int) ([]Item, error) {
-	if limit <= 0 {
-		limit = 250
+	return s.BrowseItems(ctx, SearchOptions{
+		Query:      q,
+		LibraryID:  libraryID,
+		Genre:      genre,
+		Decades:    decades,
+		Sort:       sort,
+		SeenStatus: seenStatus,
+		UserID:     userID,
+		MinRating:  minRating,
+		Limit:      limit,
+		Offset:     offset,
+	})
+}
+
+func (s *Store) BrowseItems(ctx context.Context, opts SearchOptions) ([]Item, error) {
+	if opts.Limit <= 0 {
+		opts.Limit = 250
 	}
-	if limit > 2000 {
-		limit = 2000
-	}
-	return s.searchItems(ctx, SearchOptions{Query: q, LibraryID: libraryID, Genre: genre, Decades: decades, Sort: sort, SeenStatus: seenStatus, UserID: userID, MinRating: minRating, Limit: limit, Offset: offset})
+	opts.Limit = min(2000, opts.Limit)
+	opts.Offset = max(0, opts.Offset)
+	return s.searchItems(ctx, opts)
 }
 
 func (s *Store) SearchItems(ctx context.Context, opts SearchOptions) ([]Item, error) {
@@ -1029,6 +1045,14 @@ func (s *Store) searchItems(ctx context.Context, opts SearchOptions) ([]Item, er
 		textArgs = append(textArgs, nq)
 	}
 	textWhere := "AND (\n\t" + strings.Join(textParts, "\n\tOR ") + "\n)"
+	if opts.LibraryScope != nil {
+		scope, err := json.Marshal(opts.LibraryScope)
+		if err != nil {
+			return nil, err
+		}
+		textWhere += " AND library_id IN (SELECT value FROM json_each(?))"
+		textArgs = append(textArgs, string(scope))
+	}
 	query := itemSelect + `
 FROM media_items
 WHERE (? = '' OR library_id = ?)
@@ -1064,7 +1088,7 @@ AND (
 	OR (? != '#' AND LOWER(COALESCE(NULLIF(sort_title, ''), title, '')) LIKE LOWER(?) || '%')
 )
 ` + textWhere + `
-` + orderBy + `
+` + orderBy + `, media_items.id
 LIMIT ? OFFSET ?`
 	args := []any{
 		libraryID, libraryID,
@@ -1665,6 +1689,14 @@ func (s *Store) SearchShows(ctx context.Context, opts ShowOptions) ([]ShowSummar
 		textArgs = append(textArgs, nq)
 	}
 	textWhere := "AND (\n\t" + strings.Join(textParts, "\n\tOR ") + "\n)"
+	if opts.LibraryScope != nil {
+		scope, err := json.Marshal(opts.LibraryScope)
+		if err != nil {
+			return nil, err
+		}
+		textWhere += " AND mi.library_id IN (SELECT value FROM json_each(?))"
+		textArgs = append(textArgs, string(scope))
+	}
 	orderBy := "ORDER BY sort_title"
 	switch normalizedSort(opts.Sort) {
 	case "title_desc":
@@ -1735,7 +1767,7 @@ AND (
 	OR (? = 'unseen' AND (? <= 0 OR `+showCompletedEpisodes+` < COUNT(*)))
 	OR (? = 'started' AND ? > 0 AND `+showStartedEpisodes+` > 0 AND `+showCompletedEpisodes+` < COUNT(*))
 )
-`+orderBy+`
+`+orderBy+`, mi.library_id, mi.show_title
 LIMIT ? OFFSET ?`, append(append(append(append(append(append(append([]any{userID, libraryID, libraryID}, genreArgs...), studioArgs...), countryArgs...), opts.MaxDurationMS, opts.MaxDurationMS), contentRatingArgs...), nameStartsWith, nameStartsWith, nameStartsWith, nameStartsWith), append(textArgs, opts.MinRating, opts.MinRating, seenStatus, seenStatus, userID, seenStatus, userID, seenStatus, userID, limit, offset)...)...)
 	if err != nil {
 		return nil, err
@@ -2258,6 +2290,12 @@ func scanItem(row rowScanner) (Item, error) {
 }
 
 func (s *Store) SaveProgress(ctx context.Context, userID, itemID, positionMS, durationMS int64, completed bool) (PlaybackProgress, error) {
+	return s.SavePlayback(ctx, userID, itemID, positionMS, durationMS, completed, "")
+}
+
+// SavePlayback records the last settled position and player state together.
+// Pausing preserves the current session until an explicit stop.
+func (s *Store) SavePlayback(ctx context.Context, userID, itemID, positionMS, durationMS int64, completed bool, state string) (PlaybackProgress, error) {
 	if positionMS < 0 {
 		positionMS = 0
 	}
@@ -2268,13 +2306,14 @@ func (s *Store) SaveProgress(ctx context.Context, userID, itemID, positionMS, du
 		positionMS = durationMS
 	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO playback_progress(user_id, item_id, position_ms, duration_ms, completed, updated_at)
-VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+INSERT INTO playback_progress(user_id, item_id, position_ms, duration_ms, completed, updated_at, active)
+VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ? = 'playing')
 ON CONFLICT(user_id, item_id) DO UPDATE SET
+	active=CASE WHEN ? IN ('playing','stopped') THEN excluded.active ELSE playback_progress.active END,
 	position_ms=excluded.position_ms,
 	duration_ms=excluded.duration_ms,
 	completed=MAX(playback_progress.completed, excluded.completed),
-	updated_at=CURRENT_TIMESTAMP`, userID, itemID, positionMS, durationMS, boolInt(completed))
+	updated_at=CURRENT_TIMESTAMP`, userID, itemID, positionMS, durationMS, boolInt(completed), state, state)
 	if err != nil {
 		return PlaybackProgress{}, err
 	}

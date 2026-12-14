@@ -4,7 +4,7 @@
 <style>body{font:16px/1.6 system-ui;max-width:54rem;margin:3rem auto;padding:0 1rem;color:#203238}a{color:#006959}code,pre{background:#edf3f4;padding:.3rem;border-radius:.25rem}pre{padding:1rem;overflow:auto}summary,button{cursor:pointer}details{border-top:1px solid #d5dddd;padding:1rem 0}button,input{font:inherit;padding:.3rem}</style>
 <h1>popcornd API <small>v1</small></h1>
 <p>Use <code>/api/v1</code> as the base path. Sign in with <code>POST /auth/login</code> and send the returned token as <code>Authorization: Bearer TOKEN</code>. This explorer uses your Cinnamon session cookie for read requests. <a href="openapi.json">OpenAPI document</a></p>
-<p>Read tokens cover one library. Play tokens also allow streaming and progress updates for the owner. Scan tokens only queue scans. Only administrators can issue or revoke tokens and manage Studio metadata.</p>
+<p>Read tokens cover one library. Play tokens also allow streaming and progress updates for the owner. Scan tokens queue scoped scans and read their library’s scan status. Acquisition routes use the popcorn-fetch bridge credential or an administrator session. Only administrators can issue or revoke tokens and manage Studio metadata.</p>
 <p>Page through items using limit (1–2000) and offset. Stream the original with a Range header. Progress values use milliseconds. Subscribe to events with EventSource and refresh the library on a reset event.</p>
 <main></main>
 <script type="module">
@@ -14,15 +14,34 @@ for(const [path,methods] of Object.entries(spec.paths))for(const [method,op] of 
  document.querySelector("main").append(d)
  function add(tag,text){const el=document.createElement(tag);el.textContent=text;d.append(el);return el}
  add("summary",method.toUpperCase()+" "+path+"  ·  "+op.summary)
+ add("p","Access · "+op["x-scope"])
  if(op.description)add("p",op.description)
- const fields=(op.parameters||[]).map(p=>{const el=add("input","");el.placeholder=p.name;el.setAttribute("aria-label",p.name);return [p,el]})
+ const fields=(op.parameters||[]).map(p=>{const el=add("input","");el.placeholder=p.name+(p.required?" (required)":"");el.required=!!p.required;el.setAttribute("aria-label",p.name);return [p,el]})
  if(op.requestBody)add("pre",JSON.stringify(op.requestBody.content["application/json"].example,null,2))
- if(method==="get"&&!/events|stream|image/.test(path)){
+ for(const [status,response] of Object.entries(op.responses)){
+ const schema=response.content?.["application/json"]?.schema
+ if(!schema)continue
+ const box=add("details",""),title=document.createElement("summary"),pre=document.createElement("pre")
+ title.textContent=status+" · Response schema"
+ pre.textContent=JSON.stringify(schema,null,2)
+ box.append(title,pre)
+ }
+ if(method==="get"&&!/\/events$|\/stream$|\/image\//.test(path)){
  const btn=add("button","Try request"),out=add("pre","")
  btn.onclick=async()=>{let target=path;const query=new URLSearchParams()
- for(const [p,el] of fields){if(el.value){if(p.in==="path")target=target.replace("{"+p.name+"}",encodeURIComponent(el.value));else query.set(p.name,el.value)}}
- const res=await fetch("/api/v1"+target+"?"+query)
+ for(const [p,el] of fields){if(!el.reportValidity())return;if(el.value){if(p.in==="path")target=target.replace("{"+p.name+"}",encodeURIComponent(el.value));else query.set(p.name,el.value)}}
+ const res=await fetch("/api/v1"+target+"?"+query,{headers:{Accept:"application/json, application/problem+json"}})
  const body=await res.text();try{out.textContent=JSON.stringify(JSON.parse(body),null,2)}catch{out.textContent=body}}
  }
+}
+const heading=document.createElement("h2")
+heading.textContent="Response and request models"
+document.querySelector("main").append(heading)
+for(const [name,schema] of Object.entries(spec.components.schemas)){
+ const d=document.createElement("details"),title=document.createElement("summary"),pre=document.createElement("pre")
+ title.textContent=name
+ pre.textContent=JSON.stringify(schema,null,2)
+ d.append(title,pre)
+ document.querySelector("main").append(d)
 }
 </script></html>
