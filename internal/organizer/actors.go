@@ -94,6 +94,7 @@ func writeActorPortrait(dir, actorName string, data []byte, overwrite bool) (str
 			_ = os.Remove(filepath.Join(dir, stemName+otherExt))
 		}
 	}
+	media.InvalidateActorDirCache(dir)
 	return dest, nil
 }
 

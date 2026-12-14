@@ -273,6 +273,8 @@ export interface JobView {
 
 export interface InboxState {
   incoming?: string;
+  defaultIncoming?: string;
+  incomingCustom?: boolean;
   folders: string[];
   libraries?: StudioLib[];
   tmdb: boolean;

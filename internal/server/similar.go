@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"popcorn/internal/media"
@@ -147,30 +148,51 @@ func (a *App) similarItems(ctx context.Context, item media.Item) []media.Item {
 
 // fetchTMDbMovieList returns the de-duplicated TMDb movie ids from a list
 // endpoint (recommendations or similar), kept in ranked order. It walks several
-// pages because owned titles can sit past the first page of 20 results.
+// pages (page 2..maxPages concurrently) because owned titles can sit past the
+// first page of 20 results.
 func (a *App) fetchTMDbMovieList(ctx context.Context, path string) []string {
 	const maxPages = 5
+	type pageResult struct {
+		Page       int `json:"page"`
+		TotalPages int `json:"total_pages"`
+		Results    []struct {
+			ID int `json:"id"`
+		} `json:"results"`
+	}
+	var first pageResult
+	if err := a.tmdbGet(ctx, path, url.Values{"page": {"1"}}, &first); err != nil {
+		return nil
+	}
+	pages := make([]pageResult, 1, maxPages)
+	pages[0] = first
+	lastPage := first.TotalPages
+	if lastPage > maxPages {
+		lastPage = maxPages
+	}
+	if len(first.Results) > 0 && lastPage > 1 {
+		rest := make([]pageResult, lastPage-1)
+		var wg sync.WaitGroup
+		for p := 2; p <= lastPage; p++ {
+			wg.Add(1)
+			go func(pageNum int) {
+				defer wg.Done()
+				var res pageResult
+				if err := a.tmdbGet(ctx, path, url.Values{"page": {strconv.Itoa(pageNum)}}, &res); err == nil {
+					rest[pageNum-2] = res
+				}
+			}(p)
+		}
+		wg.Wait()
+		pages = append(pages, rest...)
+	}
 	var ids []string
 	seen := map[int]bool{}
-	for page := 1; page <= maxPages; page++ {
-		var res struct {
-			Page       int `json:"page"`
-			TotalPages int `json:"total_pages"`
-			Results    []struct {
-				ID int `json:"id"`
-			} `json:"results"`
-		}
-		if err := a.tmdbGet(ctx, path, url.Values{"page": {strconv.Itoa(page)}}, &res); err != nil {
-			break
-		}
+	for _, res := range pages {
 		for _, item := range res.Results {
 			if item.ID > 0 && !seen[item.ID] {
 				seen[item.ID] = true
 				ids = append(ids, strconv.Itoa(item.ID))
 			}
-		}
-		if len(res.Results) == 0 || page >= res.TotalPages {
-			break
 		}
 	}
 	return ids

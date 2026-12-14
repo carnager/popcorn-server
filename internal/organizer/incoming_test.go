@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"popcorn/internal/config"
 )
 
 const incomingMovie = "Ausloeschung.2018.German.DL.1080p.BluRay.x264-RH"
@@ -283,5 +285,49 @@ func TestDeleteIncomingOnlyDeletesIncomingEntries(t *testing.T) {
 	}
 	if exists(ignDir) {
 		t.Fatal("ignored incoming folder still exists on disk")
+	}
+}
+
+func TestDefaultIncomingCommonParentAndOverride(t *testing.T) {
+	// Nested Kids library listed first must NOT hijack _incoming away from /Volumes/media/Videos/_incoming.
+	libs := []config.Library{
+		{ID: "kids", Name: "Kids", Path: "/Volumes/media/Videos/Kids/Movies", Type: "movies"},
+		{ID: "movies", Name: "Movies", Path: "/Volumes/media/Videos/Movies", Type: "movies"},
+		{ID: "tv", Name: "TV", Path: "/Volumes/media/Videos/TV", Type: "tv"},
+	}
+	want := filepath.FromSlash("/Volumes/media/Videos/_incoming")
+	if got := defaultIncomingFolderForLibs(libs); got != want {
+		t.Fatalf("defaultIncomingFolderForLibs = %q, want %q", got, want)
+	}
+
+	// SetIncoming lets the user override, disable, and reset to default.
+	h := newHarness(t)
+	custom := filepath.Join(t.TempDir(), "custom_inbox")
+	if err := h.s.SetIncoming(h.ctx, custom, false); err != nil {
+		t.Fatalf("SetIncoming custom: %v", err)
+	}
+	if got := h.s.IncomingDir(); got != custom || !h.s.IncomingCustom() {
+		t.Fatalf("after custom: dir=%q custom=%v", got, h.s.IncomingCustom())
+	}
+
+	// Disabling clears active incoming so scanFolders no longer includes it.
+	if err := h.s.SetIncoming(h.ctx, "", false); err != nil {
+		t.Fatalf("SetIncoming disable: %v", err)
+	}
+	if got := h.s.IncomingDir(); got != "" || !h.s.IncomingCustom() {
+		t.Fatalf("after disable: dir=%q custom=%v", got, h.s.IncomingCustom())
+	}
+	for _, f := range h.s.scanFolders() {
+		if strings.HasSuffix(f, IncomingName) {
+			t.Fatalf("disabled incoming still present in scanFolders: %v", h.s.scanFolders())
+		}
+	}
+
+	// Resetting restores the auto-detected default.
+	if err := h.s.SetIncoming(h.ctx, "", true); err != nil {
+		t.Fatalf("SetIncoming reset: %v", err)
+	}
+	if got := h.s.IncomingDir(); got != h.incomingDir() || h.s.IncomingCustom() {
+		t.Fatalf("after reset: dir=%q want=%q custom=%v", got, h.incomingDir(), h.s.IncomingCustom())
 	}
 }

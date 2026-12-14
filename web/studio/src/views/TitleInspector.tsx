@@ -45,6 +45,28 @@ function toCsvList(val: string): string[] {
     .filter(Boolean);
 }
 
+// Small LRU cache of StudioTitleDetail responses so switching back and forth
+// between titles in LibraryView renders instantaneously while revalidating.
+const DETAIL_CACHE_MAX = 64;
+const detailCache = new Map<string, StudioTitleDetail>();
+
+function cacheGetDetail(id: string): StudioTitleDetail | undefined {
+  const hit = detailCache.get(id);
+  if (!hit) return undefined;
+  detailCache.delete(id);
+  detailCache.set(id, hit);
+  return hit;
+}
+
+function cachePutDetail(id: string, d: StudioTitleDetail) {
+  detailCache.delete(id);
+  detailCache.set(id, d);
+  if (detailCache.size > DETAIL_CACHE_MAX) {
+    const oldest = detailCache.keys().next().value;
+    if (oldest !== undefined) detailCache.delete(oldest);
+  }
+}
+
 export function TitleInspector({
   titleId,
   libraryName,
@@ -198,12 +220,29 @@ export function TitleInspector({
     const ac = new AbortController();
     loadAbortRef.current = ac;
     const seq = ++loadSeqRef.current;
-    if (!silent) setLoading(true);
+    const cached = !silent ? cacheGetDetail(titleId) : undefined;
+    if (cached) {
+      setDetail(cached);
+      syncFormState(cached.nfo);
+      setSearchQ(cached.title.title);
+      if (cached.title.kind === "movie" && artKind === "season") {
+        setArtKind("poster");
+      }
+      if (cached.seasons?.length) {
+        setOpenSeasons({ [cached.seasons[0].number]: true });
+      } else {
+        setOpenSeasons({});
+      }
+      setLoading(false);
+    } else if (!silent) {
+      setLoading(true);
+    }
     try {
       const d = await api<StudioTitleDetail>(q("/api/studio/title", { id: titleId }), {
         signal: ac.signal,
       });
       if (seq !== loadSeqRef.current) return;
+      cachePutDetail(titleId, d);
       setDetail(d);
       syncFormState(d.nfo);
       setSearchQ(d.title.title);
@@ -211,7 +250,7 @@ export function TitleInspector({
         setArtKind("poster");
       }
       if (d.seasons?.length) {
-        setOpenSeasons({ [d.seasons[0].number]: true });
+        setOpenSeasons((prev) => (Object.keys(prev).length > 0 ? prev : { [d.seasons![0].number]: true }));
       } else {
         setOpenSeasons({});
       }
@@ -284,6 +323,7 @@ export function TitleInspector({
         method: "PUT",
         body: payload,
       });
+      cachePutDetail(detail.title.id, updated);
       setDetail(updated);
       syncFormState(updated.nfo);
       toast("NFO saved cleanly", "ok");
@@ -353,6 +393,7 @@ export function TitleInspector({
             : picked,
         },
       });
+      cachePutDetail(detail.title.id, updated);
       setDetail(updated);
       syncFormState(updated.nfo);
       setShowRescrape(false);

@@ -1297,6 +1297,157 @@ func ActorDirsForShow(root, path string) []string {
 	return tvActorDirs(root, path)
 }
 
+type actorDirIndex struct {
+	mtime     int64
+	checkedAt time.Time
+	exact     map[string]struct{}
+	lower     map[string]string
+}
+
+var (
+	actorDirCacheMu sync.RWMutex
+	actorDirCache   = map[string]*actorDirIndex{}
+)
+
+// InvalidateActorDirCache drops the cached file listing for dir (or all dirs
+// when dir is empty) after writing or removing an actor portrait.
+func InvalidateActorDirCache(dir string) {
+	actorDirCacheMu.Lock()
+	defer actorDirCacheMu.Unlock()
+	if dir == "" {
+		actorDirCache = map[string]*actorDirIndex{}
+		return
+	}
+	delete(actorDirCache, filepath.Clean(dir))
+}
+
+func loadActorDirIndex(dir string) *actorDirIndex {
+	clean := filepath.Clean(dir)
+	now := time.Now()
+
+	actorDirCacheMu.RLock()
+	cached := actorDirCache[clean]
+	actorDirCacheMu.RUnlock()
+
+	// For large shared actor directories (e.g. 30k+ portraits on NFS), avoid even
+	// re-statting the directory more than once every 2 seconds.
+	if cached != nil && len(cached.lower) >= 200 && now.Sub(cached.checkedAt) < 2*time.Second {
+		return cached
+	}
+
+	info, err := os.Stat(clean)
+	if err != nil || !info.IsDir() {
+		if cached != nil {
+			actorDirCacheMu.Lock()
+			delete(actorDirCache, clean)
+			actorDirCacheMu.Unlock()
+		}
+		return nil
+	}
+	mtime := info.ModTime().UnixNano()
+	if cached != nil && cached.mtime == mtime {
+		actorDirCacheMu.Lock()
+		if cur := actorDirCache[clean]; cur == cached {
+			cur.checkedAt = now
+		}
+		actorDirCacheMu.Unlock()
+		return cached
+	}
+
+	entries, err := os.ReadDir(clean)
+	if err != nil {
+		return nil
+	}
+	exact := make(map[string]struct{}, len(entries))
+	lower := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		exact[name] = struct{}{}
+		lc := strings.ToLower(name)
+		if _, exists := lower[lc]; !exists {
+			lower[lc] = name
+		}
+	}
+	idx := &actorDirIndex{
+		mtime:     mtime,
+		checkedAt: now,
+		exact:     exact,
+		lower:     lower,
+	}
+	actorDirCacheMu.Lock()
+	if len(actorDirCache) > 256 {
+		// Evict small per-title entries so the cache stays bounded while keeping
+		// large shared actor directories warm.
+		for k, v := range actorDirCache {
+			if len(v.lower) < 200 {
+				delete(actorDirCache, k)
+			}
+		}
+	}
+	actorDirCache[clean] = idx
+	actorDirCacheMu.Unlock()
+	return idx
+}
+
+func (idx *actorDirIndex) lookup(dir string, candidates []string) string {
+	if idx == nil {
+		return ""
+	}
+	for _, candidate := range candidates {
+		if _, ok := idx.exact[candidate]; ok {
+			return filepath.Join(dir, candidate)
+		}
+	}
+	for _, candidate := range candidates {
+		if actual, ok := idx.lower[strings.ToLower(candidate)]; ok {
+			return filepath.Join(dir, actual)
+		}
+	}
+	return ""
+}
+
+// ActorThumbFinder resolves actor portrait paths across a fixed list of
+// directories, loading each directory's cached index at most once per batch.
+type ActorThumbFinder struct {
+	dirs    []string
+	indexes []*actorDirIndex
+}
+
+// NewActorThumbFinder prepares a batch lookup across actorDirs.
+func NewActorThumbFinder(actorDirs ...string) *ActorThumbFinder {
+	f := &ActorThumbFinder{
+		dirs:    make([]string, 0, len(actorDirs)),
+		indexes: make([]*actorDirIndex, 0, len(actorDirs)),
+	}
+	for _, dir := range actorDirs {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		if idx := loadActorDirIndex(dir); idx != nil {
+			f.dirs = append(f.dirs, dir)
+			f.indexes = append(f.indexes, idx)
+		}
+	}
+	return f
+}
+
+// Find returns the first matching portrait file path for name, or "".
+func (f *ActorThumbFinder) Find(name string) string {
+	if f == nil || len(f.dirs) == 0 {
+		return ""
+	}
+	candidates := actorImageCandidates(name)
+	for i, dir := range f.dirs {
+		if p := f.indexes[i].lookup(dir, candidates); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
 func FindActorThumb(name string, actorDirs ...string) string {
 	return actorThumbPath(name, actorDirs)
 }
@@ -1307,14 +1458,10 @@ func actorThumbPath(name string, actorDirs []string) string {
 		if dir == "" {
 			continue
 		}
-		for _, candidate := range candidates {
-			path := filepath.Join(dir, candidate)
-			if info, err := os.Stat(path); err == nil && !info.IsDir() {
-				return path
+		if idx := loadActorDirIndex(dir); idx != nil {
+			if p := idx.lookup(dir, candidates); p != "" {
+				return p
 			}
-		}
-		if path := actorThumbPathCaseInsensitive(dir, candidates); path != "" {
-			return path
 		}
 	}
 	return ""

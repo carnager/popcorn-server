@@ -1408,6 +1408,40 @@ WHERE path IN (`+strings.Join(placeholders, ",")+`)`, args...)
 	return out, rows.Err()
 }
 
+// EpisodesByDir returns all episode rows whose path resides directly or
+// recursively under dir, using the path B-tree index instead of scanning the
+// entire media_items table.
+func (s *Store) EpisodesByDir(ctx context.Context, dir string) ([]Item, error) {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	if clean == "" || clean == "." {
+		return nil, nil
+	}
+	sep := string(filepath.Separator)
+	low := clean
+	if !strings.HasSuffix(low, sep) {
+		low += sep
+	}
+	// ASCII '/' (47) + 1 = '0' (48), which turns a prefix match into an index range scan.
+	high := clean + string(filepath.Separator+1)
+	rows, err := s.db.QueryContext(ctx, itemSelect+`
+FROM media_items
+WHERE kind = 'episode' AND path >= ? AND path < ?
+ORDER BY season_number, episode_number, id`, low, high)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Item{}
+	for rows.Next() {
+		item, err := scanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) AllItems(ctx context.Context) ([]Item, error) {
 	rows, err := s.db.QueryContext(ctx, itemSelect+` FROM media_items ORDER BY kind, sort_title, season_number, episode_number`)
 	if err != nil {

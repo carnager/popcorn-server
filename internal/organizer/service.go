@@ -94,8 +94,10 @@ type Summary struct {
 
 // State is the whole inbox.
 type State struct {
-	Incoming    string         `json:"incoming,omitempty"`
-	Folders     []string       `json:"folders"`
+	Incoming        string         `json:"incoming,omitempty"`
+	DefaultIncoming string         `json:"defaultIncoming,omitempty"`
+	IncomingCustom  bool           `json:"incomingCustom,omitempty"`
+	Folders         []string       `json:"folders"`
 	Libraries   []StudioLib    `json:"libraries,omitempty"`
 	TMDb        bool           `json:"tmdb"`
 	Scanning   bool           `json:"scanning"`
@@ -115,8 +117,10 @@ type Options struct {
 	DB        *sql.DB
 	Log       *slog.Logger
 	TMDb      TMDb // nil when no key is configured
-	Libraries []config.Library
-	Items     func(context.Context) ([]media.Item, error)
+	Libraries     []config.Library
+	Items         func(context.Context) ([]media.Item, error)
+	ItemByID      func(context.Context, int64) (media.Item, error)
+	EpisodesByDir func(context.Context, string) ([]media.Item, error)
 	ShowNFO   func(ctx context.Context, libraryID, show string) string
 	Lister    ArchiveLister
 	// ScanPaths has the library scanner pick up published folders.
@@ -155,8 +159,10 @@ type Service struct {
 	db      *sql.DB
 	log     *slog.Logger
 	tmdb    TMDb
-	libs    []config.Library
-	items   func(context.Context) ([]media.Item, error)
+	libs          []config.Library
+	items         func(context.Context) ([]media.Item, error)
+	itemByID      func(context.Context, int64) (media.Item, error)
+	episodesByDir func(context.Context, string) ([]media.Item, error)
 	showNFO func(ctx context.Context, libraryID, show string) string
 	lister  ArchiveLister
 
@@ -201,8 +207,10 @@ type Service struct {
 	recheck    bool
 	lastViewed atomic.Int64
 
-	incoming  string // <library parent>/_incoming, "" if there is none
-	revision  atomic.Int64
+	incoming         string // active incoming folder, "" when disabled or none
+	incomingCustom   bool   // true when inbox.incoming is explicitly set in app_settings
+	incomingOverride string // custom path, or "" when explicitly disabled
+	revision         atomic.Int64
 	pulseMu   sync.Mutex
 	pulseAt   time.Time
 	pulseScan time.Time
@@ -229,7 +237,7 @@ const recheckWhileViewed = 10 * time.Minute
 func New(ctx context.Context, opts Options) *Service {
 	s := &Service{
 		db: opts.DB, log: opts.Log, tmdb: opts.TMDb, libs: opts.Libraries,
-		items: opts.Items, showNFO: opts.ShowNFO, lister: opts.Lister,
+		items: opts.Items, itemByID: opts.ItemByID, episodesByDir: opts.EpisodesByDir, showNFO: opts.ShowNFO, lister: opts.Lister,
 		entries:   map[string]*entry{},
 		scanPaths: opts.ScanPaths, indexed: opts.Indexed, probe: opts.Probe, fetchImage: opts.FetchImage, fetchTheme: opts.FetchTheme, fetchTrailer: opts.FetchTrailer,
 	}
@@ -296,6 +304,11 @@ func New(ctx context.Context, opts Options) *Service {
 	var raw string
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'inbox.folders'`).Scan(&raw); err == nil {
 		_ = json.Unmarshal([]byte(raw), &s.folders)
+	}
+	var incRaw string
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'inbox.incoming'`).Scan(&incRaw); err == nil {
+		s.incomingCustom = true
+		s.incomingOverride = strings.TrimSpace(incRaw)
 	}
 	s.loadAuditCache(ctx)
 	s.incoming = incomingFolder(s)
@@ -431,6 +444,92 @@ func (s *Service) ytdlpTools() (ytdlp, ffmpeg, cookies string) {
 	ytdlp, ffmpeg, cookies = s.ytdlp, s.ffmpeg, s.ytdlpCookies
 	s.mu.RUnlock()
 	return ytdlp, ffmpeg, cookies
+}
+
+// IncomingDir returns the active incoming folder (or "" if disabled).
+func (s *Service) IncomingDir() string {
+	s.mu.RLock()
+	inc := s.incoming
+	s.mu.RUnlock()
+	return inc
+}
+
+// DefaultIncomingDir returns the auto-detected incoming folder for the current libraries.
+func (s *Service) DefaultIncomingDir() string {
+	s.mu.RLock()
+	libs := append([]config.Library(nil), s.libs...)
+	s.mu.RUnlock()
+	return defaultIncomingFolderForLibs(libs)
+}
+
+// IncomingCustom reports whether the user has explicitly overridden or disabled
+// the incoming folder via inbox.incoming.
+func (s *Service) IncomingCustom() bool {
+	s.mu.RLock()
+	custom := s.incomingCustom
+	s.mu.RUnlock()
+	return custom
+}
+
+// SetIncoming overrides or disables the auto-watched incoming folder, or resets
+// it back to the auto-detected common library parent when resetToDefault is true.
+func (s *Service) SetIncoming(ctx context.Context, path string, resetToDefault bool) error {
+	if resetToDefault {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM app_settings WHERE key = 'inbox.incoming'`); err != nil {
+			return err
+		}
+		s.mu.Lock()
+		s.incomingCustom = false
+		s.incomingOverride = ""
+		s.incoming = incomingFolder(s)
+		s.entries = map[string]*entry{}
+		s.mu.Unlock()
+		s.pulseMu.Lock()
+		s.pulseSig = ""
+		s.pulseMu.Unlock()
+		s.revision.Add(1)
+		return nil
+	}
+	clean := strings.TrimSpace(path)
+	if clean != "" {
+		if !filepath.IsAbs(clean) {
+			return fmt.Errorf("%s: use an absolute path", clean)
+		}
+		clean = filepath.Clean(clean)
+		s.mu.RLock()
+		libs := append([]config.Library(nil), s.libs...)
+		s.mu.RUnlock()
+		if pathOverlapsLibs(clean, libs) {
+			return fmt.Errorf("%s: overlaps a configured library", clean)
+		}
+		if info, err := os.Stat(clean); err == nil {
+			if !info.IsDir() {
+				return fmt.Errorf("%s: not a folder", clean)
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			// Verify parent exists so a mistyped mount path isn't silently accepted.
+			if pinfo, perr := os.Stat(filepath.Dir(clean)); perr != nil || !pinfo.IsDir() {
+				return fmt.Errorf("%s: parent folder not found on the server", filepath.Dir(clean))
+			}
+		} else {
+			return fmt.Errorf("%s: %w", clean, err)
+		}
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO app_settings(key, value) VALUES ('inbox.incoming', ?)
+ON CONFLICT(key) DO UPDATE SET value = excluded.value`, clean); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.incomingCustom = true
+	s.incomingOverride = clean
+	s.incoming = clean
+	s.entries = map[string]*entry{}
+	s.mu.Unlock()
+	s.pulseMu.Lock()
+	s.pulseSig = ""
+	s.pulseMu.Unlock()
+	s.revision.Add(1)
+	return nil
 }
 
 // Folders returns the configured download folders.
@@ -660,7 +759,8 @@ func (s *Service) scan(ctx context.Context) error {
 			continue
 		}
 		for _, r := range releases {
-			r.Incoming = s.incoming != "" && folder == s.incoming
+			inc := s.IncomingDir()
+			r.Incoming = inc != "" && folder == inc
 			if r.Busy && !r.partial && s.isSettled(filepath.Join(r.Folder, r.Entry)) {
 				r.Busy = false
 			}
@@ -1060,7 +1160,7 @@ func (s *Service) State() State {
 		libs = append(libs, StudioLib{ID: l.ID, Name: l.Name, Type: l.Type, Path: l.Path})
 	}
 	st := State{
-		Folders: append([]string{}, s.folders...), Libraries: libs, Incoming: s.incoming, TMDb: s.tmdb != nil, Scanning: s.scanning, Matching: s.matching,
+		Folders: append([]string{}, s.folders...), Libraries: libs, Incoming: s.incoming, DefaultIncoming: defaultIncomingFolderForLibs(s.libs), IncomingCustom: s.incomingCustom, TMDb: s.tmdb != nil, Scanning: s.scanning, Matching: s.matching,
 		MatchDone: s.matchDone, MatchTotal: s.matchTotal, Error: s.lastErr, Counts: map[string]int{},
 		Releases: make([]Summary, 0, len(s.entries)),
 	}
@@ -1243,7 +1343,7 @@ func (s *Service) AddManual(ctx context.Context, path string) (string, error) {
 	if s.insideLibrary(path) {
 		return "", fmt.Errorf("this is already inside a library")
 	}
-	if s.incoming != "" && (path == s.incoming || strings.HasPrefix(path, s.incoming+string(filepath.Separator))) {
+	if inc := s.IncomingDir(); inc != "" && (path == inc || strings.HasPrefix(path, inc+string(filepath.Separator))) {
 		return "", fmt.Errorf("files in %s are already listed", IncomingName)
 	}
 	r, ok := DetectPath(ctx, path, s.lister, time.Now())

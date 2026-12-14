@@ -40,8 +40,10 @@ func (a *App) startOrganizer() {
 		DB:        a.store.DB(),
 		Log:       a.log,
 		TMDb:      tmdb,
-		Libraries: cfg.Libraries,
-		Items:     func(ctx context.Context) ([]media.Item, error) { return a.store.AllItems(ctx) },
+		Libraries:     cfg.Libraries,
+		Items:         func(ctx context.Context) ([]media.Item, error) { return a.store.AllItems(ctx) },
+		ItemByID:      func(ctx context.Context, id int64) (media.Item, error) { return a.store.GetItem(ctx, id) },
+		EpisodesByDir: func(ctx context.Context, dir string) ([]media.Item, error) { return a.store.EpisodesByDir(ctx, dir) },
 		ShowNFO: func(ctx context.Context, libraryID, show string) string {
 			path, _ := a.store.ShowNFOPath(ctx, libraryID, show)
 			return path
@@ -153,7 +155,12 @@ func (a *App) inboxSettings(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"folders": a.organizer.Folders()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"folders":         a.organizer.Folders(),
+		"incoming":        a.organizer.IncomingDir(),
+		"defaultIncoming": a.organizer.DefaultIncomingDir(),
+		"incomingCustom":  a.organizer.IncomingCustom(),
+	})
 }
 
 func (a *App) inboxSettingsSave(w http.ResponseWriter, r *http.Request) {
@@ -161,18 +168,36 @@ func (a *App) inboxSettingsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Folders []string `json:"folders"`
+		Folders       []string `json:"folders"`
+		Incoming      *string  `json:"incoming"`
+		ResetIncoming bool     `json:"resetIncoming"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
+	}
+	if in.ResetIncoming {
+		if err := a.organizer.SetIncoming(r.Context(), "", true); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	} else if in.Incoming != nil {
+		if err := a.organizer.SetIncoming(r.Context(), *in.Incoming, false); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 	if err := a.organizer.SetFolders(r.Context(), in.Folders); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	a.organizer.Refresh(a.ctx)
-	writeJSON(w, http.StatusOK, map[string]any{"folders": a.organizer.Folders()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"folders":         a.organizer.Folders(),
+		"incoming":        a.organizer.IncomingDir(),
+		"defaultIncoming": a.organizer.DefaultIncomingDir(),
+		"incomingCustom":  a.organizer.IncomingCustom(),
+	})
 }
 
 func (a *App) inboxSearch(w http.ResponseWriter, r *http.Request) {

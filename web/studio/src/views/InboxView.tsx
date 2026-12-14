@@ -117,6 +117,8 @@ export function InboxView({
 
   // Watch folder settings drawer
   const [showSettings, setShowSettings] = useState(false);
+  const [incomingText, setIncomingText] = useState("");
+  const [resetIncoming, setResetIncoming] = useState(false);
   const [foldersText, setFoldersText] = useState("");
   const [savingSettings, setSavingSettings] = useState(false);
 
@@ -487,6 +489,8 @@ export function InboxView({
   };
 
   const openSettings = () => {
+    setIncomingText(inbox?.incoming || "");
+    setResetIncoming(false);
     setFoldersText((inbox?.folders || []).join("\n"));
     setShowSettings((v) => !v);
     setShowBrowser(false);
@@ -499,7 +503,14 @@ export function InboxView({
         .split("\n")
         .map((s) => s.trim())
         .filter(Boolean);
-      await api("/api/inbox/settings", { method: "PUT", body: { folders } });
+      const trimmedIncoming = incomingText.trim();
+      const body: { folders: string[]; incoming?: string; resetIncoming?: boolean } = { folders };
+      if (resetIncoming) {
+        body.resetIncoming = true;
+      } else if (trimmedIncoming !== (inbox?.incoming || "")) {
+        body.incoming = trimmedIncoming;
+      }
+      await api("/api/inbox/settings", { method: "PUT", body });
       setShowSettings(false);
       toast("Watch folders saved", "ok");
       onReload();
@@ -727,23 +738,74 @@ export function InboxView({
 
       {/* Watch folder settings panel */}
       {showSettings && (
-        <div className="shrink-0 border-b border-line bg-rail px-4 py-3 flex flex-col gap-2">
+        <div className="shrink-0 border-b border-line bg-rail px-4 py-3 flex flex-col gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-ink">Watched Download Folders (one path per line)</span>
+            <span className="text-xs font-semibold text-ink">Inbox &amp; Watched Folders</span>
             <button type="button" onClick={() => setShowSettings(false)} className="text-ink-3 hover:text-ink cursor-pointer">
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <textarea
-            rows={3}
-            value={foldersText}
-            onChange={(e) => setFoldersText(e.target.value)}
-            className="rounded-md border border-line-strong bg-surface p-2 font-mono text-xs text-ink outline-none focus:border-accent"
-            placeholder="/mnt/nas/Videos/_incoming"
-          />
+
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
+                Incoming folder (files leave after import)
+              </span>
+              <div className="flex items-center gap-1.5">
+                {inbox?.defaultIncoming && (incomingText.trim() !== inbox.defaultIncoming || inbox.incomingCustom) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncomingText(inbox.defaultIncoming || "");
+                      setResetIncoming(true);
+                    }}
+                    className="text-[11.5px] text-accent hover:underline cursor-pointer"
+                  >
+                    Use default ({inbox.defaultIncoming})
+                  </button>
+                )}
+                {incomingText.trim() !== "" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIncomingText("");
+                      setResetIncoming(false);
+                    }}
+                    className="text-[11.5px] text-danger hover:underline cursor-pointer"
+                  >
+                    Disable
+                  </button>
+                )}
+              </div>
+            </div>
+            <input
+              type="text"
+              value={incomingText}
+              onChange={(e) => {
+                setIncomingText(e.target.value);
+                setResetIncoming(false);
+              }}
+              className="h-8 rounded-md border border-line-strong bg-surface px-2.5 font-mono text-xs text-ink outline-none focus:border-accent"
+              placeholder={inbox?.defaultIncoming ? `Disabled (default: ${inbox.defaultIncoming})` : "Disabled — leave empty or enter an absolute path"}
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
+              Additional watched folders (read-only, one path per line)
+            </span>
+            <textarea
+              rows={3}
+              value={foldersText}
+              onChange={(e) => setFoldersText(e.target.value)}
+              className="rounded-md border border-line-strong bg-surface p-2 font-mono text-xs text-ink outline-none focus:border-accent"
+              placeholder="/Volumes/media/Downloads"
+            />
+          </div>
+
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] text-ink-3">
-              {inbox?.incoming ? `Auto-watched incoming folder: ${inbox.incoming}` : "Drop movies or TV folders into any watched path."}
+              Leave Incoming empty to disable auto-watching <span className="font-mono">_incoming</span>.
             </span>
             <div className="flex gap-1.5">
               <Button size="xs" variant="ghost" onClick={() => setShowSettings(false)}>

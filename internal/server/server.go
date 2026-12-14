@@ -981,14 +981,28 @@ func (a *App) actorsForResponse(actors []media.Actor) []media.Actor {
 }
 
 func (a *App) actorsForItemResponse(item media.Item, actors []media.Actor) []media.Actor {
+	if len(actors) == 0 {
+		return []media.Actor{}
+	}
+	lib := config.Library{ID: item.LibraryID, Type: "movies", Path: a.libraryRoot(item.LibraryID)}
+	if item.Kind == "episode" {
+		lib.Type = "tv"
+	}
+	itemDirs := media.ActorDirsForItem(lib, item.Path)
+	sharedDir := a.actorsDir()
+	if sharedDir != "" {
+		itemDirs = append([]string{sharedDir}, itemDirs...)
+	}
+	finder := media.NewActorThumbFinder(itemDirs...)
+	itemIDStr := strconv.FormatInt(item.ID, 10)
 	out := make([]media.Actor, len(actors))
 	for i, actor := range actors {
-		if thumb := a.localActorThumbForItem(item, actor.Name); thumb != "" {
+		if thumb := finder.Find(actor.Name); thumb != "" {
 			actor.Thumb = a.actorImageURL(actor.Name, thumb, map[string]string{
-				"itemId": strconv.FormatInt(item.ID, 10),
+				"itemId": itemIDStr,
 			})
 		} else {
-			actor = a.actorForResponse(actor)
+			actor = a.actorForResponseNoDisk(actor)
 		}
 		out[i] = actor
 	}
@@ -996,19 +1010,28 @@ func (a *App) actorsForItemResponse(item media.Item, actors []media.Actor) []med
 }
 
 func (a *App) actorsForShowResponse(ctx context.Context, libraryID, showTitle string, actors []media.Actor) []media.Actor {
+	if len(actors) == 0 {
+		return []media.Actor{}
+	}
 	sample, err := a.store.ShowSampleItem(ctx, libraryID, showTitle)
 	if err != nil {
 		return a.actorsForResponse(actors)
 	}
+	root := a.libraryRoot(sample.LibraryID)
+	showDirs := media.ActorDirsForShow(root, sample.Path)
+	if sharedDir := a.actorsDir(); sharedDir != "" {
+		showDirs = append([]string{sharedDir}, showDirs...)
+	}
+	finder := media.NewActorThumbFinder(showDirs...)
 	out := make([]media.Actor, len(actors))
 	for i, actor := range actors {
-		if thumb := a.localActorThumbForShow(sample, actor.Name); thumb != "" {
+		if thumb := finder.Find(actor.Name); thumb != "" {
 			actor.Thumb = a.actorImageURL(actor.Name, thumb, map[string]string{
 				"libraryId": libraryID,
 				"showTitle": showTitle,
 			})
 		} else {
-			actor = a.actorForResponse(actor)
+			actor = a.actorForResponseNoDisk(actor)
 		}
 		out[i] = actor
 	}
@@ -1019,6 +1042,13 @@ func (a *App) actorsDir() string {
 	return a.config().EffectiveActorsDir()
 }
 
+func (a *App) actorForResponseNoDisk(actor media.Actor) media.Actor {
+	if thumb := a.localActorThumbPath(actor.Thumb); thumb != "" {
+		actor.Thumb = a.actorImageURL(actor.Name, thumb, nil)
+	}
+	return actor
+}
+
 func (a *App) actorForResponse(actor media.Actor) media.Actor {
 	if dir := a.actorsDir(); dir != "" {
 		if thumb := media.FindActorThumb(actor.Name, dir); thumb != "" {
@@ -1026,11 +1056,7 @@ func (a *App) actorForResponse(actor media.Actor) media.Actor {
 			return actor
 		}
 	}
-	if a.localActorThumbPath(actor.Thumb) == "" {
-		return actor
-	}
-	actor.Thumb = a.actorImageURL(actor.Name, actor.Thumb, nil)
-	return actor
+	return a.actorForResponseNoDisk(actor)
 }
 
 func (a *App) actorImageURL(name, thumb string, extra map[string]string) string {

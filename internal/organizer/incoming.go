@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"popcorn/internal/config"
 )
 
 // IncomingName is the folder next to the libraries whose contents are meant
@@ -22,37 +24,129 @@ const (
 	incomingRescan = 10 * time.Second
 )
 
-// incomingFolder is <library parent>/_incoming, unless that lies in a library.
-func incomingFolder(s *Service) string {
-	for _, l := range s.libs {
-		if l.Path == "" {
+func pathOverlapsLibs(dir string, libs []config.Library) bool {
+	clean := filepath.Clean(dir)
+	sep := string(filepath.Separator)
+	for _, l := range libs {
+		if strings.TrimSpace(l.Path) == "" {
 			continue
 		}
-		dir := filepath.Join(filepath.Dir(filepath.Clean(l.Path)), IncomingName)
-		if s.insideLibrary(dir) {
-			return ""
+		root := filepath.Clean(l.Path)
+		if clean == root || strings.HasPrefix(clean, root+sep) || strings.HasPrefix(root, clean+sep) {
+			return true
 		}
-		return dir
 	}
-	return ""
+	return false
+}
+
+func commonParentDir(dirs []string) string {
+	if len(dirs) == 0 {
+		return ""
+	}
+	split := func(p string) []string {
+		p = filepath.ToSlash(filepath.Clean(p))
+		p = strings.TrimPrefix(p, "/")
+		if p == "" {
+			return nil
+		}
+		return strings.Split(p, "/")
+	}
+	prefix := split(dirs[0])
+	for _, d := range dirs[1:] {
+		parts := split(d)
+		n := min(len(prefix), len(parts))
+		i := 0
+		for i < n && prefix[i] == parts[i] {
+			i++
+		}
+		prefix = prefix[:i]
+	}
+	if len(prefix) == 0 {
+		return ""
+	}
+	return filepath.FromSlash("/" + strings.Join(prefix, "/"))
+}
+
+// defaultIncomingFolderForLibs picks <common library parent>/_incoming so a
+// nested library like /Volumes/media/Videos/Kids/Movies does not hijack
+// _incoming away from /Volumes/media/Videos/_incoming.
+func defaultIncomingFolderForLibs(libs []config.Library) string {
+	var parents []string
+	for _, l := range libs {
+		p := strings.TrimSpace(l.Path)
+		if p == "" {
+			continue
+		}
+		parent := filepath.Dir(filepath.Clean(p))
+		if parent != "" && parent != "." && parent != string(filepath.Separator) {
+			parents = append(parents, parent)
+		}
+	}
+	if len(parents) == 0 {
+		return ""
+	}
+	if common := commonParentDir(parents); common != "" {
+		// Accept common ancestor if it is at least 2 segments deep (e.g. /Volumes/media
+		// or /mnt/nas) or matches one of the library parents directly (e.g. single lib).
+		depth := len(strings.Split(strings.TrimPrefix(filepath.ToSlash(common), "/"), "/"))
+		isDirectParent := false
+		for _, p := range parents {
+			if filepath.Clean(p) == filepath.Clean(common) {
+				isDirectParent = true
+				break
+			}
+		}
+		if depth >= 2 || isDirectParent {
+			dir := filepath.Join(common, IncomingName)
+			if !pathOverlapsLibs(dir, libs) {
+				return dir
+			}
+		}
+	}
+	// Unrelated mount roots: prefer the shallowest library parent rather than
+	// whichever library happens to appear first.
+	best := ""
+	bestDepth := 1 << 30
+	for _, p := range parents {
+		dir := filepath.Join(p, IncomingName)
+		if pathOverlapsLibs(dir, libs) {
+			continue
+		}
+		depth := len(strings.Split(strings.TrimPrefix(filepath.ToSlash(p), "/"), "/"))
+		if best == "" || depth < bestDepth {
+			best = dir
+			bestDepth = depth
+		}
+	}
+	return best
+}
+
+// incomingFolder resolves the effective incoming folder using the saved custom
+// override when present, or the auto-detected common library parent otherwise.
+func incomingFolder(s *Service) string {
+	if s.incomingCustom {
+		return s.incomingOverride
+	}
+	return defaultIncomingFolderForLibs(s.libs)
 }
 
 // scanFolders are the watched download folders plus _incoming. Only one level
 // is created, so an unmounted NAS can't get a stray folder on the local disk.
 func (s *Service) scanFolders() []string {
 	folders := s.Folders()
-	if s.incoming == "" {
+	inc := s.IncomingDir()
+	if inc == "" {
 		return folders
 	}
-	if err := os.Mkdir(s.incoming, 0o775); err != nil && !os.IsExist(err) {
+	if err := os.Mkdir(inc, 0o775); err != nil && !os.IsExist(err) {
 		s.log.Warn("incoming folder unavailable", "error", err)
 	}
 	for _, f := range folders {
-		if f == s.incoming {
+		if f == inc {
 			return folders
 		}
 	}
-	return append(folders, s.incoming)
+	return append(folders, inc)
 }
 
 // incomingSignature fingerprints the visible files. Hidden ones are skipped,
@@ -81,7 +175,8 @@ func incomingSignature(root string) string {
 // returns a number that changes whenever the inbox was rescanned.
 func (s *Service) Pulse(ctx context.Context) int64 {
 	s.lastViewed.Store(time.Now().UnixNano())
-	if s.incoming == "" {
+	inc := s.IncomingDir()
+	if inc == "" {
 		return s.revision.Load()
 	}
 	s.pulseMu.Lock()
@@ -91,7 +186,7 @@ func (s *Service) Pulse(ctx context.Context) int64 {
 		return s.revision.Load()
 	}
 	s.pulseAt = now
-	sig := incomingSignature(s.incoming)
+	sig := incomingSignature(inc)
 	if s.pulseSig == "" {
 		s.pulseSig = sig
 		return s.revision.Load()
@@ -199,7 +294,7 @@ func (s *Service) clearIncoming(ctx context.Context, e *entry, plan *Plan, done 
 		}
 		remove = append(remove, volumes...)
 	}
-	root := filepath.Clean(s.incoming)
+	root := filepath.Clean(s.IncomingDir())
 	for _, path := range remove {
 		if !strings.HasPrefix(path, root+string(filepath.Separator)) {
 			continue
@@ -271,14 +366,15 @@ func incomingDirOnlySceneSidecars(dir string) bool {
 func (s *Service) DeleteIncoming(ctx context.Context, id string) error {
 	s.mu.RLock()
 	e := s.entries[id]
-	root := filepath.Clean(s.incoming)
+	inc := s.incoming
 	s.mu.RUnlock()
 	if e == nil {
 		return ErrNotFound
 	}
-	if !e.Incoming || s.incoming == "" {
+	if !e.Incoming || inc == "" {
 		return fmt.Errorf("only items inside %s can be deleted from disk", IncomingName)
 	}
+	root := filepath.Clean(inc)
 	var active int
 	if s.db != nil {
 		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM organizer_jobs WHERE release_id = ? AND status IN (?, ?)`, id, JobQueued, JobRunning).Scan(&active); err == nil && active > 0 {
