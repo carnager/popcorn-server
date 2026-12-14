@@ -844,6 +844,7 @@ function IntegrationsPanel({
   const [tmdbReadToken, setTmdbReadToken] = useState("");
   const [fanartApiKey, setFanartApiKey] = useState("");
   const [omdbApiKey, setOmdbApiKey] = useState("");
+  const [tvdbApiKey, setTvdbApiKey] = useState("");
   const [traktClientId, setTraktClientId] = useState(settings.integrations.traktClientId);
   const [traktClientSecret, setTraktClientSecret] = useState("");
   const [traktApiUrl, setTraktApiUrl] = useState(settings.integrations.traktApiUrl);
@@ -867,6 +868,7 @@ function IntegrationsPanel({
             ...(tmdbReadToken.trim() ? { tmdbReadAccessToken: tmdbReadToken.trim() } : {}),
             ...(fanartApiKey.trim() ? { fanartApiKey: fanartApiKey.trim() } : {}),
             ...(omdbApiKey.trim() ? { omdbApiKey: omdbApiKey.trim() } : {}),
+            ...(tvdbApiKey.trim() ? { tvdbApiKey: tvdbApiKey.trim() } : {}),
             traktClientId: traktClientId.trim(),
             ...(traktClientSecret.trim() ? { traktClientSecret: traktClientSecret.trim() } : {}),
             traktApiUrl: traktApiUrl.trim(),
@@ -879,6 +881,7 @@ function IntegrationsPanel({
       setTmdbReadToken("");
       setFanartApiKey("");
       setOmdbApiKey("");
+      setTvdbApiKey("");
       setTraktClientSecret("");
       toast("Integration keys saved and applied live", "ok");
     } catch (e) {
@@ -1068,6 +1071,47 @@ function IntegrationsPanel({
             className={cx(inputCls, "font-mono")}
           />
           <TestResultChip result={results.omdb} />
+        </div>
+
+        <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-2.5 sm:col-span-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-ink flex items-center gap-1.5">
+              TheTVDB (v4)
+              <EnvLockBadge locked={locked.tvdbApiKey} />
+            </span>
+            <div className="flex items-center gap-2">
+              {integ.tvdbApiKeySet && !locked.tvdbApiKey && (
+                <button
+                  type="button"
+                  onClick={() => void save({ clearTvdbApiKey: true })}
+                  className="text-[11.5px] text-danger hover:underline cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <Button
+                size="xs"
+                variant="secondary"
+                loading={testing === "tvdb"}
+                onClick={() => void test("tvdb", tvdbApiKey)}
+              >
+                Test
+              </Button>
+            </div>
+          </div>
+          <p className="text-[12.5px] text-ink-3">
+            Optional fallback for TV shows missing or deleted from TMDb (e.g. fan series, specials, or TVDb-only shows).
+            Used for NFO metadata, episodes, and artwork when TMDb returns 404.
+          </p>
+          <input
+            type="password"
+            disabled={locked.tvdbApiKey}
+            value={tvdbApiKey}
+            onChange={(e) => setTvdbApiKey(e.target.value)}
+            placeholder={integ.tvdbApiKeySet ? `Configured (${integ.tvdbApiKeyPreview})` : "Paste TheTVDB v4 API key"}
+            className={cx(inputCls, "font-mono")}
+          />
+          <TestResultChip result={results.tvdb} />
         </div>
       </div>
 

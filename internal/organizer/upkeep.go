@@ -589,7 +589,7 @@ func (s *Service) startTask(kind string, dry bool) (context.Context, error) {
 	if s.upkeep.audit.Auditing || (s.upkeep.task != nil && s.upkeep.task.Running) {
 		return nil, ErrUpkeepBusy
 	}
-	if s.tmdb == nil {
+	if s.tmdb == nil && s.tvdbClient() == nil {
 		return nil, fmt.Errorf("TMDb is not configured")
 	}
 	ctx, cancel := context.WithCancel(s.baseCtx)
@@ -1195,6 +1195,9 @@ func (s *Service) resolveTMDb(ctx context.Context, t *upkeepTitle) (int, string)
 	if t.tmdb > 0 {
 		return t.tmdb, ""
 	}
+	if s.tmdb == nil {
+		return 0, "TMDb is not configured"
+	}
 	source, external := "imdb_id", t.imdb
 	if t.Kind == "tv" && t.tvdb > 0 {
 		source, external = "tvdb_id", strconv.Itoa(t.tvdb)
@@ -1424,7 +1427,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Theme+m.Trailer+m.Seasons+m.Stills > 0 {
 		id, reason := s.resolveTMDb(ctx, &cur)
 		resolvedID = id
-		if id > 0 {
+		if id > 0 || (cur.Kind == "tv" && cur.tvdb > 0) {
 			var err error
 			if cur.Kind == "movie" {
 				err = s.stageMovieArt(ctx, dir, id, &cur, m, wantActors, &warnings)
@@ -1452,7 +1455,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 		if m.Actors > 0 && probe.Missing.Actors > 0 {
 			s.markUnavailable(ctx, cur.ID, "actors")
 		}
-		if resolvedID > 0 {
+		if resolvedID > 0 || (cur.Kind == "tv" && cur.tvdb > 0) {
 			if m.Poster > 0 && probe.Missing.Poster > 0 {
 				s.markUnavailable(ctx, cur.ID, "poster")
 			}
@@ -1610,9 +1613,40 @@ func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upke
 }
 
 func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string) error {
-	full, err := s.showFull(ctx, id)
+	var full tmdbShow
+	var err error
+	useTVDb := false
+	if id > 0 && s.tmdb != nil {
+		full, err = s.showFull(ctx, id)
+	} else {
+		err = os.ErrNotExist
+	}
 	if err != nil {
-		return err
+		if !isNotFoundErr(err) {
+			return err
+		}
+		if t.tvdb > 0 && s.tvdbClient() != nil {
+			tvFull, tvErr := s.tvdbShowFull(ctx, t.tvdb)
+			if tvErr == nil {
+				full = tvFull
+				useTVDb = true
+			} else if !isNotFoundErr(tvErr) {
+				return tvErr
+			}
+		}
+		if !useTVDb {
+			// Show is not on TMDb (deleted or TVDb-only) and TVDb fallback is
+			// unavailable. Still try Fanart.tv (via TVDb ID) and ThemerrDB, then
+			// return cleanly so fillTitle marks genuinely unfillable items unavailable
+			// instead of failing forever on every upkeep run.
+			if m.Logo > 0 && t.tvdb > 0 {
+				s.saveFanartLogo(ctx, dir, "tv", t.tvdb, "", warnings)
+			}
+			if m.Theme > 0 && id > 0 {
+				s.saveTheme(ctx, dir, id, warnings)
+			}
+			return nil
+		}
 	}
 	if m.NFO > 0 && t.missingShowNFO {
 		nfo, err := showNFO(full, s.nfoCertCountries()...)
@@ -1630,10 +1664,34 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 	if tvdb == 0 {
 		tvdb = full.External.TVDb
 	}
+	var tvdbArt tvdbShowArtwork
+	var tvdbArtLoaded bool
+	loadTVDbArt := func() (tvdbShowArtwork, error) {
+		if tvdbArtLoaded {
+			return tvdbArt, nil
+		}
+		a, aerr := s.tvdbArtwork(ctx, tvdb)
+		if aerr != nil {
+			return tvdbShowArtwork{}, aerr
+		}
+		tvdbArt = a
+		tvdbArtLoaded = true
+		return tvdbArt, nil
+	}
 	if m.Poster+m.Fanart+m.Logo > 0 {
-		images, err := s.images(ctx, "tv", id, full.OriginalLang)
-		if err != nil {
-			return err
+		var images tmdbImages
+		if useTVDb {
+			art, aerr := loadTVDbArt()
+			if aerr != nil {
+				return aerr
+			}
+			images = richToBasicImages(art.Show)
+		} else {
+			var ierr error
+			images, ierr = s.images(ctx, "tv", id, full.OriginalLang)
+			if ierr != nil {
+				return ierr
+			}
 		}
 		if p := pickImage(images.Posters, "en", "de", "", full.OriginalLang); m.Poster > 0 && p != "" {
 			s.saveArtwork(ctx, dir, "poster.jpg", p, warnings)
@@ -1645,7 +1703,7 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 			s.saveLogo(ctx, dir, images.Logos, full.OriginalLang, warnings)
 		}
 	}
-	if m.Theme > 0 {
+	if m.Theme > 0 && id > 0 {
 		s.saveTheme(ctx, dir, id, warnings)
 	}
 	if m.Seasons > 0 {
@@ -1653,7 +1711,14 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			path := s.seasonPoster(ctx, id, n, full.OriginalLang)
+			var path string
+			if useTVDb {
+				if art, aerr := loadTVDbArt(); aerr == nil {
+					path = pickImage(richToBasicList(art.Seasons[n]), "en", "de", "", full.OriginalLang)
+				}
+			} else {
+				path = s.seasonPoster(ctx, id, n, full.OriginalLang)
+			}
 			if path == "" {
 				continue
 			}
@@ -1675,8 +1740,14 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 		if list, ok := seasons[season]; ok {
 			return list
 		}
-		list, err := s.seasonFull(ctx, id, season)
-		if err != nil {
+		var list map[int]tmdbEpisode
+		var serr error
+		if useTVDb {
+			list, serr = s.tvdbSeasonFull(ctx, tvdb, season)
+		} else {
+			list, serr = s.seasonFull(ctx, id, season)
+		}
+		if serr != nil {
 			list = map[int]tmdbEpisode{}
 		}
 		seasons[season] = list
@@ -1702,7 +1773,13 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 				if !ok {
 					meta = tmdbEpisode{Name: fmt.Sprintf("Episode %d", n)}
 				}
-				docs = append(docs, episodeDoc(showName, meta, ep.season, n, s.episodeExternal(ctx, id, ep.season, n), filepath.Base(ep.video)))
+				var ext tmdbExternal
+				if useTVDb {
+					ext = tmdbExternal{TVDb: meta.TVDbID}
+				} else {
+					ext = s.episodeExternal(ctx, id, ep.season, n)
+				}
+				docs = append(docs, episodeDoc(showName, meta, ep.season, n, ext, filepath.Base(ep.video)))
 			}
 			nfo, err := renderNFO(docs...)
 			if err != nil {

@@ -1184,7 +1184,7 @@ func (s *Service) refreshSingleUpkeepTitle(ctx context.Context, id string) {
 // tracked upkeep task so it survives tab/view switches, reports live progress
 // in Studio Activity, and supports cancellation.
 func (s *Service) StartBatchRescrape(ids, sections []string) error {
-	if s.tmdb == nil {
+	if s.tmdb == nil && s.tvdbClient() == nil {
 		return errors.New("TMDb is not configured")
 	}
 	if len(ids) == 0 {
@@ -1248,7 +1248,7 @@ func (s *Service) StartBatchRescrape(ids, sections []string) error {
 // StudioRescrape selectively refreshes chosen sections ("metadata", "cast",
 // "ratings", "ids") from TMDb without clobbering untouched fields.
 func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID int, sections []string) (StudioTitleDetail, error) {
-	if s.tmdb == nil {
+	if s.tmdb == nil && s.tvdbClient() == nil {
 		return StudioTitleDetail{}, errors.New("TMDb is not configured")
 	}
 	t, _, err := s.resolveStudioTitle(ctx, id)
@@ -1259,7 +1259,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 	if tmdbID <= 0 {
 		var reason string
 		tmdbID, reason = s.resolveTMDb(ctx, t)
-		if tmdbID <= 0 {
+		if tmdbID <= 0 && !(t.Kind == "tv" && t.tvdb > 0 && s.tvdbClient() != nil) {
 			if reason == "" {
 				reason = "could not resolve TMDb ID"
 			}
@@ -1350,9 +1350,13 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			s.saveActors(ctx, t.dir, m.Credits, &w)
 		}
 	} else {
-		m, err := s.fetchShowMeta(ctx, tmdbID)
+		m, usedTVDb, err := s.fetchShowMetaWithFallback(ctx, tmdbID, t.tvdb)
 		if err != nil {
 			return StudioTitleDetail{}, err
+		}
+		tvdbID := t.tvdb
+		if tvdbID <= 0 {
+			tvdbID = m.External.TVDb
 		}
 		if strings.TrimSpace(existing) == "" {
 			data, err := showNFO(m, s.nfoCertCountries()...)
@@ -1389,8 +1393,10 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 				doc = patchXMLListTag(doc, rootTag, "country", names(m.Countries))
 			}
 			if sec["ids"] {
-				doc = patchXMLSingleTag(doc, rootTag, "tmdbid", strconv.Itoa(m.ID))
-				doc = patchXMLUniqueID(doc, rootTag, "tmdb", strconv.Itoa(m.ID))
+				if m.ID > 0 {
+					doc = patchXMLSingleTag(doc, rootTag, "tmdbid", strconv.Itoa(m.ID))
+					doc = patchXMLUniqueID(doc, rootTag, "tmdb", strconv.Itoa(m.ID))
+				}
 				if m.External.IMDb != "" {
 					doc = patchXMLUniqueID(doc, rootTag, "imdb", m.External.IMDb)
 				}
@@ -1421,7 +1427,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			if showTitle == "" {
 				showTitle = t.Title
 			}
-			if err := s.rescrapeShowEpisodes(ctx, t, tmdbID, showTitle); err != nil {
+			if err := s.rescrapeShowEpisodes(ctx, t, tmdbID, tvdbID, usedTVDb, showTitle); err != nil {
 				return StudioTitleDetail{}, err
 			}
 		}
@@ -1433,13 +1439,13 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 	return s.studioTitleDetail(ctx, id, sec["episodes"])
 }
 
-func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdbID int, showTitle string) error {
+func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdbID, tvdbID int, preferTVDb bool, showTitle string) error {
 	seasonData := map[int]map[int]tmdbEpisode{}
 	for _, ep := range t.episodes {
 		if _, loaded := seasonData[ep.season]; loaded {
 			continue
 		}
-		eps, err := s.fetchSeasonEpisodes(ctx, tmdbID, ep.season)
+		eps, err := s.fetchSeasonEpisodesWithFallback(ctx, tmdbID, tvdbID, ep.season, preferTVDb)
 		if err != nil {
 			seasonData[ep.season] = map[int]tmdbEpisode{}
 			continue
@@ -1452,9 +1458,15 @@ func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdb
 			continue
 		}
 		epNFO := nfoFor(ep.video)
+		extFor := func() tmdbExternal {
+			if preferTVDb || tmdbID <= 0 || s.tmdb == nil {
+				return tmdbExternal{TVDb: epData.TVDbID}
+			}
+			return s.episodeExternal(ctx, tmdbID, ep.season, ep.episode)
+		}
 		raw, err := os.ReadFile(epNFO)
 		if err != nil || strings.TrimSpace(string(raw)) == "" {
-			ext := s.episodeExternal(ctx, tmdbID, ep.season, ep.episode)
+			ext := extFor()
 			data, rerr := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, ext, filepath.Base(ep.video)))
 			if rerr != nil {
 				continue
@@ -1466,7 +1478,7 @@ func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdb
 		}
 		doc := string(raw)
 		if !strings.Contains(doc, "</episodedetails>") {
-			ext := s.episodeExternal(ctx, tmdbID, ep.season, ep.episode)
+			ext := extFor()
 			data, rerr := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, ext, filepath.Base(ep.video)))
 			if rerr != nil {
 				continue
@@ -1502,6 +1514,9 @@ func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdb
 		if epData.ID > 0 {
 			doc = patchXMLSingleTag(doc, "episodedetails", "tmdbid", strconv.Itoa(epData.ID))
 			doc = patchXMLUniqueID(doc, "episodedetails", "tmdb", strconv.Itoa(epData.ID))
+		}
+		if epData.TVDbID > 0 {
+			doc = patchXMLUniqueID(doc, "episodedetails", "tvdb", strconv.Itoa(epData.TVDbID))
 		}
 		if epData.VoteCount > 0 {
 			doc, _ = setRating(doc, reTMDbBlock, "themoviedb", &ratingValue{Value: epData.VoteAverage, Votes: epData.VoteCount})
@@ -1592,13 +1607,19 @@ func (s *Service) StudioArtworkOptions(ctx context.Context, id, kind string, sea
 		return res, fmt.Errorf("unknown artwork kind %q", kind)
 	}
 
-	if s.tmdb == nil {
+	hasTVDb := t.Kind == "tv" && t.tvdb > 0 && s.tvdbClient() != nil
+	hasFanartTV := t.Kind == "tv" && t.tvdb > 0 && s.fetchFanart != nil && kind != "season"
+	if s.tmdb == nil && !hasTVDb && !hasFanartTV {
 		res.Warning = "TMDb is not configured"
 		return res, nil
 	}
-	tmdbID, reason := s.resolveTMDb(ctx, t)
+	var tmdbID int
+	var reason string
+	if s.tmdb != nil {
+		tmdbID, reason = s.resolveTMDb(ctx, t)
+	}
 	res.TMDbID = tmdbID
-	if tmdbID <= 0 {
+	if tmdbID <= 0 && !hasTVDb && !hasFanartTV {
 		res.Warning = reason
 		if res.Warning == "" {
 			res.Warning = "No TMDb ID linked — identify the title first"
@@ -1607,14 +1628,16 @@ func (s *Service) StudioArtworkOptions(ctx context.Context, id, kind string, sea
 	}
 
 	var raw tmdbImagesRich
-	var tmdbPath string
-	if kind == "season" && t.Kind == "tv" {
-		tmdbPath = fmt.Sprintf("/3/tv/%d/season/%d/images", tmdbID, season)
-	} else {
-		tmdbPath = fmt.Sprintf("/3/%s/%d/images", t.Kind, tmdbID)
-	}
-	if err := s.tmdb.Get(ctx, tmdbPath, nil, &raw); err != nil {
-		res.Warning = "TMDb images: " + err.Error()
+	if tmdbID > 0 && s.tmdb != nil {
+		var tmdbPath string
+		if kind == "season" && t.Kind == "tv" {
+			tmdbPath = fmt.Sprintf("/3/tv/%d/season/%d/images", tmdbID, season)
+		} else {
+			tmdbPath = fmt.Sprintf("/3/%s/%d/images", t.Kind, tmdbID)
+		}
+		if err := s.tmdb.Get(ctx, tmdbPath, nil, &raw); err != nil {
+			res.Warning = "TMDb images: " + err.Error()
+		}
 	}
 
 	var list []tmdbImageRich
@@ -1680,12 +1703,55 @@ func (s *Service) StudioArtworkOptions(ctx context.Context, id, kind string, sea
 		})
 	}
 
+	// Include TheTVDB v4 artwork candidates for TV shows when configured.
+	if hasTVDb {
+		if art, err := s.tvdbArtwork(ctx, t.tvdb); err == nil {
+			var tvList []tmdbImageRich
+			switch kind {
+			case "poster":
+				tvList = art.Show.Posters
+			case "fanart":
+				tvList = art.Show.Backdrops
+			case "logo":
+				tvList = art.Show.Logos
+			case "season":
+				tvList = art.Seasons[season]
+			}
+			sort.SliceStable(tvList, func(i, j int) bool {
+				ri, rj := langRank(tvList[i].Language), langRank(tvList[j].Language)
+				if ri != rj {
+					return ri < rj
+				}
+				return tvList[i].Vote > tvList[j].Vote
+			})
+			for _, img := range tvList {
+				if img.Path == "" {
+					continue
+				}
+				res.Candidates = append(res.Candidates, StudioArtworkCandidate{
+					ID:         "tvdb:" + img.Path,
+					Source:     "tvdb",
+					PreviewURL: img.Path,
+					FullURL:    img.Path,
+					Width:      img.Width,
+					Height:     img.Height,
+					Language:   img.Language,
+					Vote:       img.Vote,
+					Votes:      img.Votes,
+				})
+			}
+			if len(tvList) > 0 && strings.HasPrefix(res.Warning, "TMDb images:") {
+				res.Warning = ""
+			}
+		}
+	}
+
 	// Also include Fanart.tv candidates when configured
 	if s.fetchFanart != nil && kind != "season" {
 		fanartKind, fanartID := "movies", tmdbID
 		if t.Kind == "tv" {
 			fanartKind, fanartID = "tv", t.tvdb
-			if fanartID <= 0 {
+			if fanartID <= 0 && tmdbID > 0 && s.tmdb != nil {
 				if full, err := s.showFull(ctx, tmdbID); err == nil {
 					fanartID = full.External.TVDb
 				}
@@ -1756,7 +1822,7 @@ func allowedArtworkURL(raw string) (string, error) {
 		return "", fmt.Errorf("invalid image URL")
 	}
 	host := strings.ToLower(u.Hostname())
-	if host == "image.tmdb.org" || host == "fanart.tv" || strings.HasSuffix(host, ".fanart.tv") {
+	if host == "image.tmdb.org" || host == "fanart.tv" || strings.HasSuffix(host, ".fanart.tv") || host == "thetvdb.com" || strings.HasSuffix(host, ".thetvdb.com") {
 		u.Scheme = "https"
 		return u.String(), nil
 	}

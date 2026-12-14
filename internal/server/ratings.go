@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -439,6 +440,9 @@ func (a *App) tmdbGet(ctx context.Context, path string, values url.Values, dest 
 	defer resp.Body.Close()
 	// A season's episode list with its crew runs to several hundred KB.
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("tmdb 404 (%w): %s", os.ErrNotExist, strings.TrimSpace(string(body)))
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return fmt.Errorf("tmdb request failed: %s", strings.TrimSpace(string(body)))
 	}

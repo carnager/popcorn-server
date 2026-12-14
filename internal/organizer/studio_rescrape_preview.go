@@ -167,7 +167,7 @@ func readEpisodeNFOFields(path string) (parsedEpisodeNFO, bool) {
 // StudioRescrapePreview computes a dry-run diff of what StudioRescrape would
 // change on disk without modifying any files.
 func (s *Service) StudioRescrapePreview(ctx context.Context, id string, overrideTMDbID int, sections []string) (StudioRescrapePreviewResult, error) {
-	if s.tmdb == nil {
+	if s.tmdb == nil && s.tvdbClient() == nil {
 		return StudioRescrapePreviewResult{}, errors.New("TMDb is not configured")
 	}
 	t, _, err := s.resolveStudioTitle(ctx, id)
@@ -178,7 +178,7 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 	if tmdbID <= 0 {
 		var reason string
 		tmdbID, reason = s.resolveTMDb(ctx, t)
-		if tmdbID <= 0 {
+		if tmdbID <= 0 && !(t.Kind == "tv" && t.tvdb > 0 && s.tvdbClient() != nil) {
 			if reason == "" {
 				reason = "could not resolve TMDb ID"
 			}
@@ -284,9 +284,13 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 			}
 		}
 	} else {
-		m, err := s.fetchShowMeta(ctx, tmdbID)
+		m, usedTVDb, err := s.fetchShowMetaWithFallback(ctx, tmdbID, t.tvdb)
 		if err != nil {
 			return StudioRescrapePreviewResult{}, err
+		}
+		tvdbID := t.tvdb
+		if tvdbID <= 0 {
+			tvdbID = m.External.TVDb
 		}
 		res.MatchedTitle = m.Name
 		res.MatchedYear = yearOf(m.FirstAir)
@@ -329,7 +333,9 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 				addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "Countries", normDiffList(curNFO.Countries), normDiffList(names(m.Countries)))
 			}
 			if sec["ids"] {
-				addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "TMDb ID", curNFO.TMDbID, strconv.Itoa(m.ID))
+				if m.ID > 0 {
+					addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "TMDb ID", curNFO.TMDbID, strconv.Itoa(m.ID))
+				}
 				if m.External.IMDb != "" {
 					addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "IMDb ID", curNFO.IMDbID, m.External.IMDb)
 				}
@@ -378,7 +384,7 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 			})
 			for _, ep := range sortedEps {
 				if _, loaded := seasonData[ep.season]; !loaded {
-					eps, ferr := s.fetchSeasonEpisodes(ctx, tmdbID, ep.season)
+					eps, ferr := s.fetchSeasonEpisodesWithFallback(ctx, tmdbID, tvdbID, ep.season, usedTVDb)
 					if ferr != nil {
 						seasonData[ep.season] = map[int]tmdbEpisode{}
 					} else {

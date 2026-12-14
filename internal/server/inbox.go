@@ -50,6 +50,7 @@ func (a *App) startOrganizer() {
 		},
 		Lister:    organizer.NewShellLister(),
 		FanartKey: cfg.FanartAPIKey,
+		TVDbKey:   cfg.TVDbAPIKey,
 		FFmpeg:       cfg.FFmpegPath,
 		FFprobe:      cfg.FFprobePath,
 		YtDlp:            cfg.YtDlpPath,

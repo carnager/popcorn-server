@@ -189,6 +189,9 @@ func (a *App) buildRuntimeConfig(db map[string]string) (config.Config, error) {
 	if v, ok := db["integrations.omdbApiKey"]; ok && !locked("omdbApiKey") {
 		base.OMDbAPIKey = v
 	}
+	if v, ok := db["integrations.tvdbApiKey"]; ok && !locked("tvdbApiKey") {
+		base.TVDbAPIKey = v
+	}
 	if v, ok := db["integrations.traktClientId"]; ok && !locked("traktClientId") {
 		base.TraktClientID = v
 	}
@@ -225,6 +228,7 @@ func (a *App) applyRuntimeConfig(next config.Config) {
 		org.UpdateConfig(next.Libraries, tmdb, next.FanartAPIKey, next.FFmpegPath, next.FFprobePath, next.YtDlpPath, next.YtDlpCookiesPath, next.EffectiveActorsDir())
 		org.SetExtraDownloads(next.DownloadTrailers, next.DownloadThemes)
 		org.SetNFOLanguages(next.NFOLanguage, next.NFOFallbackLanguage)
+		org.SetTVDbKey(next.TVDbAPIKey)
 	}
 	if hook != nil {
 		hook(next.Clone())
@@ -315,6 +319,8 @@ type adminIntegrationsSettings struct {
 	FanartAPIKeyPreview        string `json:"fanartApiKeyPreview,omitempty"`
 	OMDbAPIKeySet              bool   `json:"omdbApiKeySet"`
 	OMDbAPIKeyPreview          string `json:"omdbApiKeyPreview,omitempty"`
+	TVDbAPIKeySet              bool   `json:"tvdbApiKeySet"`
+	TVDbAPIKeyPreview          string `json:"tvdbApiKeyPreview,omitempty"`
 	TraktClientID              string `json:"traktClientId"`
 	TraktClientSecretSet       bool   `json:"traktClientSecretSet"`
 	TraktClientSecretPreview   string `json:"traktClientSecretPreview,omitempty"`
@@ -363,6 +369,8 @@ func (a *App) buildAdminSettingsResponse(cfg config.Config) adminSettingsRespons
 			FanartAPIKeyPreview:        maskSecret(cfg.FanartAPIKey),
 			OMDbAPIKeySet:              cfg.OMDbAPIKey != "",
 			OMDbAPIKeyPreview:          maskSecret(cfg.OMDbAPIKey),
+			TVDbAPIKeySet:              cfg.TVDbAPIKey != "",
+			TVDbAPIKeyPreview:          maskSecret(cfg.TVDbAPIKey),
 			TraktClientID:              cfg.TraktClientID,
 			TraktClientSecretSet:       cfg.TraktClientSecret != "",
 			TraktClientSecretPreview:   maskSecret(cfg.TraktClientSecret),
@@ -414,6 +422,8 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 			ClearFanartAPIKey        bool    `json:"clearFanartApiKey"`
 			OMDbAPIKey               *string `json:"omdbApiKey"`
 			ClearOMDbAPIKey          bool    `json:"clearOmdbApiKey"`
+			TVDbAPIKey               *string `json:"tvdbApiKey"`
+			ClearTVDbAPIKey          bool    `json:"clearTvdbApiKey"`
 			TraktClientID            *string `json:"traktClientId"`
 			TraktClientSecret        *string `json:"traktClientSecret"`
 			ClearTraktClientSecret   bool    `json:"clearTraktClientSecret"`
@@ -510,6 +520,7 @@ func (a *App) adminPutSettings(w http.ResponseWriter, r *http.Request) {
 		setSecret("tmdbReadAccessToken", "integrations.tmdbReadAccessToken", in.Integrations.TMDbReadAccessToken, in.Integrations.ClearTMDbReadAccessToken)
 		setSecret("fanartApiKey", "integrations.fanartApiKey", in.Integrations.FanartAPIKey, in.Integrations.ClearFanartAPIKey)
 		setSecret("omdbApiKey", "integrations.omdbApiKey", in.Integrations.OMDbAPIKey, in.Integrations.ClearOMDbAPIKey)
+		setSecret("tvdbApiKey", "integrations.tvdbApiKey", in.Integrations.TVDbAPIKey, in.Integrations.ClearTVDbAPIKey)
 		setStr("traktClientId", "integrations.traktClientId", in.Integrations.TraktClientID)
 		setSecret("traktClientSecret", "integrations.traktClientSecret", in.Integrations.TraktClientSecret, in.Integrations.ClearTraktClientSecret)
 		setStr("traktApiUrl", "integrations.traktApiUrl", in.Integrations.TraktAPIURL)
@@ -913,6 +924,21 @@ func (a *App) adminTestSetting(w http.ResponseWriter, r *http.Request) {
 			respond(false, raw.Error)
 		} else {
 			respond(false, fmt.Sprintf("OMDb returned HTTP %d", resp.StatusCode))
+		}
+
+	case "tvdb":
+		key := strings.TrimSpace(in.Value)
+		if key == "" {
+			key = cfg.TVDbAPIKey
+		}
+		if key == "" {
+			respond(false, "no TheTVDB API key configured")
+			return
+		}
+		if err := organizer.TestTVDbKey(ctx, key); err != nil {
+			respond(false, err.Error())
+		} else {
+			respond(true, "TheTVDB v4 API key valid")
 		}
 
 	default:

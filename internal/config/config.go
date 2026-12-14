@@ -38,6 +38,7 @@ type Config struct {
 	TMDbReadToken     string          `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
 	FanartAPIKey      string          `json:"fanartApiKey" toml:"fanartApiKey"`
 	OMDbAPIKey        string          `json:"omdbApiKey" toml:"omdbApiKey"`
+	TVDbAPIKey        string          `json:"tvdbApiKey" toml:"tvdbApiKey"`
 	ScanOnStart       bool            `json:"scanOnStart" toml:"scanOnStart"`
 	AutoScan          bool            `json:"autoScan" toml:"autoScan"`
 	AppUpdate         AppUpdate       `json:"appUpdate" toml:"appUpdate"`
@@ -134,6 +135,7 @@ type integrationsSection struct {
 	TMDbReadToken     string `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
 	FanartAPIKey      string `json:"fanartApiKey" toml:"fanartApiKey"`
 	OMDbAPIKey        string `json:"omdbApiKey" toml:"omdbApiKey"`
+	TVDbAPIKey        string `json:"tvdbApiKey" toml:"tvdbApiKey"`
 }
 
 type diskConfig struct {
@@ -166,6 +168,7 @@ type diskConfig struct {
 	TMDbReadToken     string    `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
 	FanartAPIKey      string    `json:"fanartApiKey" toml:"fanartApiKey"`
 	OMDbAPIKey        string    `json:"omdbApiKey" toml:"omdbApiKey"`
+	TVDbAPIKey        string    `json:"tvdbApiKey" toml:"tvdbApiKey"`
 	ScanOnStart       *bool     `json:"scanOnStart" toml:"scanOnStart"`
 	AutoScan          *bool     `json:"autoScan" toml:"autoScan"`
 	AppUpdate         AppUpdate `json:"appUpdate" toml:"appUpdate"`
@@ -385,6 +388,12 @@ func merge(cfg *Config, raw diskConfig) error {
 	if raw.Integrations.OMDbAPIKey != "" {
 		cfg.OMDbAPIKey = raw.Integrations.OMDbAPIKey
 	}
+	if raw.TVDbAPIKey != "" {
+		cfg.TVDbAPIKey = raw.TVDbAPIKey
+	}
+	if raw.Integrations.TVDbAPIKey != "" {
+		cfg.TVDbAPIKey = raw.Integrations.TVDbAPIKey
+	}
 	if raw.ScanOnStart != nil {
 		cfg.ScanOnStart = *raw.ScanOnStart
 	}
@@ -533,6 +542,10 @@ func applyEnv(cfg *Config) error {
 	if v := os.Getenv("POPCORN_OMDB_API_KEY"); v != "" {
 		cfg.OMDbAPIKey = v
 		mark("omdbApiKey")
+	}
+	if v := os.Getenv("POPCORN_TVDB_API_KEY"); v != "" {
+		cfg.TVDbAPIKey = v
+		mark("tvdbApiKey")
 	}
 	if v := os.Getenv("POPCORN_SCAN_ON_START"); v != "" {
 		b, err := parseStrictBool(v)
@@ -694,6 +707,7 @@ func Normalize(cfg *Config) {
 	cfg.TMDbReadToken = strings.TrimSpace(cfg.TMDbReadToken)
 	cfg.FanartAPIKey = strings.TrimSpace(cfg.FanartAPIKey)
 	cfg.OMDbAPIKey = strings.TrimSpace(cfg.OMDbAPIKey)
+	cfg.TVDbAPIKey = strings.TrimSpace(cfg.TVDbAPIKey)
 	if cfg.AppUpdate.TVAPKPath != "" {
 		cfg.AppUpdate.TVAPKPath = filepath.Clean(strings.TrimSpace(cfg.AppUpdate.TVAPKPath))
 	}

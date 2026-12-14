@@ -554,6 +554,8 @@ export interface AdminSettings {
     fanartApiKeyPreview?: string;
     omdbApiKeySet: boolean;
     omdbApiKeyPreview?: string;
+    tvdbApiKeySet: boolean;
+    tvdbApiKeyPreview?: string;
     traktClientId: string;
     traktClientSecretSet: boolean;
     traktClientSecretPreview?: string;

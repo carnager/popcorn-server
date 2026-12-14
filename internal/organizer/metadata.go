@@ -94,6 +94,7 @@ type tmdbShow struct {
 
 type tmdbEpisode struct {
 	ID          int     `json:"id"`
+	TVDbID      int     `json:"tvdb_id,omitempty"`
 	Number      int     `json:"episode_number"`
 	Season      int     `json:"season_number"`
 	Name        string  `json:"name"`
@@ -385,7 +386,7 @@ func downloadImage(ctx context.Context, path string) ([]byte, error) {
 	link := path
 	if strings.HasPrefix(path, "/") {
 		link = tmdbImageBase + "original" + path
-	} else if !strings.HasPrefix(path, "https://") {
+	} else if !strings.HasPrefix(path, "https://") && !strings.HasPrefix(path, "http://") {
 		link = tmdbImageBase + path
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
@@ -514,7 +515,11 @@ func people(c tmdbCredits) (actors []nfoPerson, directors, writers []string) {
 		}
 		p := nfoPerson{Name: a.Name, Role: a.Character, Order: i}
 		if a.Profile != "" {
-			p.Thumb = tmdbImageBase + "h632" + a.Profile
+			if strings.HasPrefix(a.Profile, "https://") || strings.HasPrefix(a.Profile, "http://") {
+				p.Thumb = a.Profile
+			} else {
+				p.Thumb = tmdbImageBase + "h632" + a.Profile
+			}
 		}
 		actors = append(actors, p)
 	}
@@ -598,12 +603,24 @@ func showNFO(m tmdbShow, certCountries ...string) ([]byte, error) {
 		certCountries = []string{"DE", "US"}
 	}
 	cert := pickShowCert(m, certCountries...)
-	ids := []nfoUniqueID{{Type: "tmdb", Default: true, Value: strconv.Itoa(m.ID)}}
+	var ids []nfoUniqueID
+	id := ""
+	if m.ID > 0 {
+		id = strconv.Itoa(m.ID)
+		ids = append(ids, nfoUniqueID{Type: "tmdb", Default: true, Value: id})
+	}
 	if m.External.TVDb > 0 {
-		ids = append(ids, nfoUniqueID{Type: "tvdb", Value: strconv.Itoa(m.External.TVDb)})
+		tvdbStr := strconv.Itoa(m.External.TVDb)
+		ids = append(ids, nfoUniqueID{Type: "tvdb", Default: id == "", Value: tvdbStr})
+		if id == "" {
+			id = tvdbStr
+		}
 	}
 	if m.External.IMDb != "" {
-		ids = append(ids, nfoUniqueID{Type: "imdb", Value: m.External.IMDb})
+		ids = append(ids, nfoUniqueID{Type: "imdb", Default: id == "", Value: m.External.IMDb})
+		if id == "" {
+			id = m.External.IMDb
+		}
 	}
 	runtime := 0
 	if len(m.RunTimes) > 0 {
@@ -612,7 +629,7 @@ func showNFO(m tmdbShow, certCountries ...string) ([]byte, error) {
 	actors, _, _ := people(m.Credits)
 	return renderNFO(nfoShow{nfoCommon: nfoCommon{
 		Title: m.Name, OriginalTitle: m.OriginalName, ShowTitle: m.Name, Year: yearOf(m.FirstAir), Ratings: tmdbRating(m.VoteAverage, m.VoteCount),
-		Plot: m.Overview, Outline: m.Overview, Tagline: m.Tagline, Runtime: runtime, MPAA: cert, Certification: cert, ID: strconv.Itoa(m.ID),
+		Plot: m.Overview, Outline: m.Overview, Tagline: m.Tagline, Runtime: runtime, MPAA: cert, Certification: cert, ID: id,
 		UniqueIDs: ids, Premiered: m.FirstAir, Status: m.Status, Genres: names(m.Genres), Studios: names(m.Networks), Countries: names(m.Countries),
 		Actors: actors, DateAdded: time.Now().Format("2006-01-02 15:04:05"),
 	}})

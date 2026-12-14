@@ -101,7 +101,11 @@ func (s *Service) saveActors(ctx context.Context, dir string, c tmdbCredits, war
 			var data []byte
 			var err error
 			if j.profile != "" {
-				data, err = s.fetchImage(ctx, actorImageSize+j.profile)
+				imgPath := j.profile
+				if !strings.HasPrefix(imgPath, "https://") && !strings.HasPrefix(imgPath, "http://") {
+					imgPath = actorImageSize + imgPath
+				}
+				data, err = s.fetchImage(ctx, imgPath)
 			}
 			if len(data) == 0 && s.fetchWikidata != nil {
 				if wb, werr := s.fetchWikidata(ctx, j.name, j.id); werr == nil && len(wb) > 0 {

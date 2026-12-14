@@ -152,6 +152,8 @@ type Options struct {
 	// FanartKey enables fanart.tv as the first source for logos.
 	FanartKey   string
 	FetchFanart func(ctx context.Context, kind string, id int) (fanartArt, error)
+	// TVDbKey enables TheTVDB v4 API as a fallback for TV shows missing from TMDb.
+	TVDbKey string
 }
 
 // Service keeps the current view of the download folders.
@@ -159,6 +161,7 @@ type Service struct {
 	db      *sql.DB
 	log     *slog.Logger
 	tmdb    TMDb
+	tvdb    *tvdbClient
 	libs          []config.Library
 	items         func(context.Context) ([]media.Item, error)
 	itemByID      func(context.Context, int64) (media.Item, error)
@@ -301,6 +304,7 @@ func New(ctx context.Context, opts Options) *Service {
 			return fetchFanart(ctx, key, kind, id)
 		}
 	}
+	s.tvdb = newTVDbClient(opts.TVDbKey)
 	var raw string
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key = 'inbox.folders'`).Scan(&raw); err == nil {
 		_ = json.Unmarshal([]byte(raw), &s.folders)
@@ -362,6 +366,21 @@ func (s *Service) SetExtraDownloads(trailers, themes bool) {
 	s.downloadThemes = themes
 	s.mu.Unlock()
 	s.InvalidateStudioCatalog()
+}
+
+// SetTVDbKey hot-reloads the optional TheTVDB v4 API key.
+func (s *Service) SetTVDbKey(key string) {
+	c := newTVDbClient(key)
+	s.mu.Lock()
+	s.tvdb = c
+	s.mu.Unlock()
+}
+
+func (s *Service) tvdbClient() *tvdbClient {
+	s.mu.RLock()
+	c := s.tvdb
+	s.mu.RUnlock()
+	return c
 }
 
 func (s *Service) trailersEnabled() bool {
