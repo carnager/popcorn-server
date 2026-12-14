@@ -1,0 +1,252 @@
+package organizer
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"popcorn/internal/media"
+)
+
+// A snapshot and its export intent share a row. A new edit replaces the
+// desired XML, never the last acknowledged XML or the in-flight write.
+func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTitleDetail, xml string) error {
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	path := t.item.Path
+	if t.Kind == "tv" {
+		path = t.dir
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO studio_metadata(title_id,library_id,media_path,path,detail,xml,base_xml)
+ VALUES(?,?,?,?,?,?,?) ON CONFLICT(title_id) DO UPDATE SET
+ library_id=excluded.library_id,media_path=excluded.media_path,path=excluded.path,
+ detail=excluded.detail,xml=excluded.xml,base_xml=excluded.xml,
+ revision=revision+(xml<>excluded.xml) WHERE state='synced'`, t.ID, t.lib.ID, path, t.nfo, raw, xml, xml)
+	return err
+}
+
+func (s *Service) savedDetail(ctx context.Context, id string) (StudioTitleDetail, string, error) {
+	var d StudioTitleDetail
+	var b []byte
+	var xml, state, msg string
+	var rev int64
+	err := s.db.QueryRowContext(ctx, `SELECT detail,xml,revision,state,message FROM studio_metadata WHERE title_id=?`, id).Scan(&b, &xml, &rev, &state, &msg)
+	if err != nil {
+		return d, "", err
+	}
+	if err = json.Unmarshal(b, &d); err != nil {
+		return d, "", err
+	}
+	d.Revision, d.ExportState, d.ExportError = rev, state, msg
+	if rev > 0 && state == "synced" {
+		d.HasNFO = true
+		d.Title.HasNFO = true
+	}
+	return d, xml, nil
+}
+
+var ErrStaleMetadata = errors.New("metadata changed, reload before saving")
+
+func (s *Service) StudioSaveNFO(ctx context.Context, id string, in StudioNFO) (StudioTitleDetail, error) {
+	return s.SaveMetadata(ctx, id, in, nil)
+}
+
+func (s *Service) SaveMetadata(ctx context.Context, id string, in StudioNFO, expected *int64) (StudioTitleDetail, error) {
+	t, _, err := s.resolveStudioTitleLite(ctx, id)
+	if err != nil {
+		return StudioTitleDetail{}, err
+	}
+	d, xml, err := s.savedDetail(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err = s.studioTitleDetail(ctx, id, false); err != nil {
+			return d, err
+		}
+		d, xml, err = s.savedDetail(ctx, id)
+	}
+	if err != nil {
+		return d, err
+	}
+	if expected != nil && *expected != d.Revision {
+		return d, ErrStaleMetadata
+	}
+	if d.Title.LibraryID != t.lib.ID || filepath.Dir(d.NFOPath) != t.dir {
+		return d, ErrStaleMetadata
+	}
+	updated, err := applyStudioNFOPatch(xml, t.Kind, in)
+	if err != nil {
+		return d, err
+	}
+	n, ok := parseStudioNFO([]byte(updated), t.dir, nil)
+	if !ok {
+		return d, fmt.Errorf("invalid metadata")
+	}
+	n.Actors = d.NFO.Actors
+	d.NFO = n
+	row := &d.Title
+	if n.Title != "" {
+		row.Title = n.Title
+	}
+	row.Year, row.SortTitle, row.OriginalTitle = n.Year, n.SortTitle, n.OriginalTitle
+	row.Genres, row.OfficialRating, row.IMDbID = n.Genres, n.OfficialRating, n.IMDbID
+	row.TMDbID, _ = strconv.Atoi(n.TMDbID)
+	row.TVDbID, _ = strconv.Atoi(n.TVDbID)
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return d, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return d, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE studio_metadata SET detail=?,xml=?,revision=revision+1,
+ state='pending',message='',attempts=0,due=unixepoch()+1 WHERE title_id=? AND revision=? AND path=?`, raw, updated, id, d.Revision, d.NFOPath)
+	if err != nil {
+		return d, err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return d, ErrStaleMetadata
+	}
+	sortTitle := n.SortTitle
+	if sortTitle == "" {
+		sortTitle = row.Title
+	}
+	join := func(l []string) string { return strings.Join(l, ", ") }
+	if t.Kind == "movie" {
+		_, err = tx.ExecContext(ctx, `UPDATE media_items SET title=?,sort_title=?,original_title=?,year=?,overview=?,tagline=?,official_rating=?,genres=?,studios=?,countries=?,directors=?,writers=?,premiered=?,imdb_id=?,tmdb_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND library_id=? AND path=?`, row.Title, strings.ToLower(sortTitle), n.OriginalTitle, n.Year, n.Plot, n.Tagline, n.OfficialRating, join(n.Genres), join(n.Studios), join(n.Countries), join(n.Directors), join(n.Writers), n.Premiered, n.IMDbID, n.TMDbID, t.item.ID, t.lib.ID, t.item.Path)
+	} else {
+		// show_title is also the join key for episodes and user state.
+		_, err = tx.ExecContext(ctx, `UPDATE media_shows SET sort_title=?,original_title=?,year=?,overview=?,genres=?,premiered=?,imdb_id=?,tmdb_id=?,tvdb_id=?,updated_at=CURRENT_TIMESTAMP WHERE library_id=? AND show_title=?`, strings.ToLower(sortTitle), n.OriginalTitle, n.Year, n.Plot, join(n.Genres), n.Premiered, n.IMDbID, n.TMDbID, n.TVDbID, t.lib.ID, t.item.ShowTitle)
+	}
+	if err != nil {
+		return d, err
+	}
+	if t.Kind == "tv" && row.Title != "" && t.item.ShowTitle != row.Title {
+		if err := media.RenameShowTx(ctx, tx, t.lib.ID, t.item.ShowTitle, row.Title); err != nil {
+			return d, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return d, err
+	}
+	d.Revision++
+	d.ExportState, d.ExportError = "pending", ""
+	s.revision.Add(1)
+	s.patchStudioCacheTitle(*row)
+	return d, nil
+}
+
+func (s *Service) exportWorker(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			for i := 0; i < 32; i++ {
+				err := s.exportOne(ctx)
+				if errors.Is(err, sql.ErrNoRows) {
+					break
+				}
+				if err != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					if s.log != nil {
+						s.log.Warn("NFO export", "error", err)
+					}
+					break
+				}
+			}
+		}
+	}
+}
+
+var errExternalEdit = errors.New("NFO changed outside Studio")
+
+func (s *Service) exportOne(ctx context.Context) error {
+	var id, library, mediaPath, path, base, target string
+	var writing sql.NullString
+	var rev int64
+	var attempts int
+	err := s.db.QueryRowContext(ctx, `SELECT title_id,library_id,media_path,path,base_xml,xml,writing,revision,attempts
+ FROM studio_metadata WHERE state='pending' AND due<=unixepoch() ORDER BY due LIMIT 1`).Scan(&id, &library, &mediaPath, &path, &base, &target, &writing, &rev, &attempts)
+	if err != nil {
+		return err
+	}
+	publish := func() error {
+		t, _, err := s.resolveStudioTitleLite(ctx, id)
+		if err != nil {
+			return err
+		}
+		current := t.item.Path
+		if t.Kind == "tv" {
+			current = t.dir
+		}
+		if library != t.lib.ID || mediaPath != current || filepath.Dir(path) != t.dir {
+			return ErrStaleMetadata
+		}
+		if _, err = os.Stat(t.item.Path); err != nil {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if string(b) == target {
+			return nil
+		}
+		if string(b) != base && (!writing.Valid || string(b) != writing.String) {
+			return errExternalEdit
+		}
+		res, err := s.db.ExecContext(ctx, `UPDATE studio_metadata SET writing=?,base_xml=? WHERE title_id=? AND revision=?`, target, string(b), id, rev)
+		if err != nil {
+			return err
+		}
+		if count, _ := res.RowsAffected(); count != 1 {
+			return ErrStaleMetadata
+		}
+		return writeAtomicFile(path, []byte(target))
+	}
+	if err = publish(); err != nil {
+		state := "pending"
+		if errors.Is(err, errExternalEdit) || errors.Is(err, ErrStaleMetadata) {
+			state = "conflict"
+		}
+		_, err = s.db.ExecContext(ctx, `UPDATE studio_metadata SET state=?,message=?,attempts=attempts+1,due=unixepoch()+? WHERE title_id=? AND revision=?`, state, err.Error(), 1<<min(attempts+1, 10), id, rev)
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE studio_metadata SET base_xml=?,writing=NULL,message='',attempts=0,
+ state=CASE WHEN revision=? THEN 'synced' ELSE 'pending' END WHERE title_id=?`, target, rev, id)
+	return err
+}
+
+// A moved or deleted destination must not be recreated by a pending export.
+func (s *Service) dropSyncedSnapshot(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "DELETE FROM studio_metadata WHERE title_id=? AND state='synced'", id); err != nil {
+		return err
+	}
+	var pending bool
+	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM studio_metadata WHERE title_id=?)", id).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return errors.New("resolve the pending metadata export before moving or deleting this title")
+	}
+	return tx.Commit()
+}

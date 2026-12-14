@@ -187,6 +187,9 @@ export interface StudioRescrapePreviewResult {
 }
 
 export interface StudioTitleDetail {
+  revision?: number;
+  exportState?: "pending" | "synced" | "conflict";
+  exportError?: string;
   title: StudioTitle;
   nfoPath: string;
   hasNfo: boolean;

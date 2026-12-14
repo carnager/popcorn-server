@@ -92,6 +92,15 @@ func Open(path string) (*sql.DB, error) {
 
 func migrate(db *sql.DB) error {
 	_, err := db.Exec(`
+CREATE TABLE IF NOT EXISTS studio_metadata (
+ title_id TEXT PRIMARY KEY, library_id TEXT NOT NULL, media_path TEXT NOT NULL,
+ path TEXT NOT NULL, detail BLOB NOT NULL, xml TEXT NOT NULL, base_xml TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'synced',
+ message TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0,
+ due INTEGER NOT NULL DEFAULT 0, writing TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_studio_paths ON studio_metadata(library_id,media_path);
+CREATE INDEX IF NOT EXISTS idx_studio_exports ON studio_metadata(state,due);
 CREATE TABLE IF NOT EXISTS media_items (
 	id INTEGER PRIMARY KEY,
 	library_id TEXT NOT NULL,

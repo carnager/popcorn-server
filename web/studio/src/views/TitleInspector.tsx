@@ -307,6 +307,23 @@ export function TitleInspector({
     setForm((prev) => (prev ? { ...prev, [k]: toCsvList(csvDraft[k]) } : prev));
   };
 
+  useEffect(() => {
+    if (detail?.exportState !== "pending") return;
+    const id = detail.title.id;
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await api<StudioTitleDetail>(q("/api/studio/title", { id }));
+        setDetail(old => old?.title.id === id && old.revision === next.revision
+          ? { ...old, exportState: next.exportState, exportError: next.exportError, hasNfo: next.hasNfo }
+          : old);
+      } catch {
+        // Preserve the draft during temporary disconnections.
+        setDetail(old => old?.title.id === id ? { ...old } : old);
+      }
+    }, detail.exportError ? 15000 : 3000);
+    return () => window.clearTimeout(timer);
+  }, [detail]);
+
   const saveNFO = async () => {
     if (!form || !detail) return;
     const payload: StudioNFO = {
@@ -319,14 +336,14 @@ export function TitleInspector({
     };
     setSaving(true);
     try {
-      const updated = await api<StudioTitleDetail>(q("/api/studio/title/nfo", { id: detail.title.id }), {
+      const updated = await api<StudioTitleDetail>(q("/api/studio/title/nfo", { id: detail.title.id, revision: detail.revision }), {
         method: "PUT",
         body: payload,
       });
       cachePutDetail(detail.title.id, updated);
       setDetail(updated);
       syncFormState(updated.nfo);
-      toast("NFO saved cleanly", "ok");
+      toast(updated.exportState === "pending" ? "Metadata saved. NFO export queued." : "Metadata saved", "ok");
       onMutated();
     } catch (e) {
       toast(`Could not save NFO: ${(e as Error).message}`, "error");
@@ -1374,9 +1391,11 @@ export function TitleInspector({
                     Revert
                   </Button>
                 )}
+                {detail.exportState === "conflict" && <span role="alert">NFO changed on disk. Export paused.</span>}
+                {detail.exportState === "pending" && <span role="status">{detail.exportError ? "NFO export will retry" : "NFO export pending"}</span>}
                 <Button size="sm" variant="primary" loading={saving} disabled={!dirty && detail.hasNfo} onClick={saveNFO}>
                   <Save className="h-3.5 w-3.5" />
-                  Save NFO
+                  Save metadata
                 </Button>
               </div>
             </div>

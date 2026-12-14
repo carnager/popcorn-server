@@ -1,0 +1,68 @@
+package organizer
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"popcorn/internal/media"
+)
+
+func TestOfflineMetadataExport(t *testing.T) {
+	h := newHarness(t)
+	dir, it := h.libraryMovie(t)
+	ctx := context.Background()
+	store := media.NewStore(h.s.db)
+	if err := store.UpsertItem(ctx, it); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.db.Exec("UPDATE media_items SET id=7"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := h.s.StudioTitleDetail(ctx, "m:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(dir, dir+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"First", "Second"} {
+		d.NFO.Title = title
+		d, err = h.s.SaveMetadata(ctx, "m:7", d.NFO, &d.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	zero := int64(0)
+	if _, err = h.s.SaveMetadata(ctx, "m:7", d.NFO, &zero); !errors.Is(err, ErrStaleMetadata) {
+		t.Fatal(err)
+	}
+	if err = store.UpsertItem(ctx, it); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.GetItem(ctx, 7)
+	if err != nil || saved.Title != "Second" {
+		t.Fatal(saved, err)
+	}
+	if err = os.Rename(dir+".offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "Ausloeschung (2018).nfo")
+	if err = os.WriteFile(path, []byte("<movie>external</movie>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("conflict", func() bool {
+		d, _, err := h.s.savedDetail(ctx, "m:7")
+		return err == nil && d.ExportState == "conflict"
+	})
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "<movie>external</movie>" {
+		t.Fatal(string(b), err)
+	}
+	d, err = h.s.StudioTitleDetail(ctx, "m:7")
+	if err != nil || d.NFO.Title != "Second" {
+		t.Fatal(d, err)
+	}
+}

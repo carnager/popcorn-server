@@ -73,7 +73,20 @@ func (a *App) studioSaveNFO(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	detail, err := a.organizer.StudioSaveNFO(r.Context(), id, in)
+	var expected *int64
+	if v := r.URL.Query().Get("revision"); v != "" {
+		rev, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			http.Error(w, "invalid revision", 400)
+			return
+		}
+		expected = &rev
+	}
+	detail, err := a.organizer.SaveMetadata(r.Context(), id, in, expected)
+	if errors.Is(err, organizer.ErrStaleMetadata) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			http.Error(w, "title not found", http.StatusNotFound)
@@ -82,6 +95,7 @@ func (a *App) studioSaveNFO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.invalidateResponseCache()
 	writeJSON(w, http.StatusOK, detail)
 }
 

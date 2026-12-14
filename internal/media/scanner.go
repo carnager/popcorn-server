@@ -172,6 +172,14 @@ func (s *Scanner) scanPaths(ctx context.Context, lib config.Library, paths []str
 			s.log.Warn("incremental scan path failed", "library", lib.ID, "path", path, "error", err)
 		}
 	}
+	if stats.errors.Load() > 0 {
+		return fmt.Errorf("incomplete scan of %s, skipping removal", lib.ID)
+	}
+	if len(snapshot) > 0 && (len(removed) > 0 || len(scannedDirs) > 0) {
+		if err := checkLibraryRoot(lib.Path); err != nil {
+			return err
+		}
+	}
 	for prefix := range removed {
 		if err := s.store.RemovePathPrefix(ctx, lib.ID, prefix); err != nil {
 			return err
@@ -629,6 +637,12 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) (retErr e
 	}
 	errMu.Unlock()
 	err = walkErr
+	if err == nil && stats.errors.Load() > 0 {
+		err = fmt.Errorf("incomplete scan of %s, skipping removal", lib.ID)
+	}
+	if err == nil && len(existingPaths) > 0 && len(seen) == 0 {
+		err = checkLibraryRoot(lib.Path)
+	}
 	if err == nil {
 		err = s.store.RemoveMissing(ctx, lib.ID, seen)
 	}
@@ -1832,4 +1846,17 @@ func ActorImageFile(name string) string {
 		return ""
 	}
 	return base + ".jpg"
+}
+
+// An unmounted share can leave an empty local mountpoint behind.
+func checkLibraryRoot(root string) error {
+	f, err := os.Open(root)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err = f.Readdirnames(1); err != nil {
+		return fmt.Errorf("empty or unreadable library root %q, keeping indexed items: %w", root, err)
+	}
+	return nil
 }

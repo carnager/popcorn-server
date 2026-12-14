@@ -49,6 +49,10 @@ func TestStudioCatalogDetailAndNFOPatch(t *testing.T) {
 	if updated.NFO.Title != "Auslöschung (Edited)" || updated.NFO.Set != "Southern Reach" || len(updated.NFO.Genres) != 2 {
 		t.Fatalf("unexpected saved NFO: %+v", updated.NFO)
 	}
+	h.wait("NFO export", func() bool {
+		d, _, err := h.s.savedDetail(h.ctx, "m:7")
+		return err == nil && d.ExportState == "synced"
+	})
 	raw, _ := os.ReadFile(strings.TrimSuffix(video.Path, ".mkv") + ".nfo")
 	text := string(raw)
 	for _, keep := range []string{"tinyMediaManager", `name="metacritic"`, "<userrating>9</userrating>", "<name>Southern Reach</name>", "<tagline>Into Area X</tagline>"} {

@@ -2,6 +2,7 @@ package organizer
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -29,31 +30,31 @@ type StudioLib struct {
 
 // StudioTitle is one row in Studio's virtualized library table.
 type StudioTitle struct {
-	ID             string   `json:"id"`
-	Kind           string   `json:"kind"` // "movie" or "tv"
-	LibraryID      string   `json:"libraryId"`
-	ItemID         int64    `json:"itemId"`
-	Title          string   `json:"title"`
-	SortTitle      string   `json:"sortTitle,omitempty"`
-	OriginalTitle  string   `json:"originalTitle,omitempty"`
-	Year           int      `json:"year,omitempty"`
-	Rating         float64  `json:"rating,omitempty"`
-	OfficialRating string   `json:"officialRating,omitempty"`
-	Genres         []string `json:"genres,omitempty"`
-	TMDbID         int      `json:"tmdbId,omitempty"`
-	IMDbID         string   `json:"imdbId,omitempty"`
-	TVDbID         int      `json:"tvdbId,omitempty"`
-	Width          int      `json:"width,omitempty"`
-	Height         int      `json:"height,omitempty"`
-	VideoCodec     string   `json:"videoCodec,omitempty"`
-	AudioCodec     string   `json:"audioCodec,omitempty"`
-	Container      string   `json:"container,omitempty"`
-	SizeBytes      int64    `json:"sizeBytes"`
-	EpisodeCount   int      `json:"episodeCount,omitempty"`
-	SeasonCount    int      `json:"seasonCount,omitempty"`
-	Dir            string   `json:"dir"`
-	RelDir         string   `json:"relDir"`
-	Flat           bool     `json:"flat,omitempty"`
+	ID             string        `json:"id"`
+	Kind           string        `json:"kind"` // "movie" or "tv"
+	LibraryID      string        `json:"libraryId"`
+	ItemID         int64         `json:"itemId"`
+	Title          string        `json:"title"`
+	SortTitle      string        `json:"sortTitle,omitempty"`
+	OriginalTitle  string        `json:"originalTitle,omitempty"`
+	Year           int           `json:"year,omitempty"`
+	Rating         float64       `json:"rating,omitempty"`
+	OfficialRating string        `json:"officialRating,omitempty"`
+	Genres         []string      `json:"genres,omitempty"`
+	TMDbID         int           `json:"tmdbId,omitempty"`
+	IMDbID         string        `json:"imdbId,omitempty"`
+	TVDbID         int           `json:"tvdbId,omitempty"`
+	Width          int           `json:"width,omitempty"`
+	Height         int           `json:"height,omitempty"`
+	VideoCodec     string        `json:"videoCodec,omitempty"`
+	AudioCodec     string        `json:"audioCodec,omitempty"`
+	Container      string        `json:"container,omitempty"`
+	SizeBytes      int64         `json:"sizeBytes"`
+	EpisodeCount   int           `json:"episodeCount,omitempty"`
+	SeasonCount    int           `json:"seasonCount,omitempty"`
+	Dir            string        `json:"dir"`
+	RelDir         string        `json:"relDir"`
+	Flat           bool          `json:"flat,omitempty"`
 	HasNFO         bool          `json:"hasNfo"`
 	HasPoster      bool          `json:"hasPoster"`
 	HasFanart      bool          `json:"hasFanart"`
@@ -125,15 +126,18 @@ type StudioAssetStatus struct {
 
 // StudioTitleDetail is returned by GET /api/studio/titles/{id}.
 type StudioTitleDetail struct {
-	Title      StudioTitle                  `json:"title"`
-	NFOPath    string                       `json:"nfoPath"`
-	HasNFO     bool                         `json:"hasNfo"`
-	NFO        StudioNFO                    `json:"nfo"`
-	Assets     map[string]StudioAssetStatus `json:"assets"`
-	Files      []StudioFile                 `json:"files"`
-	Seasons    []StudioSeason               `json:"seasons,omitempty"`
-	Missing    MissingCounts                `json:"missing"`
-	Unavail    MissingCounts                `json:"unavailable"`
+	Revision    int64                        `json:"revision"`
+	ExportState string                       `json:"exportState,omitempty"`
+	ExportError string                       `json:"exportError,omitempty"`
+	Title       StudioTitle                  `json:"title"`
+	NFOPath     string                       `json:"nfoPath"`
+	HasNFO      bool                         `json:"hasNfo"`
+	NFO         StudioNFO                    `json:"nfo"`
+	Assets      map[string]StudioAssetStatus `json:"assets"`
+	Files       []StudioFile                 `json:"files"`
+	Seasons     []StudioSeason               `json:"seasons,omitempty"`
+	Missing     MissingCounts                `json:"missing"`
+	Unavail     MissingCounts                `json:"unavailable"`
 }
 
 // StudioArtworkCandidate is one selectable artwork image from TMDb or Fanart.tv.
@@ -986,6 +990,21 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 // StudioTitleDetail returns full NFO metadata, asset statuses, folder files, and
 // (for TV shows) seasons and episodes for a single title.
 func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitleDetail, error) {
+	if d, _, err := s.savedDetail(ctx, id); err == nil {
+		t, _, err := s.resolveStudioTitleLite(ctx, id)
+		if err != nil {
+			return StudioTitleDetail{}, err
+		}
+		if d.Title.LibraryID != t.lib.ID || d.Title.Dir != t.dir || d.Title.EpisodeCount != len(t.episodes) {
+			if err := s.dropSyncedSnapshot(ctx, id); err != nil {
+				return d, err
+			}
+			return s.studioTitleDetail(ctx, id, false)
+		}
+		return d, nil
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return StudioTitleDetail{}, err
+	}
 	return s.studioTitleDetail(ctx, id, false)
 }
 
@@ -1386,7 +1405,7 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 		MTime:          maxMTime,
 	}
 
-	return StudioTitleDetail{
+	d := StudioTitleDetail{
 		Title:   titleSummary,
 		NFOPath: t.nfo,
 		HasNFO:  hasNFO,
@@ -1396,7 +1415,15 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 		Seasons: seasons,
 		Missing: t.Missing,
 		Unavail: t.Unavailable,
-	}, nil
+	}
+	if hasNFO || len(nfoBytes) == 0 {
+		if err := s.rememberDetail(ctx, t, d, string(nfoBytes)); err != nil {
+			return StudioTitleDetail{}, err
+		}
+		saved, _, err := s.savedDetail(ctx, id)
+		return saved, err
+	}
+	return d, nil
 }
 
 func seasonPosterStatus(showDir, seasonDir string, season int) StudioAssetStatus {
@@ -1448,39 +1475,6 @@ func (s *Service) StudioSeasonPosterPath(ctx context.Context, id string, season 
 		}
 	}
 	return "", os.ErrNotExist
-}
-
-// StudioSaveNFO patches (or creates) a title's NFO file surgically, validates
-// XML, refreshes upkeep state, and triggers a scoped library rescan.
-func (s *Service) StudioSaveNFO(ctx context.Context, id string, in StudioNFO) (StudioTitleDetail, error) {
-	t, _, err := s.resolveStudioTitleLite(ctx, id)
-	if err != nil {
-		return StudioTitleDetail{}, err
-	}
-	if t.Kind == "movie" && !t.flat && !fileExists(t.nfo) {
-		if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); fileExists(movieNFOPath) {
-			t.nfo = movieNFOPath
-		}
-	}
-	existing := ""
-	if b, err := os.ReadFile(t.nfo); err == nil {
-		existing = string(b)
-	}
-	updated, err := applyStudioNFOPatch(existing, t.Kind, in)
-	if err != nil {
-		return StudioTitleDetail{}, err
-	}
-	if err := writeAtomicFile(t.nfo, []byte(updated)); err != nil {
-		return StudioTitleDetail{}, err
-	}
-	s.clearUnavailable(ctx, t.ID, "")
-	s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
-	s.refreshSingleUpkeepTitleKeepCache(ctx, t.ID)
-	det, err := s.StudioTitleDetail(ctx, id)
-	if err == nil {
-		s.patchStudioCacheTitle(det.Title)
-	}
-	return det, err
 }
 
 func (s *Service) refreshSingleUpkeepTitleKeepCache(ctx context.Context, id string) {
@@ -1567,6 +1561,9 @@ func (s *Service) StartBatchRescrape(ids, sections []string) error {
 // StudioRescrape selectively refreshes chosen sections ("metadata", "cast",
 // "ratings", "ids") from TMDb without clobbering untouched fields.
 func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID int, sections []string) (StudioTitleDetail, error) {
+	if d, _, err := s.savedDetail(ctx, id); err == nil && d.ExportState != "synced" {
+		return StudioTitleDetail{}, errors.New("resolve the pending metadata export before rescraping")
+	}
 	if s.tmdb == nil && s.tvdbClient() == nil {
 		return StudioTitleDetail{}, errors.New("TMDb is not configured")
 	}
@@ -2237,6 +2234,7 @@ func (s *Service) StudioApplyArtwork(ctx context.Context, id, kind string, seaso
 		}
 	}
 
+	_, _ = s.db.ExecContext(ctx, `DELETE FROM studio_metadata WHERE title_id=? AND state='synced'`, id)
 	s.clearUnavailable(ctx, t.ID, kind)
 	s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
 	s.refreshSingleUpkeepTitle(ctx, t.ID)

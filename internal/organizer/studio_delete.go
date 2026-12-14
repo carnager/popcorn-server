@@ -36,6 +36,9 @@ func (s *Service) StudioDeleteTitle(ctx context.Context, id string, permanent bo
 	if err != nil {
 		return StudioDeleteResult{}, err
 	}
+	if err := s.dropSyncedSnapshot(ctx, id); err != nil {
+		return StudioDeleteResult{}, err
+	}
 	libRoot := filepath.Clean(t.lib.Path)
 	if libRoot == "" || libRoot == "." || libRoot == string(filepath.Separator) {
 		return StudioDeleteResult{}, fmt.Errorf("invalid library root")

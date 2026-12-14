@@ -44,17 +44,17 @@ type StudioRenameRequest struct {
 
 // StudioRenameOp is one atomic file or directory move in a rename plan.
 type StudioRenameOp struct {
-	TitleID    string   `json:"titleId"`
-	Title      string   `json:"title"`
-	Kind       string   `json:"kind"` // "movie" or "tv"
-	OpType     string   `json:"opType"` // "dir" or "file"
-	LibraryID  string   `json:"libraryId"`
-	OldPath    string   `json:"oldPath"`
-	NewPath    string   `json:"newPath"`
-	OldRel     string   `json:"oldRel"`
-	NewRel     string   `json:"newRel"`
-	Companions int      `json:"companions,omitempty"`
-	Conflict   string   `json:"conflict,omitempty"`
+	TitleID        string `json:"titleId"`
+	Title          string `json:"title"`
+	Kind           string `json:"kind"`   // "movie" or "tv"
+	OpType         string `json:"opType"` // "dir" or "file"
+	LibraryID      string `json:"libraryId"`
+	OldPath        string `json:"oldPath"`
+	NewPath        string `json:"newPath"`
+	OldRel         string `json:"oldRel"`
+	NewRel         string `json:"newRel"`
+	Companions     int    `json:"companions,omitempty"`
+	Conflict       string `json:"conflict,omitempty"`
 	companionMoves [][2]string
 }
 
@@ -521,6 +521,15 @@ func (s *Service) StudioRenameApply(ctx context.Context, req StudioRenameRequest
 	plan, err := s.buildRenamePlan(ctx, req)
 	if err != nil {
 		return StudioRenameApplyResult{}, err
+	}
+	checked := map[string]bool{}
+	for _, op := range plan.Ops {
+		if !checked[op.TitleID] && op.Conflict == "" {
+			if err := s.dropSyncedSnapshot(ctx, op.TitleID); err != nil {
+				return StudioRenameApplyResult{}, err
+			}
+			checked[op.TitleID] = true
+		}
 	}
 	var out StudioRenameApplyResult
 	changed := map[string]map[string]bool{}

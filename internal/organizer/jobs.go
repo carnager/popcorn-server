@@ -57,6 +57,7 @@ func (s *Service) Start(ctx context.Context) {
 	_, _ = s.db.ExecContext(ctx, `UPDATE organizer_jobs SET status = ?, stage = '' WHERE status = ?`, JobQueued, JobRunning)
 	s.wake = make(chan struct{}, 1)
 	go s.worker(ctx)
+	go s.exportWorker(ctx)
 }
 
 func (s *Service) signal() {

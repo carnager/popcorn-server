@@ -148,6 +148,36 @@ func (s *Store) UpsertItems(ctx context.Context, items []Item) error {
 }
 
 func upsertItemTx(ctx context.Context, tx *sql.Tx, item Item) error {
+	if item.ShowMetadata != nil && item.ShowMetadata.NFOPath != "" {
+		// Episode NFOs can retain an earlier show title after a Studio rename.
+		var title string
+		err := tx.QueryRowContext(ctx, `SELECT json_extract(CAST(detail AS TEXT),'$.title.title') FROM studio_metadata WHERE library_id=? AND media_path=? AND revision>0`, item.LibraryID, filepath.Dir(item.ShowMetadata.NFOPath)).Scan(&title)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if title != "" {
+			item.ShowTitle = title
+			show := *item.ShowMetadata
+			show.Title = title
+			show.SortTitle = sortKey(title)
+			item.ShowMetadata = &show
+			if item.SeasonMetadata != nil {
+				season := *item.SeasonMetadata
+				season.ShowTitle = title
+				item.SeasonMetadata = &season
+			}
+		}
+	}
+	if item.Kind == "movie" {
+		// A watcher can see the previous file while an edit is being exported.
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM studio_metadata WHERE library_id=? AND media_path=? AND state!='synced')`, item.LibraryID, item.Path).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return nil
+		}
+	}
 	if err := reconcileItemIdentityTx(ctx, tx, item); err != nil {
 		return err
 	}
@@ -231,8 +261,14 @@ ON CONFLICT(path) DO UPDATE SET
 		}
 	}
 	if item.ShowMetadata != nil {
-		if err := upsertShowMetadataTx(ctx, tx, *item.ShowMetadata); err != nil {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM studio_metadata WHERE library_id=? AND media_path=? AND state!='synced')`, item.LibraryID, filepath.Dir(item.ShowMetadata.NFOPath)).Scan(&pending); err != nil {
 			return err
+		}
+		if !pending {
+			if err := upsertShowMetadataTx(ctx, tx, *item.ShowMetadata); err != nil {
+				return err
+			}
 		}
 	}
 	if item.SeasonMetadata != nil {
@@ -3460,4 +3496,27 @@ func (s *Store) SourceRatings(ctx context.Context, id int64) (SourceRatings, err
 	}
 	err := json.Unmarshal([]byte(raw), &result)
 	return result, err
+}
+
+// RenameShowTx moves the title-based foreign keys together, preserving
+// episode IDs, playback history and per-user references.
+func RenameShowTx(ctx context.Context, tx *sql.Tx, library, oldTitle, newTitle string) error {
+	var occupied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM media_items WHERE library_id=? AND show_title=?)`, library, newTitle).Scan(&occupied); err != nil {
+		return err
+	}
+	if occupied {
+		return errors.New("a show with that title already exists in this library")
+	}
+	for _, table := range []string{"media_shows", "media_items", "media_seasons", "media_actors"} {
+		if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET show_title=? WHERE library_id=? AND show_title=?", newTitle, library, oldTitle); err != nil {
+			return err
+		}
+	}
+	for table, key := range map[string]string{"user_watchlist": "watch_key", "user_ratings": "rate_key", "recommendation_exclusions": "exclusion_key"} {
+		if _, err := tx.ExecContext(ctx, "UPDATE "+table+" SET show_title=?, "+key+"=? WHERE library_id=? AND "+key+"=?", newTitle, showWatchKey(library, newTitle), library, showWatchKey(library, oldTitle)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
