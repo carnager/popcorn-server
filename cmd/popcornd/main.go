@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"popcorn/internal/config"
 	"popcorn/internal/database"
 	"popcorn/internal/media"
+	"popcorn/internal/nasagent"
 	"popcorn/internal/server"
 )
 
@@ -51,7 +53,13 @@ func main() {
 	} else if count, err := authStore.UserCount(context.Background()); err == nil && count == 0 {
 		log.Info("first-time setup required; open Popcorn in a browser to create an admin account", "addr", cfg.Listen)
 	}
+	agent, err := nasagent.Load(os.Getenv("POPCORN_AGENT_DIR"), true, log)
+	if err != nil {
+		log.Error("NAS agent configuration", "error", err)
+		os.Exit(1)
+	}
 	app := server.New(server.Options{
+		Agent:       agent,
 		Config:      cfg,
 		Log:         log,
 		LogLevelVar: levelVar,
@@ -59,6 +67,21 @@ func main() {
 		Auth:        authStore,
 	})
 	defer app.Close()
+	if agent != nil {
+		for id, path := range agent.Roots {
+			matched := false
+			for _, lib := range app.CurrentConfig().Libraries {
+				if lib.ID == id && filepath.Clean(lib.Path) == path {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				log.Error("NAS agent library does not match server configuration", "library", id)
+				os.Exit(1)
+			}
+		}
+	}
 
 	scanCtx, stopScanner := context.WithCancel(context.Background())
 	defer stopScanner()

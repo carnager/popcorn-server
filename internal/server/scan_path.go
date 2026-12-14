@@ -13,6 +13,7 @@ import (
 	"popcorn/internal/config"
 	"popcorn/internal/inventory"
 	"popcorn/internal/media"
+	"popcorn/internal/nasagent"
 )
 
 // scanPath runs a targeted incremental scan of specific directories, intended
@@ -193,4 +194,33 @@ func (a *App) runScopedScan(lib config.Library, paths []string, hints map[string
 	}
 	a.log.Warn("scan lease stayed busy, requeueing scoped scan", "library", lib.ID, "paths", len(paths))
 	return false
+}
+
+// Resolve paths against the server's own library mapping. The peer sends
+// relative names only and cannot request a library-wide scan.
+func (a *App) agentChanges(change nasagent.Changes) error {
+	root := a.agent.Roots[change.Library]
+	if root == "" || len(change.Paths) == 0 {
+		return errors.New("unknown or empty library batch")
+	}
+	var library config.Library
+	paths := make([]string, 0, len(change.Paths))
+	hints := map[string]inventory.Directory{}
+	for _, rel := range change.Paths {
+		if !filepath.IsLocal(rel) || filepath.Clean(rel) != rel || rel == "." {
+			return errors.New("invalid agent path")
+		}
+		path := filepath.Join(root, rel)
+		lib, abs, ok := a.libraryForPath(path)
+		if !ok || lib.ID != change.Library || filepath.Clean(lib.Path) != root || abs != path {
+			return errors.New("agent library mismatch")
+		}
+		library = lib
+		paths = append(paths, path)
+		if d, ok := change.Inventory[rel]; ok {
+			hints[path] = d
+		}
+	}
+	a.enqueueScanWithInventory(library, paths, hints)
+	return nil
 }

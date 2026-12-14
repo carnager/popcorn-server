@@ -21,6 +21,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"popcorn/internal/inventory"
+	"popcorn/internal/nasagent"
 	"popcorn/internal/nfoexport"
 )
 
@@ -34,6 +35,7 @@ func main() {
 	debounce := flag.Duration("debounce", envDuration("POPCORN_WATCH_DEBOUNCE", 2*time.Second), "coalesce events within this window before notifying")
 	sendInventory := flag.Bool("inventory", false, "send sidecar names for changed directories")
 	nfoRoot := flag.String("nfo-root", "", "serve one checked NFO export over stdin/stdout under this library root")
+	agentDir := flag.String("agent-dir", env("POPCORN_AGENT_DIR", ""), "directory with peer certificates and libraries.json")
 	flag.Parse()
 	if *nfoRoot != "" {
 		if err := nfoexport.Serve(*nfoRoot, os.Stdin, os.Stdout); err != nil {
@@ -45,7 +47,19 @@ func main() {
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	roots := splitList(*watch)
-	if *server == "" || (*key == "" && (*user == "" || *password == "")) || len(roots) == 0 {
+	agent, err := nasagent.Load(*agentDir, false, log)
+	if err != nil {
+		log.Error("NAS agent configuration", "error", err)
+		os.Exit(1)
+	}
+	if agent != nil {
+		roots = nil
+		for _, root := range agent.Roots {
+			roots = append(roots, root)
+		}
+		*remap = ""
+	}
+	if *server == "" || (agent == nil && *key == "" && (*user == "" || *password == "")) || len(roots) == 0 {
 		log.Error("missing required config", "server", *server != "", "user", *user != "", "password", *password != "", "watch", len(roots))
 		flag.Usage()
 		os.Exit(2)
@@ -57,7 +71,9 @@ func main() {
 	}
 
 	c := &client{inventory: *sendInventory, token: *key, scoped: *key != "", base: strings.TrimRight(*server, "/"), user: *user, password: *password, log: log}
-	if err := c.login(); err != nil {
+	if agent != nil {
+		go agent.Run(context.Background(), *server)
+	} else if err := c.login(); err != nil {
 		log.Error("initial login failed", "error", err)
 		os.Exit(1)
 	}
@@ -80,6 +96,9 @@ func main() {
 					c.hints[remote] = list
 				}
 			}
+		}
+		if agent != nil {
+			return agent.Notify(paths, c.hints)
 		}
 		return c.notify(paths)
 	}, log)

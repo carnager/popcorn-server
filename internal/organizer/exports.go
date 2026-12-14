@@ -19,6 +19,7 @@ import (
 // ExportQueue lists unsynchronized documents without opening NFOs or decoding
 // their XML and full Studio snapshots.
 type ExportQueue struct {
+	AgentState  string           `json:"agentState,omitempty"`
 	Rate        int              `json:"rate"`
 	LastSuccess int64            `json:"lastSuccess"`
 	Paused      []string         `json:"paused"`
@@ -37,6 +38,12 @@ type ExportDocument struct {
 
 func (s *Service) ExportQueue(ctx context.Context) (ExportQueue, error) {
 	out := ExportQueue{Paused: []string{}, Documents: []ExportDocument{}}
+	if s.agent != nil {
+		out.AgentState = "offline"
+		if s.agent.Connected() {
+			out.AgentState = "connected"
+		}
+	}
 	if err := s.db.QueryRowContext(ctx, "SELECT rate,last_success FROM studio_export_settings WHERE id=1").Scan(&out.Rate, &out.LastSuccess); err != nil {
 		return out, err
 	}
@@ -263,11 +270,13 @@ func (s *Service) SetExportRate(ctx context.Context, rate int) error {
 
 // SyncNow lifts retry delays only for enabled libraries. Publication stays
 // serialized in the worker and retains the normal conflict checks.
-func (s *Service) SyncNow(ctx context.Context) error {
+func (s *Service) SyncNow(ctx context.Context) error    { return s.syncPending(ctx, false) }
+func (s *Service) AgentReady(ctx context.Context) error { return s.syncPending(ctx, true) }
+func (s *Service) syncPending(ctx context.Context, agentOnly bool) error {
 	s.mu.RLock()
 	var enabled []string
 	for _, lib := range s.libs {
-		if !lib.PauseNFOExports {
+		if !lib.PauseNFOExports && (!agentOnly || (s.agent != nil && s.agent.Roots[lib.ID] == lib.Path)) {
 			enabled = append(enabled, lib.ID)
 		}
 	}
@@ -400,34 +409,52 @@ func (s *Service) exportRevision(ctx context.Context, key string, revision int64
 			}
 			return nil
 		}
-		if raw := os.Getenv("POPCORN_NFO_HELPERS"); raw != "" {
+		var host string
+		agentRoot := ""
+		if s.agent != nil {
+			agentRoot = s.agent.Roots[library]
+		}
+		if agentRoot != "" && filepath.Clean(t.lib.Path) != agentRoot {
+			return errors.New("agent root differs from configured library")
+		}
+		if raw := os.Getenv("POPCORN_NFO_HELPERS"); agentRoot == "" && raw != "" {
 			var helpers map[string]string
 			if err := json.Unmarshal([]byte(raw), &helpers); err != nil {
 				return fmt.Errorf("invalid POPCORN_NFO_HELPERS mapping")
 			}
-			if host, ok := helpers[library]; ok {
-				media, err := filepath.Rel(t.lib.Path, t.item.Path)
-				if err != nil {
-					return err
-				}
-				file, err := filepath.Rel(t.lib.Path, path)
-				if err != nil {
-					return err
-				}
-				err = nfoexport.Publish(ctx, host, nfoexport.Request{Media: media, File: file}, target, func(hash string) error {
-					if hash == nfoexport.Digest(base) {
-						return recordIntent(base)
-					}
-					if writing.Valid && hash == nfoexport.Digest(writing.String) {
-						return recordIntent(writing.String)
-					}
-					return errExternalEdit
-				})
-				if errors.Is(err, nfoexport.ErrConflict) {
-					return errExternalEdit
-				}
+			var ok bool
+			if host, ok = helpers[library]; ok && host == "" {
+				return errors.New("empty SSH helper host")
+			}
+		}
+		if agentRoot != "" || host != "" {
+			media, err := filepath.Rel(t.lib.Path, t.item.Path)
+			if err != nil {
 				return err
 			}
+			file, err := filepath.Rel(t.lib.Path, path)
+			if err != nil {
+				return err
+			}
+			req := nfoexport.Request{Media: media, File: file}
+			authorize := func(hash string) error {
+				if hash == nfoexport.Digest(base) {
+					return recordIntent(base)
+				}
+				if writing.Valid && hash == nfoexport.Digest(writing.String) {
+					return recordIntent(writing.String)
+				}
+				return errExternalEdit
+			}
+			if agentRoot != "" {
+				err = s.agent.Publish(ctx, library, req, target, authorize)
+			} else {
+				err = nfoexport.Publish(ctx, host, req, target, authorize)
+			}
+			if errors.Is(err, nfoexport.ErrConflict) {
+				return errExternalEdit
+			}
+			return err
 		}
 		if _, err = os.Stat(t.item.Path); err != nil {
 			return err

@@ -13,6 +13,7 @@ interface DocumentStatus {
 }
 
 interface Queue {
+  agentState?: "connected" | "offline";
   rate: number;
   lastSuccess: number;
   documents: DocumentStatus[];
@@ -45,7 +46,7 @@ export function ExportQueue({ onSettings, onChanged }: { onSettings: () => void;
         if (controller.signal.aborted) return;
         setQueue(next);
         setError("");
-        if (next.documents.some(doc => doc.state === "pending")) timer = window.setTimeout(load, 8000);
+        if (next.agentState || next.documents.some(doc => doc.state === "pending")) timer = window.setTimeout(load, 8000);
       } catch (e) {
         if (!controller.signal.aborted) setError((e as Error).message);
       }
@@ -117,6 +118,9 @@ export function ExportQueue({ onSettings, onChanged }: { onSettings: () => void;
           ? `${pending - retries} queued · ${retries} retrying · ${paused} paused · ${conflicts} conflicts.`
           : "No pending exports or conflicts."} Edits are saved in popcornd before files are updated.</p>}
         {queue && <div className="space-y-3 text-xs text-ink-2">
+          {queue.agentState && <p className={queue.agentState === "offline" ? "text-warn" : "text-ink-2"}>
+            {queue.agentState === "connected" ? "NAS agent connected" : "NAS agent offline · queued exports resume when it reconnects"}
+          </p>}
           {queue.lastSuccess > 0 && <p>Last successful export · {new Date(queue.lastSuccess * 1000).toLocaleString()}</p>}
           <details className="rounded border border-line bg-panel p-3">
             <summary>Export speed · up to {queue.rate} files per second</summary>

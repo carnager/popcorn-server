@@ -123,6 +123,8 @@ for targeted repairs. Omitting IDs selects all matching titles.
 and `due` (Unix seconds). Send either `{"rate":4}` (integer from 1 to 32)
 or `{"syncNow":true}` to `POST /api/studio/exports/control`. A 202 response
 acknowledges the setting or retry request. Poll the queue for completion.
+When the NAS agent is configured the queue includes `agentState` with
+value `connected` or `offline`.
 Paused libraries and conflicted documents remain untouched by sync requests.
 
 ## Reviewing an export conflict

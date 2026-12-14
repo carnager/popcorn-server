@@ -1,5 +1,5 @@
-// Package nfoexport implements one checked NFO publication over an SSH pipe.
-// The SSH forced command supplies the library root, never the caller.
+// Package nfoexport implements one checked NFO publication over a stream.
+// The storage host supplies the library root, never the caller.
 package nfoexport
 
 import (
@@ -177,6 +177,19 @@ func Publish(ctx context.Context, host string, req Request, target string, autho
 			cmd.Wait()
 		}
 	}()
+	if err = Exchange(stdout, stdin, req, target, authorize); err != nil {
+		return err
+	}
+	stdin.Close()
+	return cmd.Wait()
+}
+
+// Exchange runs the same digest, authorization and acknowledgement protocol on both transports.
+func Exchange(stdout io.Reader, stdin io.Writer, req Request, target string, authorize func(string) error) error {
+	if target == "" || len(target) > maxSize {
+		return errors.New("invalid NFO document")
+	}
+	var err error
 	enc := json.NewEncoder(stdin)
 	dec := json.NewDecoder(io.LimitReader(stdout, 4096))
 	if err = enc.Encode(req); err != nil {
@@ -198,13 +211,9 @@ func Publish(ctx context.Context, host string, req Request, target string, autho
 	if err = enc.Encode(target); err != nil {
 		return err
 	}
-	stdin.Close()
 	var reply result
 	if err = dec.Decode(&reply); err != nil {
 		return fmt.Errorf("NFO helper missing acknowledgement: %w", err)
-	}
-	if err = cmd.Wait(); err != nil {
-		return err
 	}
 	if reply.Conflict {
 		return ErrConflict

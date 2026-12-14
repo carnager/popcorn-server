@@ -89,7 +89,7 @@ Open **Activity → NFO synchronization** to review retries and conflicts.
 The server stores the global speed limit in SQLite (1–32 files per second,
 default 32). **Sync now** makes pending retries eligible immediately. It
 keeps the speed limit, library pauses and conflict checks. Ordinary mounted
-exports need no extra setup. An [optional SSH helper](packaging/popcorn-watch.md#optional-nfo-publication)
+exports need no extra setup. An [optional persistent NAS agent](packaging/popcorn-watch.md#persistent-nas-agent)
 can publish files directly on the storage host.
 
 ## Restore or rollback

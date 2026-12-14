@@ -3,7 +3,9 @@ module popcorn
 go 1.26.3
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/fsnotify/fsnotify v1.10.1
+	github.com/hashicorp/yamux v0.1.2
 	github.com/pelletier/go-toml/v2 v2.3.1
 	golang.org/x/image v0.36.0
 	golang.org/x/sys v0.42.0

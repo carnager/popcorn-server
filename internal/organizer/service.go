@@ -19,6 +19,7 @@ import (
 
 	"popcorn/internal/config"
 	"popcorn/internal/media"
+	"popcorn/internal/nasagent"
 )
 
 // Release states shown in the inbox.
@@ -114,6 +115,7 @@ type State struct {
 
 // Options wires the service to the server.
 type Options struct {
+	Agent *nasagent.Agent
 	OnMetadataCommit func()
 	DB        *sql.DB
 	Log       *slog.Logger
@@ -159,6 +161,7 @@ type Options struct {
 
 // Service keeps the current view of the download folders.
 type Service struct {
+	agent *nasagent.Agent
 	onMetadataCommit func()
 	db      *sql.DB
 	log     *slog.Logger
@@ -269,6 +272,7 @@ const recheckWhileViewed = 10 * time.Minute
 // New loads the saved settings.
 func New(ctx context.Context, opts Options) *Service {
 	s := &Service{
+		agent:            opts.Agent,
 		exportWake:       make(chan struct{}, 1),
 		onMetadataCommit: opts.OnMetadataCommit,
 		db: opts.DB, log: opts.Log, tmdb: opts.TMDb, libs: opts.Libraries,

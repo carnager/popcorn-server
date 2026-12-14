@@ -14,7 +14,7 @@ A partially completed item stays open.
 | Artwork | Local versioned hits, 400 px poster and 1280 px backdrop preparation during hashing, hourly 2 GiB and age sweep | Existing hashed artwork warms on demand. Missing sizes and originals can still require storage |
 | API | Offline v1 schemas and explorer, scoped tokens, tested mpv example, replayable library, metadata, playback, request and import events, web and Android adoption | Test historical client binaries and document remaining legacy operations |
 | Acquisition | Indexed monitored episodes, cached translations, isolated schedules, durable arrival retries and receipts, optional signed notifications | Exercise real transfers and manual review under failure, measure whole HTTP requests and reconciliation costs |
-| NAS | Optional inventory hints and opt-in SSH publication of NFOs | Compare mounted and SSH writes on real NFS and SMB, including reconnects and partial listings |
+| NAS | Optional inventory hints and persistent NAS agent or SSH publication of NFOs | Compare mounted and SSH writes on real NFS and SMB, including reconnects and partial listings |
 
 The independent client test checks request examples and successful responses
 against the bundled schemas. A real mpv smoke test saves and resumes a local
@@ -322,7 +322,7 @@ Run with the helper disabled first.
 
 Measure mounted exports first. The [optional SSH publisher](packaging/popcorn-watch.md#optional-nfo-publication)
 currently uses one SSH invocation per changed document. Compare connection
-reuse and batched writes before expanding it. Inventory remains optional.
+reuse with the [persistent NAS agent](packaging/popcorn-watch.md#persistent-nas-agent), which carries batched changes and individual checked writes over one connection. Inventory remains optional.
 
 - [ ] Define operations around batches such as inventorying a directory tree,
   reading changed sidecars and exporting a revision. Implement them directly

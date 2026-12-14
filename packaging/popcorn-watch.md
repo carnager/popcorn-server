@@ -11,6 +11,9 @@ storage host (local fs events)              popcorn server
   popcorn-watch ──debounce──► POST /api/scan/path ──► scan just that folder
 ```
 
+For batched notifications and NFO writes over one connection, see the
+[persistent NAS agent](#persistent-nas-agent).
+
 ## Configuration
 
 For a single library, create a `scan` token with the [popcornd API](../API.md)
@@ -124,6 +127,81 @@ checks that the directory version matches before using the hint to skip
 lookups for absent files. Oversized, stale and incomplete batches fall back
 to normal mounted storage. The server still checks files it opens and owns
 all metadata decisions, playback and decisions about removals.
+
+## Persistent NAS agent
+
+This optional mode connects from popcorn-watch to popcornd on its existing
+HTTP(S) port at `/api/agent/v1`. No listener is required on the NAS. A
+WebSocket carries a mutually authenticated TLS 1.3 connection. Separate
+streams handle batched scan notifications with optional inventory hints
+and checked NFO exports. The server still owns the queue and conflict
+decisions. Use one watcher for all configured roots. Only one agent session
+is active per server. A new authenticated session replaces the old one.
+
+### Pair the two services
+
+Run the following separately on both machines as the service account.
+Keep each private key on its own host. Use an empty, persistent directory
+with permissions restricted to that account.
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/popcorn-agent"
+cd "$HOME/.config/popcorn-agent"
+openssl req -x509 -newkey ed25519 -nodes -days 1095 \
+  -subj /CN=popcorn-agent -addext subjectAltName=DNS:popcorn-agent \
+  -addext basicConstraints=critical,CA:FALSE \
+  -keyout key.pem -out cert.pem
+openssl x509 -in cert.pem -noout -fingerprint -sha256 -enddate
+```
+
+Transfer each public cert.pem securely to the other host as peer.pem.
+Verify fingerprints. Renew before expiration by replacing the certificates
+and peer copies together, then restarting both services. To revoke access,
+disable the agent on the server and restart it.
+
+Create libraries.json in both directories using matching library IDs.
+For example, the server might use
+
+```json
+{"movies":"/nas/movies","tv_shows":"/nas/tv"}
+```
+
+The watcher uses its local paths to the same content.
+
+```json
+{"movies":"/mnt/pool/movies","tv_shows":"/mnt/pool/tv"}
+```
+
+Set `POPCORN_AGENT_DIR` on popcornd to the absolute configuration directory
+and restart it. The paths must match the configured library roots. On the
+NAS run the watcher as the media owner, for example
+
+```sh
+popcorn-watch -server http://gemenon:8097 -inventory \
+  -agent-dir "$HOME/.config/popcorn-agent"
+```
+
+Agent mode replaces the watch paths, path maps and login options. Remove
+old login credentials from the active service. Keep the server mount for
+library scans, playback, conflict review and other file operations.
+
+### Operations and rollback
+
+Check **Studio → Activity → NFO synchronization** for connection status.
+The watcher reconnects automatically with delays up to 30 seconds. On
+reconnect popcornd retries queued exports for enabled agent libraries.
+Paused libraries and unresolved conflicts stay untouched. Each write
+compares the old digest, records intent in SQLite, then stages and rechecks
+on the NAS. Replaying a completed write skips uploading identical content.
+The agent uses the same 32 MiB limit and hard-link requirement for new files
+as the SSH publisher.
+
+Agent libraries take precedence over SSH and mounted exports, even during
+an outage. To roll back, restore the previous watcher settings and remove
+`POPCORN_AGENT_DIR` from popcornd, then restart both services. A configured
+SSH mapping resumes for those libraries. Otherwise exports use the mount.
+Review the queue after changing backends.
 
 ## Optional NFO publication
 

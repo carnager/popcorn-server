@@ -21,11 +21,13 @@ import (
 	"popcorn/internal/config"
 	"popcorn/internal/inventory"
 	"popcorn/internal/media"
+	"popcorn/internal/nasagent"
 	"popcorn/internal/organizer"
 	"popcorn/internal/version"
 )
 
 type Options struct {
+	Agent       *nasagent.Agent
 	Config      config.Config
 	Log         *slog.Logger
 	LogLevelVar *slog.LevelVar
@@ -34,6 +36,7 @@ type Options struct {
 }
 
 type App struct {
+	agent             *nasagent.Agent
 	releaseWork       sync.Map
 	releaseSlots      chan struct{}
 	ratingsWork       sync.Map
@@ -108,6 +111,7 @@ type loginAttempt struct {
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
+		agent:        opts.Agent,
 		releaseSlots: make(chan struct{}, 4),
 		ratingsSlots: make(chan struct{}, 3),
 		baseCfg:      opts.Config.Clone(),
@@ -354,6 +358,13 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("PUT /api/studio/rename/templates", a.studioSaveRenameTemplates)
 	mux.Handle("/", webClient())
 	root := http.NewServeMux()
+	if a.agent != nil {
+		root.Handle("GET "+nasagent.Endpoint, a.agent.Handler(a.ctx, a.agentChanges, func() {
+			if err := a.organizer.AgentReady(a.ctx); err != nil {
+				a.log.Warn("agent retry", "error", err)
+			}
+		}))
+	}
 	root.Handle("/api/v1/", a.v1Routes())
 	root.Handle("/", a.authGate(mux))
 	return logging(a.log, withGzip(root))
