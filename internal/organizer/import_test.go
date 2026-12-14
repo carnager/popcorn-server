@@ -95,9 +95,9 @@ func newHarness(t *testing.T) *harness {
 			defer h.mu.Unlock()
 			return append([]media.Item{}, h.items...), nil
 		},
-		ShowNFO: func(_ context.Context, _, show string) string {
+		ShowTMDbID: func(_ context.Context, _, show string) string {
 			if show == "Stilles Wasser" {
-				return filepath.Join(h.shows, "Stilles Wasser (2022)", "tvshow.nfo")
+				return "20"
 			}
 			return ""
 		},
@@ -924,9 +924,9 @@ func TestPlanShowInSecondaryTVLibrary(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(showDir, "tvshow.nfo"), []byte(`<tvshow><uniqueid type="tmdb">20</uniqueid></tvshow>`), 0o644)
 
 	h.s.mu.Lock()
-	h.s.showNFO = func(_ context.Context, libraryID, show string) string {
+	h.s.showTMDbID = func(_ context.Context, libraryID, show string) string {
 		if libraryID == "anime" && show == "Stilles Wasser" {
-			return filepath.Join(showDir, "tvshow.nfo")
+			return "20"
 		}
 		return ""
 	}

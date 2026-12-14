@@ -28,7 +28,7 @@ func TestSettlingDownloadIsRecheckedAutomatically(t *testing.T) {
 	s := New(ctx, Options{
 		DB: db, Log: slog.New(slog.DiscardHandler),
 		Items:   func(context.Context) ([]media.Item, error) { return nil, nil },
-		ShowNFO: func(context.Context, string, string) string { return "" },
+		ShowTMDbID: func(context.Context, string, string) string { return "" },
 	})
 	if err := s.SetFolders(ctx, []string{root}); err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestMarkSettledBypassesSettlingDelay(t *testing.T) {
 	s := New(ctx, Options{
 		DB: db, Log: slog.New(slog.DiscardHandler),
 		Items:   func(context.Context) ([]media.Item, error) { return nil, nil },
-		ShowNFO: func(context.Context, string, string) string { return "" },
+		ShowTMDbID: func(context.Context, string, string) string { return "" },
 	})
 	if err := s.SetFolders(ctx, []string{root}); err != nil {
 		t.Fatal(err)

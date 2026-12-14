@@ -44,9 +44,9 @@ func (a *App) startOrganizer() {
 		Items:         func(ctx context.Context) ([]media.Item, error) { return a.store.AllItems(ctx) },
 		ItemByID:      func(ctx context.Context, id int64) (media.Item, error) { return a.store.GetItem(ctx, id) },
 		EpisodesByDir: func(ctx context.Context, dir string) ([]media.Item, error) { return a.store.EpisodesByDir(ctx, dir) },
-		ShowNFO: func(ctx context.Context, libraryID, show string) string {
-			path, _ := a.store.ShowNFOPath(ctx, libraryID, show)
-			return path
+		ShowTMDbID: func(ctx context.Context, libraryID, show string) string {
+			_, id, _, _ := a.store.ShowIDs(ctx, libraryID, show)
+			return id
 		},
 		Lister:    organizer.NewShellLister(),
 		FanartKey: cfg.FanartAPIKey,

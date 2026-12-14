@@ -121,7 +121,7 @@ type Options struct {
 	Items         func(context.Context) ([]media.Item, error)
 	ItemByID      func(context.Context, int64) (media.Item, error)
 	EpisodesByDir func(context.Context, string) ([]media.Item, error)
-	ShowNFO   func(ctx context.Context, libraryID, show string) string
+	ShowTMDbID   func(ctx context.Context, libraryID, show string) string
 	Lister    ArchiveLister
 	// ScanPaths has the library scanner pick up published folders.
 	ScanPaths func(lib config.Library, paths []string)
@@ -166,7 +166,7 @@ type Service struct {
 	items         func(context.Context) ([]media.Item, error)
 	itemByID      func(context.Context, int64) (media.Item, error)
 	episodesByDir func(context.Context, string) ([]media.Item, error)
-	showNFO func(ctx context.Context, libraryID, show string) string
+	showTMDbID func(ctx context.Context, libraryID, show string) string
 	lister  ArchiveLister
 
 	scanPaths   func(lib config.Library, paths []string)
@@ -289,7 +289,7 @@ const recheckWhileViewed = 10 * time.Minute
 func New(ctx context.Context, opts Options) *Service {
 	s := &Service{
 		db: opts.DB, log: opts.Log, tmdb: opts.TMDb, libs: opts.Libraries,
-		items: opts.Items, itemByID: opts.ItemByID, episodesByDir: opts.EpisodesByDir, showNFO: opts.ShowNFO, lister: opts.Lister,
+		items: opts.Items, itemByID: opts.ItemByID, episodesByDir: opts.EpisodesByDir, showTMDbID: opts.ShowTMDbID, lister: opts.Lister,
 		entries:   map[string]*entry{},
 		scanPaths: opts.ScanPaths, indexed: opts.Indexed, probe: opts.Probe, fetchImage: opts.FetchImage, fetchTheme: opts.FetchTheme, fetchTrailer: opts.FetchTrailer,
 	}
@@ -793,7 +793,7 @@ func (s *Service) buildIndex(ctx context.Context) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	return BuildIndex(items, s.libs, func(libraryID, show string) string { return s.showNFO(ctx, libraryID, show) }), nil
+	return BuildIndex(items, s.libs, func(libraryID, show string) string { if s.showTMDbID==nil{return ""};return s.showTMDbID(ctx, libraryID, show) }), nil
 }
 
 func (s *Service) scan(ctx context.Context) error {

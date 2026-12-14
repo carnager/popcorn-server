@@ -94,8 +94,8 @@ func normTitle(s string) string {
 	return b.String()
 }
 
-// BuildIndex reads the library. nfoPath returns a show's tvshow.nfo.
-func BuildIndex(items []media.Item, libs []config.Library, nfoPath func(libraryID, show string) string) *Index {
+// BuildIndex uses the indexed series ID independently of episode IDs.
+func BuildIndex(items []media.Item, libs []config.Library, showID func(libraryID, show string) string) *Index {
 	idx := &Index{
 		Libraries:  append([]config.Library(nil), libs...),
 		moviesTMDB: map[int]*LibMovie{}, moviesIMDB: map[string]*LibMovie{}, moviesName: map[string][]*LibMovie{},
@@ -155,9 +155,8 @@ func BuildIndex(items []media.Item, libs []config.Library, nfoPath func(libraryI
 		}
 		idx.showsName[normTitle(s.Title)] = s
 		idx.showsName[normTitle(reYear.ReplaceAllString(filepath.Base(s.Dir), ""))] = s
-		if nfoPath != nil {
-			if p := nfoPath(s.LibraryID, s.Title); p != "" {
-				_, tmdb, _ := media.ReadNFOExternalIDs(p)
+		if showID != nil {
+			if tmdb := showID(s.LibraryID,s.Title); tmdb != "" {
 				if n, _ := strconv.Atoi(tmdb); n > 0 {
 					idx.showsTMDB[n] = s
 					s.HasID = true
