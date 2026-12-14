@@ -11,8 +11,8 @@ export const R = {
   home: () => ({ key: "home", fetch: () => api("/api/home"), maxAge: 30_000 }),
 
   item: (id) => ({ key: `item:${id}`, fetch: () => api(`/api/v1/items/${enc(id)}`), maxAge: 120_000 }),
-  itemStreams: (id) => ({ key: `item:${id}:streams`, fetch: () => api(`/api/items/${enc(id)}/streams`), maxAge: 600_000 }),
-  itemRatings: (id) => ({ key: `item:${id}:ratings`, fetch: () => api(`/api/items/${enc(id)}/ratings`), maxAge: 600_000 }),
+  itemStreams: (id) => ({ key: `item:${id}:streams`, fetch: () => api(`/api/v1/items/${enc(id)}/streams`), maxAge: 600_000 }),
+  itemRatings: (id) => ({ key: `item:${id}:ratings`, fetch: () => api(`/api/v1/items/${enc(id)}/ratings`), maxAge: 600_000 }),
   itemSimilar: (id) => ({ key: `item:${id}:similar`, fetch: () => api(`/api/items/${enc(id)}/similar`), maxAge: 600_000 }),
   itemSidecars: (id) => ({ key: `item:${id}:sidecars`, fetch: () => api(`/api/items/${enc(id)}/sidecars`), maxAge: 600_000 }),
 
@@ -20,7 +20,7 @@ export const R = {
   libraryPage: (library, filters, offset, limit = 60) => {
     const isTV = library.type === "tv";
     const params = { libraryId: library.id, limit, offset, ...filters };
-    const path = isTV ? "/api/tv/shows" : "/api/v1/items";
+    const path = isTV ? "/api/v1/tv/shows" : "/api/v1/items";
     return { key: `lib:${library.id}:${JSON.stringify(filters)}:${offset}:${limit}`, fetch: () => api(q(path, params)), maxAge: 60_000 };
   },
   genres: (libraryId) => ({ key: `genres:${libraryId}`, fetch: () => api(q("/api/genres", { libraryId })), maxAge: 600_000 }),
@@ -36,15 +36,15 @@ export const R = {
   show: (libraryId, title) => ({
     key: `show:${libraryId}:${title}`,
     fetch: async () => {
-      const rows = await api(q("/api/tv/shows", { libraryId, q: title, limit: 20 }));
+      const rows = await api(q("/api/v1/tv/shows", { libraryId, q: title, limit: 20 }));
       return (rows || []).find((s) => s.title === title) || null;
     },
     maxAge: 120_000,
   }),
-  seasons: (libraryId, title) => ({ key: `seasons:${libraryId}:${title}`, fetch: () => api(q("/api/tv/seasons", { libraryId, showTitle: title })), maxAge: 120_000 }),
+  seasons: (libraryId, title) => ({ key: `seasons:${libraryId}:${title}`, fetch: () => api(q("/api/v1/tv/seasons", { libraryId, showTitle: title })), maxAge: 120_000 }),
   episodes: (libraryId, title, season) => ({
     key: `episodes:${libraryId}:${title}:${season}`,
-    fetch: () => api(q("/api/tv/episodes", { libraryId, showTitle: title, season })),
+    fetch: () => api(q("/api/v1/tv/episodes", { libraryId, showTitle: title, season })),
     maxAge: 120_000,
   }),
 
@@ -57,7 +57,7 @@ export const R = {
   users: () => ({ key: "settings:users", fetch: () => api("/api/users"), maxAge: 15_000 }),
   userTrakt: (id) => ({ key: `settings:users:${id}:trakt`, fetch: () => api(`/api/users/${enc(id)}/trakt`), maxAge: 15_000 }),
   appUpdates: () => ({ key: "settings:apps", fetch: () => api("/api/app/updates"), maxAge: 15_000 }),
-  scanStatus: () => ({ key: "settings:scan", fetch: () => api("/api/scan"), maxAge: 2_000 }),
+  scanStatus: () => ({ key: "settings:scan", fetch: () => api("/api/v1/scan"), maxAge: 2_000 }),
   homeCatalog: () => ({ key: "settings:home:catalog", fetch: () => api("/api/home/catalog"), maxAge: 300_000 }),
   homeLayout: () => ({ key: "settings:home:layout", fetch: () => api("/api/home/layout"), maxAge: 5_000 }),
 
@@ -82,8 +82,8 @@ export const R = {
     key: `search:${term}:${scope}:${fields}`,
     fetch: async () => {
       const [movies, shows] = await Promise.all([
-        scope === "tv" ? null : api(q("/api/search", { q: term, kind: "movie", limit: 500, fields })),
-        scope === "movies" ? [] : api(q("/api/tv/shows", { q: term, limit: 500, fields })),
+        scope === "tv" ? null : api(q("/api/v1/search", { q: term, kind: "movie", limit: 500, fields })),
+        scope === "movies" ? [] : api(q("/api/v1/tv/shows", { q: term, limit: 500, fields })),
       ]);
       return { movies: movies?.items || [], shows: shows || [] };
     },

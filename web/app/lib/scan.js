@@ -59,7 +59,7 @@ async function poll() {
   timer = 0;
   if (!active || document.hidden) return;
   try {
-    const statuses = await api("/api/scan").catch(() => null);
+    const statuses = await api("/api/v1/scan").catch(() => null);
     if (!active || !statuses || scanRunning(statuses)) return;
     const signature = scanSignature(statuses);
     if (!signature) return;

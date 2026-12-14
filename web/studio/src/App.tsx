@@ -283,7 +283,7 @@ function StudioShell() {
   const loadCatalog = useCallback(async (fresh = false) => {
     setCatalogLoading(true);
     try {
-      const c = await api<StudioCatalog>(fresh ? "/api/studio/titles?fresh=1" : "/api/studio/titles");
+      const c = await api<StudioCatalog>(fresh ? "/api/v1/studio/titles?fresh=1" : "/api/v1/studio/titles");
       setCatalog(c);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 401)) {
@@ -301,7 +301,7 @@ function StudioShell() {
     let alive = true;
     const id = window.setTimeout(async () => {
       try {
-        const next = await api<StudioCatalog>("/api/studio/titles");
+        const next = await api<StudioCatalog>("/api/v1/studio/titles");
         if (alive) setCatalog(next);
       } catch {
         /* ignore transient */
@@ -337,7 +337,7 @@ function StudioShell() {
 
   const loadScans = useCallback(async () => {
     try {
-      const list = await api<ScanStatus[]>("/api/scan");
+      const list = await api<ScanStatus[]>("/api/v1/scan");
       setScans(Array.isArray(list) ? list : []);
     } catch {
       /* ignore transient */
@@ -355,7 +355,7 @@ function StudioShell() {
 
   const triggerScan = useCallback(async () => {
     try {
-      await api("/api/scan", { method: "POST" });
+      await api("/api/v1/scan", { method: "POST" });
       toast("Library scan started", "ok");
       void loadScans();
       window.setTimeout(() => {
@@ -440,7 +440,7 @@ function StudioShell() {
   const batchRescrape = useCallback(
     async (ids: string[], sections: string[]) => {
       try {
-        await api("/api/studio/title/rescrape", { method: "POST", body: { ids, sections } });
+        await api("/api/v1/studio/title/rescrape", { method: "POST", body: { ids, sections } });
         const verb = sections.length === 1 && sections[0] === "cast" ? "refreshing cast for" : "re-scraping";
         toast(`Started ${verb} ${ids.length.toLocaleString()} title${ids.length === 1 ? "" : "s"}…`, "ok");
         await loadUpkeep();

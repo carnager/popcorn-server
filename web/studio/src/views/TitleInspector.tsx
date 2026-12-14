@@ -238,7 +238,7 @@ export function TitleInspector({
       setLoading(true);
     }
     try {
-      const d = await api<StudioTitleDetail>(q("/api/studio/title", { id: titleId }), {
+      const d = await api<StudioTitleDetail>(q("/api/v1/studio/title", { id: titleId }), {
         signal: ac.signal,
       });
       if (seq !== loadSeqRef.current) return;
@@ -312,7 +312,7 @@ export function TitleInspector({
     const id = detail.title.id;
     const timer = window.setTimeout(async () => {
       try {
-        const next = await api<StudioTitleDetail>(q("/api/studio/title", { id }));
+        const next = await api<StudioTitleDetail>(q("/api/v1/studio/title", { id }));
         setDetail(old => old?.title.id === id && old.revision === next.revision
           ? { ...old, exportState: next.exportState, exportError: next.exportError, hasNfo: next.hasNfo, seasons: next.seasons }
           : old);
@@ -370,7 +370,7 @@ export function TitleInspector({
     };
     setSaving(true);
     try {
-      const updated = await api<StudioTitleDetail>(q("/api/studio/title/nfo", { id: detail.title.id, revision: detail.revision }), {
+      const updated = await api<StudioTitleDetail>(q("/api/v1/studio/title/nfo", { id: detail.title.id, revision: detail.revision }), {
         method: "PUT",
         body: payload,
       });
@@ -400,7 +400,7 @@ export function TitleInspector({
     setPreviewingRescrape(true);
     setPreviewError("");
     try {
-      const res = await api<StudioRescrapePreviewResult>("/api/studio/title/rescrape/preview", {
+      const res = await api<StudioRescrapePreviewResult>("/api/v1/studio/title/rescrape/preview", {
         method: "POST",
         body: {
           id: detail.title.id,
@@ -432,7 +432,7 @@ export function TitleInspector({
     }
     setRescraping(true);
     try {
-      const updated = await api<StudioTitleDetail>("/api/studio/title/rescrape", {
+      const updated = await api<StudioTitleDetail>("/api/v1/studio/title/rescrape", {
         method: "POST",
         body: {
           id: detail.title.id,

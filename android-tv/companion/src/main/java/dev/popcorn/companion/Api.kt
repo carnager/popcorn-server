@@ -135,7 +135,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun refreshSession(): Session = withContext(Dispatchers.IO) {
-        val user = request("/api/auth/me")
+        val user = request("/api/v1/auth/me")
         Session(
             server = session.server,
             token = session.token,
@@ -364,7 +364,7 @@ class Api(private val session: Session) {
         .toString()
 
     suspend fun libraries(): List<Library> = withContext(Dispatchers.IO) {
-        val arr = requestArray("/api/libraries")
+        val arr = requestArray("/api/v1/libraries")
         (0 until arr.length()).map { jsonToLibrary(arr.getJSONObject(it)) }
     }
 
@@ -386,19 +386,19 @@ class Api(private val session: Session) {
     }
 
     suspend fun itemsPage(libraryId: String, limit: Int, offset: Int, filters: LibraryFilters = LibraryFilters()): List<PopItem> = withContext(Dispatchers.IO) {
-        parseItems(requestArray("/api/items?libraryId=${enc(libraryId)}&limit=$limit&offset=$offset${filterParams(filters)}"))
+        parseItems(requestArray("/api/v1/items?libraryId=${enc(libraryId)}&limit=$limit&offset=$offset${filterParams(filters)}"))
     }
 
     suspend fun recentItems(libraryId: String, limit: Int): List<PopItem> = withContext(Dispatchers.IO) {
-        parseItems(requestArray("/api/items?libraryId=${enc(libraryId)}&limit=$limit&sort=mtime"))
+        parseItems(requestArray("/api/v1/items?libraryId=${enc(libraryId)}&limit=$limit&sort=mtime"))
     }
 
     suspend fun showsPage(libraryId: String, limit: Int, offset: Int, filters: LibraryFilters = LibraryFilters()): List<ShowSummary> = withContext(Dispatchers.IO) {
-        parseShows(requestArray("/api/tv/shows?libraryId=${enc(libraryId)}&limit=$limit&offset=$offset${filterParams(filters)}"))
+        parseShows(requestArray("/api/v1/tv/shows?libraryId=${enc(libraryId)}&limit=$limit&offset=$offset${filterParams(filters)}"))
     }
 
     suspend fun recentShows(libraryId: String, limit: Int): List<ShowSummary> = withContext(Dispatchers.IO) {
-        parseShows(requestArray("/api/tv/shows?libraryId=${enc(libraryId)}&limit=$limit&sort=mtime"))
+        parseShows(requestArray("/api/v1/tv/shows?libraryId=${enc(libraryId)}&limit=$limit&sort=mtime"))
     }
 
     suspend fun genres(libraryId: String): List<String> = withContext(Dispatchers.IO) {
@@ -422,7 +422,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun seasons(libraryId: String, showTitle: String): List<SeasonSummary> = withContext(Dispatchers.IO) {
-        val arr = requestArray("/api/tv/seasons?libraryId=${enc(libraryId)}&showTitle=${enc(showTitle)}")
+        val arr = requestArray("/api/v1/tv/seasons?libraryId=${enc(libraryId)}&showTitle=${enc(showTitle)}")
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
             SeasonSummary(o.getString("libraryId"), o.getString("showTitle"), o.optInt("seasonNumber"), o.optString("title"), o.optInt("episodeCount"), o.optLong("posterItemId"), o.optLong("posterMtimeUnix"), o.optString("overview"))
@@ -430,11 +430,11 @@ class Api(private val session: Session) {
     }
 
     suspend fun episodes(libraryId: String, showTitle: String, season: Int): List<PopItem> = withContext(Dispatchers.IO) {
-        parseItems(requestArray("/api/tv/episodes?libraryId=${enc(libraryId)}&showTitle=${enc(showTitle)}&season=$season"))
+        parseItems(requestArray("/api/v1/tv/episodes?libraryId=${enc(libraryId)}&showTitle=${enc(showTitle)}&season=$season"))
     }
 
     suspend fun streams(itemId: Long): List<StreamInfo> = withContext(Dispatchers.IO) {
-        val arr = requestArray("/api/items/$itemId/streams")
+        val arr = requestArray("/api/v1/items/$itemId/streams")
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
             StreamInfo(
@@ -483,7 +483,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun ratings(itemId: Long): ExternalRatings = withContext(Dispatchers.IO) {
-        val o = request("/api/items/$itemId/ratings")
+        val o = request("/api/v1/items/$itemId/ratings")
         ExternalRatings(
             imdbId = o.optString("imdbId"),
             tmdbId = o.optString("tmdbId"),
@@ -534,7 +534,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun progress(itemId: Long): PlaybackProgress = withContext(Dispatchers.IO) {
-        val o = request("/api/items/$itemId/progress")
+        val o = request("/api/v1/items/$itemId/progress")
         PlaybackProgress(
             itemId = o.optLong("itemId", itemId),
             positionMs = o.optLong("positionMs"),
@@ -544,7 +544,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun item(itemId: Long): PopItem = withContext(Dispatchers.IO) {
-        jsonToItem(request("/api/items/$itemId"))
+        jsonToItem(request("/api/v1/items/$itemId"))
     }
 
     suspend fun progressList(): List<PlaybackProgress> = withContext(Dispatchers.IO) {
@@ -718,12 +718,12 @@ class Api(private val session: Session) {
     }
 
     suspend fun searchMovies(query: String, fields: String = "title"): List<PopItem> = withContext(Dispatchers.IO) {
-        val root = request("/api/search?limit=500&kind=movie&q=${enc(query)}&fields=${enc(fields)}")
+        val root = request("/api/v1/search?limit=500&kind=movie&q=${enc(query)}&fields=${enc(fields)}")
         parseItems(root.optJSONArray("items") ?: JSONArray())
     }
 
     suspend fun searchShows(query: String, fields: String = "title"): List<ShowSummary> = withContext(Dispatchers.IO) {
-        parseShows(requestArray("/api/tv/shows?limit=500&q=${enc(query)}&fields=${enc(fields)}"))
+        parseShows(requestArray("/api/v1/tv/shows?limit=500&q=${enc(query)}&fields=${enc(fields)}"))
     }
 
     private fun filterParams(filters: LibraryFilters): String {
@@ -762,18 +762,25 @@ class Api(private val session: Session) {
         )
     }
 
+    // Learn support on ordinary requests so older popcornd installations
+    // need no probe, retry or duplicate writes.
+    @Volatile private var supportsV1 = false
+
     private fun requestText(path: String, method: String, body: String?): String {
+        val endpoint = if (method == "GET" && !supportsV1 && path.startsWith("/api/v1/"))
+            path.replaceFirst("/api/v1/", "/api/") else path
         val requestBody = when {
             body != null -> body.toRequestBody(JsonMediaType)
             method == "POST" || method == "PUT" -> ByteArray(0).toRequestBody(null)
             else -> null
         }
         val request = Request.Builder()
-            .url(session.server + path)
+            .url(session.server + endpoint)
             .method(method, requestBody)
             .apply { if (session.token.isNotBlank()) header("Authorization", "Bearer ${session.token}") }
             .build()
         Http.client.newCall(request).execute().use { response ->
+            supportsV1 = response.header("Popcornd-API") == "v1"
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) error(text.ifBlank { "HTTP ${response.code}" })
             return text

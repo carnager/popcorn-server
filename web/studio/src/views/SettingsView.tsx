@@ -393,7 +393,7 @@ function LibrariesPanel({
       setScanning(true);
     }
     try {
-      await api(lib ? `/api/scan?libraryId=${encodeURIComponent(lib.id)}` : "/api/scan", { method: "POST" });
+      await api(lib ? `/api/v1/scan?libraryId=${encodeURIComponent(lib.id)}` : "/api/v1/scan", { method: "POST" });
       toast(lib ? `Scan started for ${lib.name}` : "Library scan started", "ok");
     } catch (e) {
       toast((e as Error).message, "error");

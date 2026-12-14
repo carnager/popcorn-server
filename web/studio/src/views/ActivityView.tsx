@@ -206,7 +206,7 @@ export function ActivityView({
 
   const cancelJob = async (id: number) => {
     try {
-      await api(`/api/inbox/jobs/${id}/cancel`, { method: "POST" });
+      await api(`/api/v1/inbox/jobs/${id}/cancel`, { method: "POST" });
       toast("Import cancelled");
       onReload();
     } catch (e) {

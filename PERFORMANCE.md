@@ -12,9 +12,19 @@ A partially completed item stays open.
 | Local metadata | Indexed source ratings and series IDs, background Studio snapshots, cached Trakt matching and asynchronous provider refresh | Finish first-use coverage, verify season and episode fields and test real migration interruptions |
 | Editing | Movie, show and episode exports, ratings and hygiene edits, missing NFO creation, conflict review and per-library pause | Test concurrent renames and unmounts on a real library and verify external editor reconciliation |
 | Artwork | Local versioned hits, 400 px poster and 1280 px backdrop preparation during hashing, hourly 2 GiB and age sweep | Existing hashed artwork warms on demand. Missing sizes and originals can still require storage |
-| API | Offline v1 explorer, scoped tokens, example player, SQLite library and metadata event replay, initial Cinnamon web adoption | Extend schemas, job and acquisition coverage, native clients, import and playback events and compatibility testing |
+| API | Offline v1 schemas and explorer, scoped tokens, tested mpv example, replayable library, metadata, playback, request and import events, web and Android adoption | Test historical client binaries and document remaining legacy operations |
 | Acquisition | Indexed monitored episodes, cached translations, isolated schedules, durable arrival retries and receipts, optional signed notifications | Exercise real transfers and manual review under failure, measure whole HTTP requests and reconciliation costs |
 | NAS | Optional read-only inventory hints with mounted fallback, scoped scan snapshots and empty-root protection | Measure on real NFS and SMB, including partial listings. Only consider additional NAS operations after measuring |
+
+The independent client test checks request examples and successful responses
+against the bundled schemas. A real mpv smoke test saves and resumes a local
+fixture. The Android builds verify compilation. Testing older installed
+clients and real transfers remains part of release qualification.
+
+Reconciliation reads outstanding requests independently of the 200-row
+history page. A regression test places a pending release behind 205 finished
+requests. The bridge reads all active requests. Background release date
+lookups are limited to four concurrent calls and deduplicated per request.
 
 Automated coverage includes SQLite-backed restart with storage disconnected,
 offline edits and reconnect, stale inventory and conflict decisions, scoped
@@ -101,7 +111,7 @@ Apply these names in each phase as affected surfaces change.
 - [ ] Inventory routes in `internal/server/server.go` and their consumers,
   permissions and response formats. Capture compatibility tests for existing
   Cinnamon, mpv, `popcorn-watch` and `popcorn-fetch` releases before changes.
-- [ ] Publish a versioned OpenAPI document and interactive documentation
+- [x] Publish a versioned OpenAPI document and interactive documentation
   bundled with `popcornd` for offline use. Start with server capabilities,
   authentication, libraries, search, item details, artwork, playback and
   resume progress. Then cover Studio edits, scan jobs and acquisition.
@@ -116,7 +126,7 @@ Apply these names in each phase as affected surfaces change.
   existing user sessions. Apply the same user and library access rules to
   lists, individual resources, streams and notifications. Give the watcher
   and acquisition service separate permissions without requiring admin logins.
-- [ ] Move Cinnamon clients to the documented operations as coverage grows.
+- [x] Move Cinnamon clients to the documented operations as coverage grows.
   Include a small standalone example that signs in, lists and plays a title,
   saves progress and resumes it without importing Cinnamon or server code.
 
@@ -126,7 +136,7 @@ old clients against the upgraded server and conflicting edits from two clients.
 
 ## Events and integrations
 
-- [ ] Begin with library additions, updates and removals, metadata saves,
+- [x] Begin with library additions, updates and removals, metadata saves,
   import completion and request fulfillment. Add playback start and stop
   for authorized subscribers. Document event IDs, resource IDs, revisions,
   payloads and ordering. Distinguish a saved edit from a completed NFO export.
