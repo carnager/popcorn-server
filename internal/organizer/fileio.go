@@ -253,14 +253,63 @@ func publishDir(staged, target string) error {
 	return nil
 }
 
-// publishFiles adds files to an existing folder, in order, video last. A hard
-// link refuses to replace an existing file, so nothing can be overwritten, and
-// a failure removes only the links this call created.
+// linkFile is os.Link in production and overridden in tests to exercise
+// filesystems (e.g. SMB/CIFS or restricted NFS) that reject hard links.
+var linkFile = os.Link
+
+// publishFileExclusive puts src at dst without ever overwriting an existing
+// file. It tries a zero-copy hard link first and falls back to an exclusive
+// (O_CREATE|O_EXCL) copy when the filesystem refuses hard links.
+func publishFileExclusive(src, dst string) error {
+	err := linkFile(src, dst)
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return copyFileExclusive(src, dst)
+}
+
+func copyFileExclusive(src, dst string) error {
+	in, err := openSource(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	mode := os.FileMode(0o644)
+	if info, statErr := in.Stat(); statErr == nil && info.Mode().Perm() != 0 {
+		mode = info.Mode().Perm() | 0o044
+	}
+
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Sync(); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return err
+	}
+	return nil
+}
+
+// publishFiles adds files to an existing folder, in order, video last. Hard
+// linking (with an O_EXCL copy fallback on filesystems without hard links)
+// refuses to replace an existing file, so nothing can be overwritten, and a
+// failure removes only the files this call created.
 func publishFiles(stagedDir, targetDir string, names []string) error {
 	var made []string
 	for _, name := range names {
 		target := filepath.Join(targetDir, name)
-		if err := os.Link(filepath.Join(stagedDir, name), target); err != nil {
+		if err := publishFileExclusive(filepath.Join(stagedDir, name), target); err != nil {
 			for _, m := range made {
 				_ = os.Remove(m)
 			}

@@ -1755,7 +1755,7 @@ func linkInto(staged, target string) (int, error) {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
 		}
-		if err := os.Link(p, dst); err != nil {
+		if err := publishFileExclusive(p, dst); err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return nil
 			}

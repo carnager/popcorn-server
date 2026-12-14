@@ -660,6 +660,60 @@ func TestPublishFilesRollsBackOnlyItsOwnLinks(t *testing.T) {
 	}
 }
 
+func TestPublishAndLinkIntoFallbackWithoutHardlinks(t *testing.T) {
+	orig := linkFile
+	linkFile = func(_, _ string) error { return unix.EOPNOTSUPP }
+	t.Cleanup(func() { linkFile = orig })
+
+	// publishFiles: creates files via O_EXCL copy and still refuses to overwrite or leave sidecars on conflict.
+	staged, target := t.TempDir(), t.TempDir()
+	_ = os.WriteFile(filepath.Join(staged, "ep.nfo"), []byte("<episodedetails/>"), 0o644)
+	_ = os.WriteFile(filepath.Join(staged, "ep.mkv"), []byte("video-bytes"), 0o644)
+	if err := publishFiles(staged, target, []string{"ep.nfo", "ep.mkv"}); err != nil {
+		t.Fatalf("publishFiles fallback failed: %v", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(target, "ep.nfo")); string(got) != "<episodedetails/>" {
+		t.Fatalf("ep.nfo content = %q", got)
+	}
+	if err := publishFiles(staged, target, []string{"ep.nfo"}); err == nil {
+		t.Fatal("publishFiles fallback overwrote existing file")
+	}
+
+	// Conflict rollback under fallback leaves neither new sidecar nor damaged existing file.
+	staged2, target2 := t.TempDir(), t.TempDir()
+	_ = os.WriteFile(filepath.Join(staged2, "a.nfo"), []byte("new"), 0o644)
+	_ = os.WriteFile(filepath.Join(staged2, "b.mkv"), []byte("new"), 0o644)
+	_ = os.WriteFile(filepath.Join(target2, "b.mkv"), []byte("precious"), 0o644)
+	if err := publishFiles(staged2, target2, []string{"a.nfo", "b.mkv"}); err == nil {
+		t.Fatal("expected conflict")
+	}
+	if _, err := os.Stat(filepath.Join(target2, "a.nfo")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("sidecar left behind after fallback rollback")
+	}
+	if got, _ := os.ReadFile(filepath.Join(target2, "b.mkv")); string(got) != "precious" {
+		t.Errorf("existing file changed: %q", got)
+	}
+
+	// linkInto: copies new files and skips existing ones without error.
+	upStaged, upTarget := t.TempDir(), t.TempDir()
+	_ = os.WriteFile(filepath.Join(upStaged, "movie.nfo"), []byte("<movie/>"), 0o644)
+	_ = os.WriteFile(filepath.Join(upStaged, "poster.jpg"), []byte("new-poster"), 0o644)
+	_ = os.WriteFile(filepath.Join(upTarget, "poster.jpg"), []byte("keep-poster"), 0o644)
+	added, err := linkInto(upStaged, upTarget)
+	if err != nil {
+		t.Fatalf("linkInto fallback failed: %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("linkInto added = %d, want 1", added)
+	}
+	if got, _ := os.ReadFile(filepath.Join(upTarget, "movie.nfo")); string(got) != "<movie/>" {
+		t.Errorf("movie.nfo = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(upTarget, "poster.jpg")); string(got) != "keep-poster" {
+		t.Errorf("existing poster overwritten: %q", got)
+	}
+}
+
 func TestBadVideoPublishesNothing(t *testing.T) {
 	h := newHarness(t)
 	h.video("Ausloeschung.2018.German.DL.1080p.BluRay.x264-RH/rh-a.mkv")
