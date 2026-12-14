@@ -1,6 +1,7 @@
 package media
 
 type Item struct {
+	episodeXML        *string       // Present only between scanner decode and SQLite commit.
 	SourceRatings     SourceRatings `json:"-"`
 	ID                int64         `json:"id"`
 	LibraryID         string        `json:"libraryId"`

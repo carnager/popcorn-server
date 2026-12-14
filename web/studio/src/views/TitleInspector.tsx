@@ -308,13 +308,13 @@ export function TitleInspector({
   };
 
   useEffect(() => {
-    if (detail?.exportState !== "pending") return;
+    if (!detail || (detail.exportState !== "pending" && !detail.seasons?.some(s => s.episodes.some(e => e.exportState === "pending")))) return;
     const id = detail.title.id;
     const timer = window.setTimeout(async () => {
       try {
         const next = await api<StudioTitleDetail>(q("/api/studio/title", { id }));
         setDetail(old => old?.title.id === id && old.revision === next.revision
-          ? { ...old, exportState: next.exportState, exportError: next.exportError, hasNfo: next.hasNfo }
+          ? { ...old, exportState: next.exportState, exportError: next.exportError, hasNfo: next.hasNfo, seasons: next.seasons }
           : old);
       } catch {
         // Preserve the draft during temporary disconnections.
@@ -324,23 +324,27 @@ export function TitleInspector({
     return () => window.clearTimeout(timer);
   }, [detail]);
 
-  type ExportReview = { disk: string; saved: string; fingerprint: string; revision: number };
+  type ExportReview = { id: string; label: string; disk: string; saved: string; fingerprint: string; revision: number };
   const [review, setReview] = useState<ExportReview | null>(null);
   useEffect(() => setReview(null), [titleId, detail?.revision]);
 
-  const reviewExport = async (choice?: "disk" | "saved") => {
+  const reviewExport = async (choice?: "disk" | "saved", episode?: { id: number; file: string }) => {
     if (!detail || dirty || saving) return;
-    const url = q("/api/v1/studio/title/export", { id: detail.title.id });
+    const id = choice && review ? review.id : episode ? "e:" + episode.id : detail.title.id;
+    const url = q("/api/v1/studio/title/export", { id });
     setSaving(true);
     try {
       if (!choice || !review) {
-        setReview(await api<ExportReview>(url));
+        const copies = await api<ExportReview>(url);
+        setReview({ ...copies, id, label: episode?.file ?? detail.title.title });
+        setTab("nfo");
         return;
       }
-      const updated = await api<StudioTitleDetail>(url, {
+      let updated = await api<StudioTitleDetail>(url, {
         method: "POST",
         body: { choice, revision: review.revision, fingerprint: review.fingerprint },
       });
+      if (id !== detail.title.id) updated = await api<StudioTitleDetail>(q("/api/v1/studio/title", { id: detail.title.id }));
       cachePutDetail(detail.title.id, updated);
       setDetail(updated);
       syncFormState(updated.nfo);
@@ -1430,9 +1434,9 @@ export function TitleInspector({
               </div>
             </div>
 
-            {review && detail.exportState === "conflict" && (
+            {review && (
               <section className="rounded-lg border border-line bg-surface p-3 text-xs">
-                <p role="alert">Export paused. Choose which version to keep. This replaces the other version.</p>
+                <p role="alert">Export paused for {review.label}. Choose which version to keep. This replaces the other version.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
                   {(["saved", "disk"] as const).map(choice => (
                     <div key={choice} className="min-w-0">
@@ -1677,6 +1681,8 @@ export function TitleInspector({
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-ink">{ep.title || ep.file}</div>
+                                {ep.exportState === "pending" && <span role="status">{ep.exportError ? "NFO export will retry" : "NFO export pending"}</span>}
+                                {ep.exportState === "conflict" && <Button size="xs" disabled={dirty || saving} onClick={() => void reviewExport(undefined, ep)}>Review NFO conflict</Button>}
                                 <div className="truncate font-mono text-[11.5px] text-ink-3">{ep.file}</div>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">

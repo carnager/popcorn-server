@@ -5,7 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"os"
+
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -107,9 +107,8 @@ type parsedEpisodeNFO struct {
 	TMDbVotes int
 }
 
-func readEpisodeNFOFields(path string) (parsedEpisodeNFO, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil || strings.TrimSpace(string(data)) == "" {
+func parseEpisodeNFOFields(data []byte) (parsedEpisodeNFO, bool) {
+	if strings.TrimSpace(string(data)) == "" {
 		return parsedEpisodeNFO{}, false
 	}
 	var raw struct {
@@ -396,8 +395,11 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 					res.UnchangedEpisodes++
 					continue
 				}
-				epNFO := nfoFor(ep.video)
-				curEp, existsNFO := readEpisodeNFOFields(epNFO)
+				_, _, raw, err := s.episodeInput(ctx, t, ep)
+				if err != nil {
+					return res, err
+				}
+				curEp, existsNFO := parseEpisodeNFOFields([]byte(raw))
 				if !existsNFO {
 					changes := []StudioRescrapeFieldDiff{
 						{Field: "Title", After: epData.Name, Action: "create"},

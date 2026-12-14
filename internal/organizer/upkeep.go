@@ -125,6 +125,7 @@ type actorRef struct{ name, thumb string }
 type episodeRef struct {
 	season, episode int
 	video           string
+	itemID          int64
 }
 
 type upkeepTitle struct {
@@ -657,7 +658,7 @@ func (s *Service) upkeepScanWithProgress(ctx context.Context, onProgress func(st
 				shows[dir] = t
 				out = append(out, t)
 			}
-			ep := episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path}
+			ep := episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path, it.ID}
 			t.episodes = append(t.episodes, ep)
 			seasonDir := filepath.Dir(it.Path)
 			if seasonDir != dir {
@@ -1253,8 +1254,8 @@ func (s *Service) StartFill(ids []string, kinds ...string) error {
 }
 
 const (
-	maxUpkeepIssues        = 50
-	youtubeBotCheckStopAt  = 2
+	maxUpkeepIssues       = 50
+	youtubeBotCheckStopAt = 2
 )
 
 func (s *Service) runFill(ctx context.Context, todo []*upkeepTitle, kinds map[string]bool) {
@@ -1605,7 +1606,7 @@ func (s *Service) NotifyItemsAdded(paths []string) {
 					}
 					shows[dir] = t
 				}
-				t.episodes = append(t.episodes, episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path})
+				t.episodes = append(t.episodes, episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path, it.ID})
 				if seasonDir := filepath.Dir(it.Path); seasonDir != dir {
 					if _, ok := t.seasonOf[it.SeasonNumber]; !ok {
 						t.seasonOf[it.SeasonNumber] = seasonDir

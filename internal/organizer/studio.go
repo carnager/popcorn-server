@@ -93,18 +93,20 @@ type StudioFile struct {
 
 // StudioEpisode is one episode row inside a show's Files & Episodes tab.
 type StudioEpisode struct {
-	ID         int64  `json:"id"`
-	Season     int    `json:"season"`
-	Episode    int    `json:"episode"`
-	Title      string `json:"title"`
-	File       string `json:"file"`
-	RelPath    string `json:"relPath"`
-	HasNFO     bool   `json:"hasNfo"`
-	HasThumb   bool   `json:"hasThumb"`
-	Width      int    `json:"width,omitempty"`
-	Height     int    `json:"height,omitempty"`
-	VideoCodec string `json:"videoCodec,omitempty"`
-	SizeBytes  int64  `json:"sizeBytes"`
+	ExportState string `json:"exportState,omitempty"`
+	ExportError string `json:"exportError,omitempty"`
+	ID          int64  `json:"id"`
+	Season      int    `json:"season"`
+	Episode     int    `json:"episode"`
+	Title       string `json:"title"`
+	File        string `json:"file"`
+	RelPath     string `json:"relPath"`
+	HasNFO      bool   `json:"hasNfo"`
+	HasThumb    bool   `json:"hasThumb"`
+	Width       int    `json:"width,omitempty"`
+	Height      int    `json:"height,omitempty"`
+	VideoCodec  string `json:"videoCodec,omitempty"`
+	SizeBytes   int64  `json:"sizeBytes"`
 }
 
 // StudioSeason groups episodes for a TV show.
@@ -841,6 +843,13 @@ func runStudioDiskJobs(ctx context.Context, titles []StudioTitle, jobs []studioD
 // resolveStudioTitleLite resolves a title from SQLite without scanning disk
 // folders or refreshing upkeep missing counts.
 func (s *Service) resolveStudioTitleLite(ctx context.Context, id string) (*upkeepTitle, []media.Item, error) {
+	if strings.HasPrefix(id, "e:") {
+		return nil, nil, os.ErrNotExist
+	}
+	return s.resolveDocument(ctx, id)
+}
+
+func (s *Service) resolveDocument(ctx context.Context, id string) (*upkeepTitle, []media.Item, error) {
 	s.mu.RLock()
 	cfgLibs := append([]config.Library(nil), s.libs...)
 	s.mu.RUnlock()
@@ -848,15 +857,19 @@ func (s *Service) resolveStudioTitleLite(ctx context.Context, id string) (*upkee
 	for _, l := range cfgLibs {
 		libs[l.ID] = l
 	}
-	if strings.HasPrefix(id, "m:") {
-		num, err := strconv.ParseInt(strings.TrimPrefix(id, "m:"), 10, 64)
+	if strings.HasPrefix(id, "m:") || strings.HasPrefix(id, "e:") {
+		kind := "movie"
+		if strings.HasPrefix(id, "e:") {
+			kind = "episode"
+		}
+		num, err := strconv.ParseInt(id[2:], 10, 64)
 		if err != nil {
 			return nil, nil, os.ErrNotExist
 		}
 		var matched media.Item
 		found := false
 		if s.itemByID != nil {
-			if it, err := s.itemByID(ctx, num); err == nil && it.Kind == "movie" {
+			if it, err := s.itemByID(ctx, num); err == nil && it.Kind == kind {
 				matched = it
 				found = true
 			}
@@ -866,7 +879,7 @@ func (s *Service) resolveStudioTitleLite(ctx context.Context, id string) (*upkee
 				return nil, nil, err
 			}
 			for _, it := range items {
-				if it.Kind == "movie" && it.ID == num {
+				if it.Kind == kind && it.ID == num {
 					matched = it
 					found = true
 					break
@@ -883,7 +896,7 @@ func (s *Service) resolveStudioTitleLite(ctx context.Context, id string) (*upkee
 		dir := filepath.Dir(matched.Path)
 		flat := filepath.Clean(dir) == filepath.Clean(lib.Path)
 		t := &upkeepTitle{lib: lib, item: matched, dir: dir, flat: flat}
-		t.ID, t.Kind, t.Title, t.Year = id, "movie", matched.Title, matched.Year
+		t.ID, t.Kind, t.Title, t.Year = id, kind, matched.Title, matched.Year
 		if t.Year == 0 {
 			if !flat {
 				t.Year = ParseName(filepath.Base(dir)).Year
@@ -895,7 +908,7 @@ func (s *Service) resolveStudioTitleLite(ctx context.Context, id string) (*upkee
 		t.tmdb, _ = strconv.Atoi(matched.TMDbID)
 		t.imdb = matched.IMDbID
 		t.nfo = strings.TrimSuffix(matched.Path, filepath.Ext(matched.Path)) + ".nfo"
-		if matched.NFOPath != "" {
+		if matched.NFOPath != "" && filepath.Dir(matched.NFOPath) == dir {
 			t.nfo = matched.NFOPath
 		}
 		return t, []media.Item{matched}, nil
@@ -947,7 +960,7 @@ func (s *Service) resolveStudioTitleLite(ctx context.Context, id string) (*upkee
 				}
 			}
 			eps = append(eps, it)
-			t.episodes = append(t.episodes, episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path})
+			t.episodes = append(t.episodes, episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path, it.ID})
 			if seasonDir := filepath.Dir(it.Path); seasonDir != showDir {
 				if _, ok := t.seasonOf[it.SeasonNumber]; !ok {
 					t.seasonOf[it.SeasonNumber] = seasonDir
@@ -991,6 +1004,9 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 				return d, err
 			}
 			return s.studioTitleDetail(ctx, id, false)
+		}
+		if err := s.overlayEpisodes(ctx, &d); err != nil {
+			return d, err
 		}
 		return d, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -1743,12 +1759,9 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 	}
 
 	if sec["episodes"] && t.Kind == "tv" {
-		s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
-		fresh, err := s.studioTitleDetail(ctx, id, true)
-		if err != nil {
+		if err := s.overlayEpisodes(ctx, &detail); err != nil {
 			return detail, err
 		}
-		detail.Seasons = fresh.Seasons
 	}
 	if updated == existing {
 		return detail, nil
@@ -1797,75 +1810,71 @@ func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdb
 		if !ok {
 			continue
 		}
-		epNFO := nfoFor(ep.video)
+		target, detail, raw, err := s.episodeInput(ctx, t, ep)
+		if err != nil {
+			return err
+		}
+		if detail.ExportState == "conflict" {
+			return ErrStaleMetadata
+		}
 		extFor := func() tmdbExternal {
 			if preferTVDb || tmdbID <= 0 || s.tmdb == nil {
 				return tmdbExternal{TVDb: epData.TVDbID}
 			}
 			return s.episodeExternal(ctx, tmdbID, ep.season, ep.episode)
 		}
-		raw, err := os.ReadFile(epNFO)
-		if err != nil || strings.TrimSpace(string(raw)) == "" {
-			ext := extFor()
-			data, rerr := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, ext, filepath.Base(ep.video)))
-			if rerr != nil {
-				continue
+		doc := raw
+		if strings.TrimSpace(raw) == "" {
+			data, err := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, extFor(), filepath.Base(ep.video)))
+			if err != nil {
+				return err
 			}
-			if werr := writeAtomicFile(epNFO, data); werr != nil {
-				return werr
+			doc = string(data)
+		} else {
+			if !wellFormedXML(raw) || len(reNFODoc.FindAllStringIndex(raw, 2)) != 1 {
+				return fmt.Errorf("cannot safely rescrape malformed or multi-episode file %s", target.nfo)
 			}
-			continue
-		}
-		doc := string(raw)
-		if !strings.Contains(doc, "</episodedetails>") {
-			ext := extFor()
-			data, rerr := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, ext, filepath.Base(ep.video)))
-			if rerr != nil {
-				continue
+			if strings.TrimSpace(epData.Name) != "" {
+				doc = patchXMLSingleTag(doc, "episodedetails", "title", epData.Name)
 			}
-			if werr := writeAtomicFile(epNFO, data); werr != nil {
-				return werr
+			if showTitle != "" {
+				doc = patchXMLSingleTag(doc, "episodedetails", "showtitle", showTitle)
 			}
-			continue
+			if strings.TrimSpace(epData.Overview) != "" {
+				doc = patchXMLSingleTag(doc, "episodedetails", "plot", epData.Overview)
+			}
+			if epData.AirDate != "" {
+				doc = patchXMLSingleTag(doc, "episodedetails", "aired", epData.AirDate)
+				doc = patchXMLSingleTag(doc, "episodedetails", "premiered", epData.AirDate)
+			}
+			if epData.Runtime > 0 {
+				doc = patchXMLSingleTag(doc, "episodedetails", "runtime", strconv.Itoa(epData.Runtime))
+			}
+			directors, writers := crewNames(epData.Crew)
+			if len(directors) > 0 {
+				doc = patchXMLListTag(doc, "episodedetails", "director", directors)
+			}
+			if len(writers) > 0 {
+				doc = patchXMLListTag(doc, "episodedetails", "credits", writers)
+			}
+			if epData.ID > 0 {
+				doc = patchXMLSingleTag(doc, "episodedetails", "tmdbid", strconv.Itoa(epData.ID))
+				doc = patchXMLUniqueID(doc, "episodedetails", "tmdb", strconv.Itoa(epData.ID))
+			}
+			if epData.TVDbID > 0 {
+				doc = patchXMLUniqueID(doc, "episodedetails", "tvdb", strconv.Itoa(epData.TVDbID))
+			}
+			if epData.VoteCount > 0 {
+				doc, _ = setRating(doc, reTMDbBlock, "themoviedb", &ratingValue{Value: epData.VoteAverage, Votes: epData.VoteCount})
+			}
 		}
-		if strings.TrimSpace(epData.Name) != "" {
-			doc = patchXMLSingleTag(doc, "episodedetails", "title", epData.Name)
-		}
-		if showTitle != "" {
-			doc = patchXMLSingleTag(doc, "episodedetails", "showtitle", showTitle)
-		}
-		if strings.TrimSpace(epData.Overview) != "" {
-			doc = patchXMLSingleTag(doc, "episodedetails", "plot", epData.Overview)
-		}
-		if epData.AirDate != "" {
-			doc = patchXMLSingleTag(doc, "episodedetails", "aired", epData.AirDate)
-			doc = patchXMLSingleTag(doc, "episodedetails", "premiered", epData.AirDate)
-		}
-		if epData.Runtime > 0 {
-			doc = patchXMLSingleTag(doc, "episodedetails", "runtime", strconv.Itoa(epData.Runtime))
-		}
-		directors, writers := crewNames(epData.Crew)
-		if len(directors) > 0 {
-			doc = patchXMLListTag(doc, "episodedetails", "director", directors)
-		}
-		if len(writers) > 0 {
-			doc = patchXMLListTag(doc, "episodedetails", "credits", writers)
-		}
-		if epData.ID > 0 {
-			doc = patchXMLSingleTag(doc, "episodedetails", "tmdbid", strconv.Itoa(epData.ID))
-			doc = patchXMLUniqueID(doc, "episodedetails", "tmdb", strconv.Itoa(epData.ID))
-		}
-		if epData.TVDbID > 0 {
-			doc = patchXMLUniqueID(doc, "episodedetails", "tvdb", strconv.Itoa(epData.TVDbID))
-		}
-		if epData.VoteCount > 0 {
-			doc, _ = setRating(doc, reTMDbBlock, "themoviedb", &ratingValue{Value: epData.VoteAverage, Votes: epData.VoteCount})
-		}
-		if !wellFormedXML(doc) {
-			continue
-		}
-		if werr := writeAtomicFile(epNFO, []byte(doc)); werr != nil {
-			return werr
+		if doc != raw {
+			if !wellFormedXML(doc) {
+				return fmt.Errorf("invalid episode XML for %s", target.nfo)
+			}
+			if _, err := s.commitDocument(ctx, target, detail, doc, nil, false); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

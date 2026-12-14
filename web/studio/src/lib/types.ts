@@ -124,6 +124,8 @@ export interface StudioFile {
 }
 
 export interface StudioEpisode {
+  exportState?: "pending" | "synced" | "conflict";
+  exportError?: string;
   id: number;
   season: number;
   episode: number;

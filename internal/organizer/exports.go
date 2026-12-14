@@ -23,6 +23,9 @@ func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTi
 		return err
 	}
 	summary, err := json.Marshal(d.Title)
+	if t.Kind == "episode" {
+		summary = nil
+	}
 	if err != nil {
 		return err
 	}
@@ -51,7 +54,7 @@ func (s *Service) savedDetail(ctx context.Context, id string) (StudioTitleDetail
 		return d, "", err
 	}
 	d.Revision, d.ExportState, d.ExportError = rev, state, msg
-	if rev > 0 && state == "synced" {
+	if rev > 0 && state == "synced" && xml != "" {
 		d.HasNFO = true
 		d.Title.HasNFO = true
 	}
@@ -115,6 +118,9 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 		return d, err
 	}
 	summary, err := json.Marshal(d.Title)
+	if t.Kind == "episode" {
+		summary = nil
+	}
 	if err != nil {
 		return d, err
 	}
@@ -136,7 +142,9 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 		sortTitle = row.Title
 	}
 	join := func(l []string) string { return strings.Join(l, ", ") }
-	if t.Kind == "movie" {
+	if t.Kind == "episode" {
+		err = media.UpdateEpisodeTx(ctx, tx, t.item, updated)
+	} else if t.Kind == "movie" {
 		_, err = tx.ExecContext(ctx, `UPDATE media_items SET title=?,sort_title=?,original_title=?,year=?,overview=?,tagline=?,official_rating=?,genres=?,studios=?,countries=?,directors=?,writers=?,premiered=?,imdb_id=?,tmdb_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND library_id=? AND path=?`, row.Title, strings.ToLower(sortTitle), n.OriginalTitle, n.Year, n.Plot, n.Tagline, n.OfficialRating, join(n.Genres), join(n.Studios), join(n.Countries), join(n.Directors), join(n.Writers), n.Premiered, n.IMDbID, n.TMDbID, t.item.ID, t.lib.ID, t.item.Path)
 	} else {
 		// show_title is also the join key for episodes and user state.
@@ -154,8 +162,10 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 	if t.Kind == "tv" {
 		item.ShowTitle = row.Title
 	}
-	if err = media.UpdateDocumentTx(ctx, tx, item, updated, replaceCast); err != nil {
-		return d, err
+	if t.Kind != "episode" {
+		if err = media.UpdateDocumentTx(ctx, tx, item, updated, replaceCast); err != nil {
+			return d, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return d, err
@@ -163,7 +173,9 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 	d.Revision++
 	d.ExportState, d.ExportError = "pending", ""
 	s.revision.Add(1)
-	s.patchStudioCacheTitle(*row)
+	if t.Kind != "episode" {
+		s.patchStudioCacheTitle(*row)
+	}
 	return d, nil
 }
 
@@ -207,11 +219,14 @@ func (s *Service) exportOne(ctx context.Context) error {
 		return err
 	}
 	publish := func() error {
-		t, _, err := s.resolveStudioTitleLite(ctx, id)
+		t, _, err := s.resolveDocument(ctx, id)
 		if err != nil {
 			return err
 		}
 		current := t.item.Path
+		if t.Kind == "episode" && path != t.nfo {
+			return ErrStaleMetadata
+		}
 		if t.Kind == "tv" {
 			current = t.dir
 		}
@@ -260,6 +275,15 @@ func (s *Service) dropSyncedSnapshot(ctx context.Context, id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if dir, ok := strings.CutPrefix(id, "s:"); ok {
+		var pending bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM studio_metadata WHERE title_id LIKE 'e:%' AND state!='synced' AND media_path>=? AND media_path<?)`, dir+string(filepath.Separator), dir+string(filepath.Separator+1)).Scan(&pending); err != nil {
+			return err
+		}
+		if pending {
+			return errors.New("resolve pending episode exports before moving or deleting the show")
+		}
+	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM studio_metadata WHERE title_id=? AND state='synced'", id); err != nil {
 		return err
 	}

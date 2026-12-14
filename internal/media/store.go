@@ -168,7 +168,7 @@ func upsertItemTx(ctx context.Context, tx *sql.Tx, item Item) error {
 			}
 		}
 	}
-	if item.Kind == "movie" {
+	if item.Kind == "movie" || item.Kind == "episode" {
 		// A watcher can see the previous file while an edit is being exported.
 		var pending bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM studio_metadata WHERE library_id=? AND media_path=? AND state!='synced')`, item.LibraryID, item.Path).Scan(&pending); err != nil {
@@ -251,6 +251,15 @@ ON CONFLICT(path) DO UPDATE SET
 	var itemID int64
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM media_items WHERE path = ?`, item.Path).Scan(&itemID); err != nil {
 		return err
+	}
+	if item.Kind == "episode" && item.episodeXML != nil {
+		path := item.NFOPath
+		if path == "" {
+			path = strings.TrimSuffix(item.Path, filepath.Ext(item.Path)) + ".nfo"
+		}
+		if err := RememberEpisodeTx(ctx, tx, itemID, item.LibraryID, item.Path, path, *item.episodeXML); err != nil {
+			return err
+		}
 	}
 	if err := replaceActorsTx(ctx, tx, "item", itemID, item.LibraryID, item.ShowTitle, item.SeasonNumber, item.Actors); err != nil {
 		return err

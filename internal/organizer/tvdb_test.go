@@ -217,6 +217,7 @@ func TestTVDbFallbackRescrapeArtworkAndFill(t *testing.T) {
 	if !strings.Contains(det.NFO.Plot, "Fünf-Jahres-Mission") {
 		t.Fatalf("expected German plot from TVDb, got %q", det.NFO.Plot)
 	}
+	h.wait("episode export", func() bool { return fileExists(nfoFor(epVideo)) })
 	epNFOBytes, err := os.ReadFile(strings.TrimSuffix(epVideo, ".mkv") + ".nfo")
 	if err != nil {
 		t.Fatalf("episode NFO not created: %v", err)

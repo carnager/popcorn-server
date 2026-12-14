@@ -755,7 +755,24 @@ type scanJob struct {
 func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string, info os.FileInfo, existing Item) Item {
 	nfo := s.files.findSidecar(path, []string{".nfo"})
 	nfoMTime := s.fileMTimeUnix(nfo)
-	meta := s.readNFO(nfo)
+	var meta nfoMovie
+	var episodeXML *string
+	if lib.Type == "tv" {
+		// Episode documents are unique per video. Avoid retaining their raw bytes in the scan-wide cache.
+		if nfo == "" {
+			episodeXML = new(string)
+		} else if b, err := os.ReadFile(nfo); err == nil {
+			if xml.Unmarshal(b, &meta) == nil {
+				meta.Rating = bestRating(meta.Rating, meta.Ratings)
+				raw := string(b)
+				episodeXML = &raw
+			} else {
+				meta = nfoMovie{}
+			}
+		}
+	} else {
+		meta = s.readNFO(nfo)
+	}
 	title := meta.Title
 	if title == "" {
 		title = cleanTitle(filepath.Base(strings.TrimSuffix(path, filepath.Ext(path))))
@@ -872,6 +889,7 @@ func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string
 		VideoCodec:        videoStream.Codec,
 		AudioCodec:        audioStream.Codec,
 		SourceRatings:     meta.sourceRatings(),
+		episodeXML:        episodeXML,
 		IMDbID:            meta.imdbID(),
 		TMDbID:            meta.tmdbID(),
 		TVDbID:            meta.tvdbID(),

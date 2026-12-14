@@ -28,7 +28,7 @@ func (s *Service) ReviewExport(ctx context.Context, id string) (ExportReview, er
 	if d.ExportState != "conflict" {
 		return review, ErrStaleMetadata
 	}
-	t, _, err := s.resolveStudioTitleLite(ctx, id)
+	t, _, err := s.resolveDocument(ctx, id)
 	if err != nil {
 		return review, err
 	}
@@ -54,7 +54,11 @@ func (s *Service) ResolveExport(ctx context.Context, id string, revision int64, 
 	if review.Revision != revision || review.Fingerprint != fingerprint {
 		return StudioTitleDetail{}, ErrStaleMetadata
 	}
-	t, d, _, err := s.rescrapeInput(ctx, id)
+	t, _, err := s.resolveDocument(ctx, id)
+	if err != nil {
+		return StudioTitleDetail{}, err
+	}
+	d, _, err := s.savedDetail(ctx, id)
 	if err != nil {
 		return d, err
 	}
@@ -65,7 +69,7 @@ func (s *Service) ResolveExport(ctx context.Context, id string, revision int64, 
 	switch choice {
 	case "disk":
 		var doc rawStudioNFO
-		if xml.Unmarshal([]byte(review.Disk), &doc) != nil || !(t.Kind == "movie" && doc.XMLName.Local == "movie" || t.Kind == "tv" && doc.XMLName.Local == "tvshow") {
+		if xml.Unmarshal([]byte(review.Disk), &doc) != nil || !(t.Kind == "episode" && doc.XMLName.Local == "episodedetails" || t.Kind == "movie" && doc.XMLName.Local == "movie" || t.Kind == "tv" && doc.XMLName.Local == "tvshow") {
 			return d, errors.New("cannot import this NFO")
 		}
 		selected = review.Disk

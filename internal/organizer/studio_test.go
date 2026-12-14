@@ -271,6 +271,9 @@ func TestStudioRescrapeTVEpisodesAndEnglishFallback(t *testing.T) {
 		t.Fatalf("preview must not create %s", ep2NFO)
 	}
 
+	if err := os.Rename(showDir, showDir+".offline"); err != nil {
+		t.Fatal(err)
+	}
 	detail, err := h.s.StudioRescrape(context.Background(), "s:"+showDir, 20, []string{"metadata", "episodes", "ids", "ratings"})
 	if err != nil {
 		t.Fatalf("StudioRescrape: %v", err)
@@ -286,6 +289,19 @@ func TestStudioRescrapeTVEpisodesAndEnglishFallback(t *testing.T) {
 		t.Errorf("ep 2 title = %q, want Episode VIII (fallback from empty de-DE)", detail.Seasons[0].Episodes[1].Title)
 	}
 
+	if detail.Seasons[0].Episodes[0].ExportState != "pending" {
+		t.Fatal(detail.Seasons)
+	}
+	if err := h.s.dropSyncedSnapshot(h.ctx, "s:"+showDir); err == nil {
+		t.Fatal("allowed move during pending episode export")
+	}
+	if err := os.Rename(showDir+".offline", showDir); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("episode export", func() bool {
+		b, _ := os.ReadFile(ep1NFO)
+		return fileExists(ep2NFO) && strings.Contains(string(b), "Episode VII")
+	})
 	raw1, err := os.ReadFile(ep1NFO)
 	if err != nil {
 		t.Fatalf("read ep1 nfo: %v", err)

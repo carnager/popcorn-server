@@ -140,3 +140,72 @@ func TestStudioInventoryAfterRestartWithoutStorage(t *testing.T) {
 		t.Fatal(nfo)
 	}
 }
+
+func TestIndexedEpisodeExportAndConflict(t *testing.T) {
+	h := newHarness(t)
+	dir := filepath.Join(h.shows, "Test")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(dir, "Test S01E01.mkv")
+	original := "<episodedetails><title>Old</title><watched>true</watched></episodedetails>"
+	if err := os.WriteFile(video, []byte("vid"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nfoFor(video), []byte(original), 0644); err != nil {
+		t.Fatal(err)
+	}
+	store := media.NewStore(h.s.db)
+	item := media.Item{LibraryID: "tv", Kind: "episode", ShowTitle: "Test", SeasonNumber: 1, EpisodeNumber: 1, Title: "Old", EpisodeTitle: "Old", Path: video, NFOPath: nfoFor(video)}
+	if err := store.UpsertItem(h.ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BackfillSidecars(h.ctx, "tv", h.s.log); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	h.items, err = store.AllItems(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	show, _, err := h.s.resolveStudioTitleLite(h.ctx, "s:"+dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	target, d, raw, err := h.s.episodeInput(h.ctx, show, show.episodes[0])
+	if err != nil || raw != original {
+		t.Fatal(raw, err)
+	}
+	next := "<episodedetails><title>Saved</title><plot>Changed</plot><watched>true</watched></episodedetails>"
+	if _, err = h.s.commitDocument(h.ctx, target, d, next, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertItem(h.ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetItem(h.ctx, target.item.ID)
+	if err != nil || got.EpisodeTitle != "Saved" || got.Overview != "Changed" {
+		t.Fatal(got, err)
+	}
+	if err := os.Rename(dir+".offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nfoFor(video), []byte("<episodedetails><title>Disk</title></episodedetails>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("episode conflict", func() bool {
+		d, _, err := h.s.savedDetail(h.ctx, target.ID)
+		return err == nil && d.ExportState == "conflict"
+	})
+	review, err := h.s.ReviewExport(h.ctx, target.ID)
+	if err != nil || review.Saved != next {
+		t.Fatal(review, err)
+	}
+	if _, err := h.s.ResolveExport(h.ctx, target.ID, review.Revision, review.Fingerprint, "saved"); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("episode export", func() bool { b, _ := os.ReadFile(nfoFor(video)); return string(b) == next })
+}
