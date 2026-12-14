@@ -417,11 +417,19 @@ func TestNFOLanguageAndFallback(t *testing.T) {
 		{ID: 501, LibraryID: "movies", Kind: "movie", Title: "Test Movie", Year: 2024, Path: vid},
 	}
 
+	waitForExport := func() {
+		h.wait("language export", func() bool {
+			d, _, err := h.s.savedDetail(h.ctx, "m:501")
+			return err == nil && d.ExportState == "synced"
+		})
+	}
+
 	// 1. Primary fr-FR + fallback en-US: keeps French title, fills missing plot/tagline from English, uses US cert fallback.
 	h.s.SetNFOLanguages("fr-FR", "en-US")
 	if _, err := h.s.StudioRescrape(context.Background(), "m:501", 99, []string{"metadata", "ids"}); err != nil {
 		t.Fatalf("StudioRescrape fr-FR/en-US: %v", err)
 	}
+	waitForExport()
 	raw, err := os.ReadFile(nfoPath)
 	if err != nil {
 		t.Fatalf("read nfo: %v", err)
@@ -441,11 +449,15 @@ func TestNFOLanguageAndFallback(t *testing.T) {
 	}
 
 	// 2. Primary fr-FR with NO fallback (""): plot stays empty and no English fallback is applied.
+	if err := h.s.dropSyncedSnapshot(h.ctx, "m:501"); err != nil {
+		t.Fatal(err)
+	}
 	_ = os.Remove(nfoPath)
 	h.s.SetNFOLanguages("fr-FR", "")
 	if _, err := h.s.StudioRescrape(context.Background(), "m:501", 99, []string{"metadata", "ids"}); err != nil {
 		t.Fatalf("StudioRescrape fr-FR only: %v", err)
 	}
+	waitForExport()
 	raw2, err := os.ReadFile(nfoPath)
 	if err != nil {
 		t.Fatalf("read nfo 2: %v", err)

@@ -42,7 +42,7 @@ func apiSpec(ops []v1Operation) []byte {
 			query = []string{"libraryId", "q", "genre", "decades", "sort", "seen", "minRating", "limit", "offset"}
 		case "/items/{id}/image/{kind}":
 			query = []string{"w"}
-		case "/studio/title":
+		case "/studio/title", "/studio/title/export":
 			query = []string{"id"}
 		case "/studio/title/nfo":
 			query = []string{"id", "revision"}
@@ -61,6 +61,9 @@ func apiSpec(ops []v1Operation) []byte {
 			spec["parameters"] = params
 		}
 		var example obj
+		if op.path == "/studio/title/export" && op.method == "POST" {
+			example = obj{"revision": 1, "fingerprint": "from review", "choice": "saved"}
+		}
 		switch op.path {
 		case "/auth/login":
 			example = obj{"username": "sam", "password": "your password"}

@@ -567,3 +567,36 @@ func (a *App) studioDeleteTitle(w http.ResponseWriter, r *http.Request) {
 	)
 	writeJSON(w, http.StatusOK, res)
 }
+
+func (a *App) studioExportReview(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	id := r.URL.Query().Get("id")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		review, err := a.organizer.ReviewExport(r.Context(), id)
+		if err != nil {
+			http.Error(w, err.Error(), 409)
+			return
+		}
+		writeJSON(w, 200, review)
+		return
+	}
+	var in struct {
+		Revision    int64  `json:"revision"`
+		Fingerprint string `json:"fingerprint"`
+		Choice      string `json:"choice"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil {
+		http.Error(w, "invalid decision", 400)
+		return
+	}
+	d, err := a.organizer.ResolveExport(r.Context(), id, in.Revision, in.Fingerprint, in.Choice)
+	if err != nil {
+		http.Error(w, err.Error(), 409)
+		return
+	}
+	a.invalidateResponseCache()
+	writeJSON(w, 200, d)
+}

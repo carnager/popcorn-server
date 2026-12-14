@@ -89,11 +89,18 @@ func (s *Service) SaveMetadata(ctx context.Context, id string, in StudioNFO, exp
 	if err != nil {
 		return d, err
 	}
+	return s.commitDocument(ctx, t, d, updated, nil, false)
+}
+
+func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTitleDetail, updated string, reviewed *string, replaceCast bool) (StudioTitleDetail, error) {
+	id := t.ID
 	n, ok := parseStudioNFO([]byte(updated), t.dir, nil)
 	if !ok {
 		return d, fmt.Errorf("invalid metadata")
 	}
-	n.Actors = d.NFO.Actors
+	if !replaceCast {
+		n.Actors = d.NFO.Actors
+	}
 	d.NFO = n
 	row := &d.Title
 	if n.Title != "" {
@@ -116,8 +123,8 @@ func (s *Service) SaveMetadata(ctx context.Context, id string, in StudioNFO, exp
 		return d, err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE studio_metadata SET summary=?,detail=?,xml=?,revision=revision+1,
- state='pending',message='',attempts=0,due=unixepoch()+1 WHERE title_id=? AND revision=? AND path=?`, summary, raw, updated, id, d.Revision, d.NFOPath)
+	result, err := tx.ExecContext(ctx, `UPDATE studio_metadata SET writing=CASE WHEN ? IS NULL THEN writing END,base_xml=COALESCE(?,base_xml),summary=?,detail=?,xml=?,revision=revision+1,
+ state='pending',message='',attempts=0,due=unixepoch()+1 WHERE title_id=? AND revision=? AND path=?`, reviewed, reviewed, summary, raw, updated, id, d.Revision, d.NFOPath)
 	if err != nil {
 		return d, err
 	}
@@ -142,6 +149,13 @@ func (s *Service) SaveMetadata(ctx context.Context, id string, in StudioNFO, exp
 		if err := media.RenameShowTx(ctx, tx, t.lib.ID, t.item.ShowTitle, row.Title); err != nil {
 			return d, err
 		}
+	}
+	item := t.item
+	if t.Kind == "tv" {
+		item.ShowTitle = row.Title
+	}
+	if err = media.UpdateDocumentTx(ctx, tx, item, updated, replaceCast); err != nil {
+		return d, err
 	}
 	if err = tx.Commit(); err != nil {
 		return d, err

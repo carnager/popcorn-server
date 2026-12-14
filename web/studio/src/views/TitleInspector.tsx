@@ -324,6 +324,36 @@ export function TitleInspector({
     return () => window.clearTimeout(timer);
   }, [detail]);
 
+  type ExportReview = { disk: string; saved: string; fingerprint: string; revision: number };
+  const [review, setReview] = useState<ExportReview | null>(null);
+  useEffect(() => setReview(null), [titleId, detail?.revision]);
+
+  const reviewExport = async (choice?: "disk" | "saved") => {
+    if (!detail || dirty || saving) return;
+    const url = q("/api/v1/studio/title/export", { id: detail.title.id });
+    setSaving(true);
+    try {
+      if (!choice || !review) {
+        setReview(await api<ExportReview>(url));
+        return;
+      }
+      const updated = await api<StudioTitleDetail>(url, {
+        method: "POST",
+        body: { choice, revision: review.revision, fingerprint: review.fingerprint },
+      });
+      cachePutDetail(detail.title.id, updated);
+      setDetail(updated);
+      syncFormState(updated.nfo);
+      setReview(null);
+      onMutated();
+    } catch (e) {
+      setReview(null);
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const saveNFO = async () => {
     if (!form || !detail) return;
     const payload: StudioNFO = {
@@ -1373,7 +1403,7 @@ export function TitleInspector({
               <div className="min-w-0">
                 <div className="text-xs font-medium text-ink flex items-center gap-1.5">
                   <FileCode2 className="h-3.5 w-3.5 text-accent" />
-                  {detail.hasNfo ? "Surgical NFO Editor" : "Create New NFO"}
+                  Metadata and NFO export
                 </div>
                 <div className="truncate font-mono text-[11.5px] text-ink-3" title={detail.nfoPath}>
                   {detail.nfoPath}
@@ -1391,7 +1421,7 @@ export function TitleInspector({
                     Revert
                   </Button>
                 )}
-                {detail.exportState === "conflict" && <span role="alert">NFO changed on disk. Export paused.</span>}
+                {detail.exportState === "conflict" && <Button size="xs" disabled={dirty || saving} onClick={() => void reviewExport()}>Review NFO conflict</Button>}
                 {detail.exportState === "pending" && <span role="status">{detail.exportError ? "NFO export will retry" : "NFO export pending"}</span>}
                 <Button size="sm" variant="primary" loading={saving} disabled={!dirty && detail.hasNfo} onClick={saveNFO}>
                   <Save className="h-3.5 w-3.5" />
@@ -1400,6 +1430,22 @@ export function TitleInspector({
               </div>
             </div>
 
+            {review && detail.exportState === "conflict" && (
+              <section className="rounded-lg border border-line bg-surface p-3 text-xs">
+                <p role="alert">Export paused. Choose which version to keep. This replaces the other version.</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
+                  {(["saved", "disk"] as const).map(choice => (
+                    <div key={choice} className="min-w-0">
+                      <strong>{choice === "saved" ? "Saved in popcornd" : "On disk"}</strong>
+                      <pre className="max-h-64 overflow-auto my-2">{review[choice] || "File missing"}</pre>
+                      <Button size="xs" disabled={dirty || saving || !review[choice]} onClick={() => void reviewExport(choice)}>
+                        {choice === "saved" ? "Replace file with saved version" : "Import file into database"}
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <Field label="Title">
                 <input

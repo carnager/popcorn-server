@@ -1559,13 +1559,10 @@ func (s *Service) StartBatchRescrape(ids, sections []string) error {
 // StudioRescrape selectively refreshes chosen sections ("metadata", "cast",
 // "ratings", "ids") from TMDb without clobbering untouched fields.
 func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID int, sections []string) (StudioTitleDetail, error) {
-	if d, _, err := s.savedDetail(ctx, id); err == nil && d.ExportState != "synced" {
-		return StudioTitleDetail{}, errors.New("resolve the pending metadata export before rescraping")
-	}
 	if s.tmdb == nil && s.tvdbClient() == nil {
 		return StudioTitleDetail{}, errors.New("TMDb is not configured")
 	}
-	t, _, err := s.resolveStudioTitle(ctx, id)
+	t, detail, existing, err := s.rescrapeInput(ctx, id)
 	if err != nil {
 		return StudioTitleDetail{}, err
 	}
@@ -1588,8 +1585,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 		sec["metadata"], sec["cast"], sec["ratings"], sec["ids"], sec["episodes"] = true, true, true, true, true
 	}
 
-	existingBytes, _ := os.ReadFile(t.nfo)
-	existing := string(existingBytes)
+	updated := existing
 	rootTag := "movie"
 	if t.Kind == "tv" {
 		rootTag = "tvshow"
@@ -1605,9 +1601,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			if err != nil {
 				return StudioTitleDetail{}, err
 			}
-			if err := writeAtomicFile(t.nfo, data); err != nil {
-				return StudioTitleDetail{}, err
-			}
+			updated = string(data)
 		} else {
 			doc := existing
 			if sec["metadata"] {
@@ -1655,9 +1649,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			if !wellFormedXML(doc) {
 				return StudioTitleDetail{}, fmt.Errorf("rescraped NFO XML is not well-formed")
 			}
-			if err := writeAtomicFile(t.nfo, []byte(doc)); err != nil {
-				return StudioTitleDetail{}, err
-			}
+			updated = doc
 		}
 		if sec["cast"] && !t.flat {
 			var w []string
@@ -1677,9 +1669,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			if err != nil {
 				return StudioTitleDetail{}, err
 			}
-			if err := writeAtomicFile(t.nfo, data); err != nil {
-				return StudioTitleDetail{}, err
-			}
+			updated = string(data)
 		} else if sec["metadata"] || sec["ids"] || sec["ratings"] || sec["cast"] {
 			doc := existing
 			if sec["metadata"] {
@@ -1728,9 +1718,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			if !wellFormedXML(doc) {
 				return StudioTitleDetail{}, fmt.Errorf("rescraped NFO XML is not well-formed")
 			}
-			if err := writeAtomicFile(t.nfo, []byte(doc)); err != nil {
-				return StudioTitleDetail{}, err
-			}
+			updated = doc
 		}
 		if sec["cast"] && !t.flat {
 			var w []string
@@ -1747,14 +1735,41 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 		}
 	}
 
-	s.clearUnavailable(ctx, t.ID, "")
-	s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
-	s.refreshSingleUpkeepTitleKeepCache(ctx, t.ID)
-	det, err := s.studioTitleDetail(ctx, id, sec["episodes"])
-	if err == nil {
-		s.patchStudioCacheTitle(det.Title)
+	if sec["episodes"] && t.Kind == "tv" {
+		s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
+		fresh, err := s.studioTitleDetail(ctx, id, true)
+		if err != nil {
+			return detail, err
+		}
+		detail.Seasons = fresh.Seasons
 	}
-	return det, err
+	if updated == existing {
+		return detail, nil
+	}
+	result, err := s.commitDocument(ctx, t, detail, updated, nil, sec["cast"] || existing == "")
+	if err == nil {
+		s.clearUnavailable(ctx, t.ID, "")
+	}
+	return result, err
+}
+
+func (s *Service) rescrapeInput(ctx context.Context, id string) (*upkeepTitle, StudioTitleDetail, string, error) {
+	t, _, err := s.resolveStudioTitleLite(ctx, id)
+	if err != nil {
+		return nil, StudioTitleDetail{}, "", err
+	}
+	if _, err = s.StudioTitleDetail(ctx, id); err != nil {
+		return nil, StudioTitleDetail{}, "", err
+	}
+	d, raw, err := s.savedDetail(ctx, id)
+	if err != nil {
+		return nil, d, "", err
+	}
+	t.nfo = d.NFOPath
+	t.imdb = d.NFO.IMDbID
+	t.tmdb, _ = strconv.Atoi(d.NFO.TMDbID)
+	t.tvdb, _ = strconv.Atoi(d.NFO.TVDbID)
+	return t, d, raw, nil
 }
 
 func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdbID, tvdbID int, preferTVDb bool, showTitle string) error {

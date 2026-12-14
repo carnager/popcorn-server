@@ -170,7 +170,7 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 	if s.tmdb == nil && s.tvdbClient() == nil {
 		return StudioRescrapePreviewResult{}, errors.New("TMDb is not configured")
 	}
-	t, _, err := s.resolveStudioTitle(ctx, id)
+	t, detail, original, err := s.rescrapeInput(ctx, id)
 	if err != nil {
 		return StudioRescrapePreviewResult{}, err
 	}
@@ -194,7 +194,7 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 		sec["metadata"], sec["cast"], sec["ratings"], sec["ids"], sec["episodes"] = true, true, true, true, true
 	}
 
-	curNFO, hasExisting := readStudioNFO(t.nfo, t.dir, nil)
+	curNFO, hasExisting := detail.NFO, original != ""
 
 	res := StudioRescrapePreviewResult{
 		ID:          t.ID,

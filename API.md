@@ -62,3 +62,12 @@ A new subscription starts at the latest committed change. Reconnect with
 of roughly 10,000 events. Treat IDs as opaque positions with gaps. Reload
 your snapshot after a `reset` event. Clients without streaming support can
 still poll scan status.
+
+## Reviewing an export conflict
+
+With a Studio admin session, request `GET /api/v1/studio/title/export?id=m:7`
+to read the current file. Display `disk` and `saved` as text, then POST to
+the same URL with the returned `revision`, `fingerprint` and a `choice` of
+`disk` to import the file or `saved` to publish the database copy. A stale
+decision returns HTTP 409. Fetch both copies again before asking for a new
+decision. This explicit review needs access to storage.

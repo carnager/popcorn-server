@@ -65,6 +65,24 @@ func TestOfflineMetadataExport(t *testing.T) {
 	if err != nil || d.NFO.Title != "Second" {
 		t.Fatal(d, err)
 	}
+	review, err := h.s.ReviewExport(ctx, "m:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, []byte("<movie><title>External</title></movie>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.s.ResolveExport(ctx, "m:7", review.Revision, review.Fingerprint, "saved"); !errors.Is(err, ErrStaleMetadata) {
+		t.Fatal(err)
+	}
+	review, err = h.s.ReviewExport(ctx, "m:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen, err := h.s.ResolveExport(ctx, "m:7", review.Revision, review.Fingerprint, "disk")
+	if err != nil || chosen.NFO.Title != "External" {
+		t.Fatal(chosen, err)
+	}
 }
 
 func TestStudioInventoryAfterRestartWithoutStorage(t *testing.T) {
