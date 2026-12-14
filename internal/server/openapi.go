@@ -55,7 +55,7 @@ func apiSpec(ops []v1Operation) []byte {
 			case "minRating":
 				typ = "number"
 			}
-			params = append(params, obj{"name": name, "in": "query", "required": name == "id", "schema": obj{"type": typ}})
+			params = append(params, obj{"name": name, "in": "query", "required": name == "id" || name == "revision", "schema": obj{"type": typ}})
 		}
 		if len(params) > 0 {
 			spec["parameters"] = params

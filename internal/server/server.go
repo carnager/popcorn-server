@@ -447,7 +447,7 @@ func (a *App) scan(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "scan already running", http.StatusConflict)
 		return
 	}
-	a.invalidateResponseCache()
+	a.invalidateLibraryCache()
 	go func() {
 		scanner := media.NewScanner(cfg, a.store, a.log)
 		scanner.OnItemsAdded = a.ItemsAdded
@@ -460,7 +460,7 @@ func (a *App) scan(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			a.log.Error("library update failed", "error", err)
 		}
-		a.invalidateResponseCache()
+		a.invalidateLibraryCache()
 	}()
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -1260,6 +1260,12 @@ func (a *App) invalidateResponseCache() {
 	a.cache.mu.Lock()
 	a.cache.entries = map[string]cachedResponse{}
 	a.cache.mu.Unlock()
+}
+
+// Playback progress and personal lists do not change the Studio inventory.
+// A title edit patches its own row. Structural changes rebuild the catalog.
+func (a *App) invalidateLibraryCache() {
+	a.invalidateResponseCache()
 	if a.organizer != nil {
 		a.organizer.InvalidateStudioCatalog()
 	}

@@ -188,7 +188,7 @@ func (a *App) runScopedScan(lib config.Library, paths []string, hints map[string
 		} else {
 			a.log.Info("scoped scan finished", "library", lib.ID, "paths", len(paths))
 		}
-		a.invalidateResponseCache()
+		a.invalidateLibraryCache()
 		return true
 	}
 	a.log.Warn("scan lease stayed busy, requeueing scoped scan", "library", lib.ID, "paths", len(paths))

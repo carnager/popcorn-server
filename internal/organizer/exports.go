@@ -17,7 +17,7 @@ import (
 
 // A snapshot and its export intent share a row. A new edit replaces the
 // desired XML, never the last acknowledged XML or the in-flight write.
-func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTitleDetail, xml string) error {
+func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTitleDetail, xml string, observed int64) error {
 	raw, err := json.Marshal(d)
 	if err != nil {
 		return err
@@ -34,7 +34,7 @@ func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTi
  VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(title_id) DO UPDATE SET
  library_id=excluded.library_id,media_path=excluded.media_path,path=excluded.path,
  summary=excluded.summary,detail=excluded.detail,xml=excluded.xml,base_xml=excluded.xml,
- revision=revision+(xml<>excluded.xml) WHERE state='synced'`, t.ID, t.lib.ID, path, t.nfo, raw, xml, xml, summary)
+ revision=revision+(xml<>excluded.xml) WHERE state='synced' AND revision=?`, t.ID, t.lib.ID, path, t.nfo, raw, xml, xml, summary, observed)
 	return err
 }
 

@@ -109,6 +109,7 @@ func TestStudioInventoryAfterRestartWithoutStorage(t *testing.T) {
 	if err != nil || d.NFO.Title != "Test & Film" {
 		t.Fatal(d, err)
 	}
+	before := d
 	d.NFO.Title = "Saved offline"
 	if _, err = restarted.SaveMetadata(h.ctx, cat.Titles[0].ID, d.NFO, &d.Revision); err != nil {
 		t.Fatal(err)
@@ -122,6 +123,17 @@ func TestStudioInventoryAfterRestartWithoutStorage(t *testing.T) {
 	resumed := New(h.ctx, opts)
 	if err := resumed.exportOne(h.ctx); err != nil {
 		t.Fatal(err)
+	}
+	target, _, err := resumed.resolveStudioTitleLite(h.ctx, before.Title.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resumed.rememberDetail(h.ctx, target, before, "<movie/>", before.Revision); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := resumed.savedDetail(h.ctx, before.Title.ID)
+	if err != nil || got.NFO.Title != "Saved offline" {
+		t.Fatal(got, err)
 	}
 	nfo, ok := readStudioNFO(d.NFOPath, dir, nil)
 	if !ok || nfo.Title != "Saved offline" {

@@ -139,6 +139,7 @@ func (a *App) studioRescrape(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.invalidateResponseCache()
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -417,7 +418,7 @@ func (a *App) studioRenameApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.Renamed > 0 {
-		a.invalidateResponseCache()
+		a.invalidateLibraryCache()
 	}
 	writeJSON(w, http.StatusOK, res)
 }
@@ -505,7 +506,7 @@ func (a *App) studioDeleteTitle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(deleted) > 0 {
-			a.invalidateResponseCache()
+			a.invalidateLibraryCache()
 		}
 		mode := ""
 		if len(trashModes) == 1 {
@@ -555,7 +556,7 @@ func (a *App) studioDeleteTitle(w http.ResponseWriter, r *http.Request) {
 			a.log.Warn("studio delete: prune orphan show rows failed", "library", res.LibraryID, "error", err)
 		}
 	}
-	a.invalidateResponseCache()
+	a.invalidateLibraryCache()
 	a.log.Info("studio deleted title",
 		"id", res.ID,
 		"title", res.Title,

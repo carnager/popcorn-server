@@ -533,7 +533,12 @@ CREATE TABLE IF NOT EXISTS monitored_shows (
 CREATE TRIGGER IF NOT EXISTS inventory_new AFTER INSERT ON media_items BEGIN
  INSERT OR IGNORE INTO studio_inventory_queue(item_id) VALUES(new.id);
 END;
-CREATE TRIGGER IF NOT EXISTS inventory_updated AFTER UPDATE OF path,nfo_mtime_unix,poster_mtime_unix,backdrop_mtime_unix ON media_items BEGIN
+DROP TRIGGER IF EXISTS inventory_updated;
+CREATE TRIGGER IF NOT EXISTS inventory_updated_v2 AFTER UPDATE OF path,nfo_mtime_unix,poster_mtime_unix,backdrop_mtime_unix ON media_items
+ WHEN new.path IS NOT old.path
+ OR new.nfo_mtime_unix IS NOT old.nfo_mtime_unix
+ OR new.poster_mtime_unix IS NOT old.poster_mtime_unix
+ OR new.backdrop_mtime_unix IS NOT old.backdrop_mtime_unix BEGIN
  INSERT INTO studio_inventory_queue(item_id) VALUES(new.id)
  ON CONFLICT(item_id) DO UPDATE SET generation=generation+1,due=0;
 END;
@@ -543,7 +548,20 @@ END;
 CREATE TRIGGER IF NOT EXISTS event_deleted AFTER DELETE ON media_items BEGIN
  INSERT INTO library_events(library_id,topic,resource) VALUES(old.library_id,'library.item.removed',old.id);
 END;
-CREATE TRIGGER IF NOT EXISTS event_changed AFTER UPDATE OF title,overview,nfo_mtime_unix,poster_mtime_unix,backdrop_mtime_unix,show_title ON media_items BEGIN
+DROP TRIGGER IF EXISTS event_changed;
+CREATE TRIGGER IF NOT EXISTS event_changed_v2 AFTER UPDATE OF title,overview,nfo_mtime_unix,poster_mtime_unix,backdrop_mtime_unix,show_title,path,year,genres,sort_title,tmdb_id,imdb_id ON media_items
+ WHEN new.title IS NOT old.title
+ OR new.overview IS NOT old.overview
+ OR new.nfo_mtime_unix IS NOT old.nfo_mtime_unix
+ OR new.poster_mtime_unix IS NOT old.poster_mtime_unix
+ OR new.backdrop_mtime_unix IS NOT old.backdrop_mtime_unix
+ OR new.show_title IS NOT old.show_title
+ OR new.path IS NOT old.path
+ OR new.year IS NOT old.year
+ OR new.genres IS NOT old.genres
+ OR new.sort_title IS NOT old.sort_title
+ OR new.tmdb_id IS NOT old.tmdb_id
+ OR new.imdb_id IS NOT old.imdb_id BEGIN
  INSERT INTO library_events(library_id,topic,resource) VALUES(new.library_id,'library.item.updated',new.id);
 END;
 CREATE TRIGGER IF NOT EXISTS event_metadata AFTER UPDATE OF revision ON studio_metadata WHEN new.revision>old.revision AND new.state='pending' BEGIN

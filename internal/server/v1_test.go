@@ -104,6 +104,21 @@ func TestV1IndependentClient(t *testing.T) {
 	if body := do("GET", "items/1/progress", admin.Token, "", 200); !strings.Contains(body, `"positionMs":180000`) {
 		t.Fatal(body)
 	}
+	do("PUT", "studio/title/nfo?id=m:1", admin.Token, "{}", 400)
+	// An unchanged scan and a rolled-back edit must not appear on replay.
+	if _, err := db.Exec("UPDATE media_items SET title=title, path=path"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec("UPDATE media_items SET title='rolled back'"); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/events", nil)
 	req.Header.Set("Authorization", "Bearer "+read.Token)
 	req.Header.Set("Last-Event-ID", "0")

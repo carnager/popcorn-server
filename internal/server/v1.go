@@ -60,6 +60,10 @@ func (a *App) v1Routes() http.Handler {
 				ctx := context.WithValue(r.Context(), authUserContextKey{}, user)
 				r = r.WithContext(context.WithValue(ctx, integrationScopeKey{}, scope))
 			}
+			if op.path == "/studio/title/nfo" && r.URL.Query().Get("revision") == "" {
+				http.Error(w, "missing revision", http.StatusBadRequest)
+				return
+			}
 			op.handler(w, r)
 		})
 	}

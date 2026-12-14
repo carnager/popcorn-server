@@ -986,7 +986,7 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 		if err != nil {
 			return StudioTitleDetail{}, err
 		}
-		if d.Title.LibraryID != t.lib.ID || d.Title.Dir != t.dir || d.Title.EpisodeCount != len(t.episodes) {
+		if d.Title.LibraryID != t.lib.ID || d.Title.Dir != t.dir {
 			if err := s.dropSyncedSnapshot(ctx, id); err != nil {
 				return d, err
 			}
@@ -1002,6 +1002,13 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs bool) (StudioTitleDetail, error) {
 	t, items, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
+		return StudioTitleDetail{}, err
+	}
+
+	// A scan may spend minutes reading a remote folder. Never install an
+	// inventory captured before a newer Studio edit, even after it exports.
+	var observed int64
+	if err := s.db.QueryRowContext(ctx, "SELECT COALESCE((SELECT revision FROM studio_metadata WHERE title_id=?),-1)", id).Scan(&observed); err != nil {
 		return StudioTitleDetail{}, err
 	}
 
@@ -1415,7 +1422,7 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 		Unavail: t.Unavailable,
 	}
 	if hasNFO || len(nfoBytes) == 0 {
-		if err := s.rememberDetail(ctx, t, d, string(nfoBytes)); err != nil {
+		if err := s.rememberDetail(ctx, t, d, string(nfoBytes), observed); err != nil {
 			return StudioTitleDetail{}, err
 		}
 		saved, _, err := s.savedDetail(ctx, id)

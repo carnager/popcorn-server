@@ -233,7 +233,7 @@ func (a *App) applyRuntimeConfig(next config.Config) {
 	if hook != nil {
 		hook(next.Clone())
 	}
-	a.invalidateResponseCache()
+	a.invalidateLibraryCache()
 }
 
 func parseSlogLevel(level string) slog.Level {
