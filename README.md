@@ -22,6 +22,10 @@ it; otherwise, ffmpeg remuxes or transcodes it.
 The project was previously called Popcorn. The commands, config paths, and
 `POPCORN_*` environment variables still use the old name.
 
+See [upgrading and recovering popcornd](METADATA.md) before migrating an
+existing library. After the first full scan, Studio builds local inventories
+in the background. Movie and show edits commit to SQLite before NFO export.
+
 ## Screenshots
 
 ### Android TV

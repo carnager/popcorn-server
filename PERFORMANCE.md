@@ -1,6 +1,53 @@
 # popcornd and Cinnamon roadmap for performance and an open API
 
-**Status** — Proposal. The phases below are independently testable milestones.
+**Status** — Implemented in stages on `database-first-metadata` in both
+repositories. Release qualification is still open. See [upgrade and recovery](METADATA.md)
+and [the client API](API.md). The checklist below describes the full target.
+A partially completed item stays open.
+
+## Current implementation and evidence
+
+| Area | Implemented | Remaining work |
+| --- | --- | --- |
+| Local metadata | Indexed source ratings and series IDs, background Studio snapshots, cached Trakt matching and asynchronous provider refresh | Finish first-use coverage, verify season and episode fields and test real migration interruptions |
+| Editing | Revision-checked movie and show saves and rescrapes, durable export, retry and conflict review | Convert remaining episode and maintenance writers, add independent per-library export controls and test crash and rename scenarios |
+| Artwork | Local versioned hits, 400 px poster and 1280 px backdrop preparation during hashing, hourly 2 GiB and age sweep | Existing hashed artwork warms on demand. Missing sizes and originals can still require storage |
+| API | Offline v1 explorer, scoped tokens, example player, SQLite library and metadata event replay, initial Cinnamon web adoption | Extend schemas, job and acquisition coverage, native clients, import and playback events and compatibility testing |
+| Acquisition | Indexed monitored episodes, cached translations, isolated schedules, durable arrival retries and receipts, optional signed notifications | Exercise real transfers and manual review under failure, measure whole HTTP requests and reconciliation costs |
+| NAS | Optional read-only inventory hints with mounted fallback, scoped scan snapshots and empty-root protection | Measure on real NFS and SMB, including partial listings. Only consider additional NAS operations after measuring |
+
+Automated coverage includes SQLite-backed restart with storage disconnected,
+offline edits and reconnect, stale inventory and conflict decisions, scoped
+event replay, rollback, access revocation, artwork without its source,
+delivery retries and matching a series independently of its episode IDs.
+Run `./scripts/check`, `go vet ./...` and `go test -race ./...` in the
+server checkout. Run both Go commands in popcorn-fetch too.
+
+### Local measurements
+
+Linux amd64, Ryzen 7 9700X, synthetic data on local storage. These are Go
+benchmark means. They do not measure screen latency, network storage or
+whole HTTP endpoints.
+
+| Benchmark | Mean | Allocations per operation |
+| --- | ---: | ---: |
+| Direct sidecar lookup | 10.46 µs | 59 |
+| Per-scan directory index | 2.51 µs | 23 |
+| Valid watcher inventory | 2.27 µs | 23 |
+| One monitored show with 100 episodes | 105.3 µs | 532 |
+| Same show plus 10,000 unrelated episodes | 104.6 µs | 532 |
+
+The larger wanted fixture took 1.45 ms before selecting the two series
+indexes explicitly. Reproduce with the commands below.
+
+```sh
+go test ./internal/media -run '^$' -bench BenchmarkSidecarLookup -benchmem
+go test ./internal/server -run '^$' -bench BenchmarkWantedEpisodes -benchmem
+```
+
+The next release check is a backup and restore rehearsal on a copy of a
+representative library, followed by cold, warm and concurrent scan measurements
+on mounted storage and both Cinnamon clients.
 
 After initial import, `popcornd` keeps authoritative library metadata in SQLite.
 Opening a title in Cinnamon, editing its plot and seeing the change on another
@@ -79,13 +126,13 @@ old clients against the upgraded server and conflicting edits from two clients.
   import completion and request fulfillment. Add playback start and stop
   for authorized subscribers. Document event IDs, resource IDs, revisions,
   payloads and ordering. Distinguish a saved edit from a completed NFO export.
-- [ ] Record durable changes in the same SQLite transaction as the mutation.
+- [x] Record durable changes in the same SQLite transaction as the mutation.
   Deliver after commit. Bound retention and subscriber queues so a slow
   consumer cannot stall a save or grow the database indefinitely.
-- [ ] Offer Server-Sent Events to clients. Support reconnect by event ID,
+- [x] Offer Server-Sent Events to clients. Support reconnect by event ID,
   signal when a fresh snapshot is required and recheck permissions on replay.
   Replace repeated Cinnamon polling where events cover the same changes.
-- [ ] Build on `dispatchAcquisitionWebhook` in `internal/server/requests.go`.
+- [x] Build on `dispatchAcquisitionWebhook` in `internal/server/requests.go`.
   Preserve existing payloads and authentication for `popcorn-fetch`. Offer
   opt-in signed webhooks with bounded retries and stable IDs for deduplication.
   Keep periodic reconciliation for missed notifications and scheduled searches.
@@ -191,7 +238,7 @@ storage, rename during export and a crash immediately after file replacement.
 - [ ] Batch database writes in short transactions. Bound concurrent I/O per
   storage root and let playback and interactive work take priority over bulk
   scans, thumbnails and maintenance. Track queue age to catch starvation.
-- [ ] Document backup and restore, including pending exports. Rebuilding
+- [x] Document backup and restore, including pending exports. Rebuilding
   from NFOs recovers only exported metadata. Keep SQLite backups for recent
   changes, watch history and other server-only state.
 
@@ -207,12 +254,12 @@ separate `popcorn-fetch` repository can ship after `popcornd` supports them.
 
 ### Wanted list (popcornd)
 
-With any monitored show, `acquisitionWanted` in `internal/server/requests.go`
-loads all media items and builds a Trakt scope that can populate the Studio
-catalog from disk. Each title also gets separate translation lookups and a
-cache miss can wait on TMDb.
+Before this branch, with any monitored show, `acquisitionWanted` in `internal/server/requests.go`
+loaded all media items and built a Trakt scope that can populate the Studio
+catalog from disk. Each title also had separate translation lookups and a
+cache miss could wait on TMDb.
 
-- [ ] Query only monitored shows and their season and episode numbers. Use
+- [x] Query only monitored shows and their season and episode numbers. Use
   show IDs, distinguish episode IDs and keep a fallback for unambiguous
   legacy titles. Preserve sorted, unique `haveEpisodes` values. If inventory
   lookup fails, return a retryable error instead of implying nothing is owned.
@@ -226,10 +273,10 @@ cache miss can wait on TMDb.
 
 ### Arrival and import (popcornd first, then popcorn-fetch)
 
-The arrival handler calls `AddManual`, which rejects paths already under
-the configured Incoming directory. The fallback refresh skips the supplied
-choice and auto-import branch, yet can still return success. On the direct
-transfer path, fetch records arrival before notification and only logs a
+Before this branch the arrival handler called `AddManual`, which rejected paths already under
+the configured Incoming directory. The fallback refresh skipped the supplied
+choice and auto-import branch, yet could still return success. On the direct
+transfer path, fetch recorded arrival before notification and only logged a
 failed callback.
 
 - [ ] Accept a completed release through a scoped Inbox operation. Validate
