@@ -38,9 +38,14 @@ const (
 // while the backlog drains.
 func (a *App) artworkHashWorker() {
 	// Leave headroom: hashing is pure CPU and competes with transcoding.
-	workers := max(1, runtime.NumCPU()/2)
+	workers := min(2, max(1, runtime.NumCPU()/2))
 
+	nextSweep := time.Now().Add(time.Hour)
 	for {
+		if time.Now().After(nextSweep) {
+			a.cleanThumbCache()
+			nextSweep = time.Now().Add(time.Hour)
+		}
 		hashed, err := a.hashArtworkBatch(workers)
 		switch {
 		case err != nil:
@@ -76,7 +81,7 @@ func (a *App) hashArtworkBatch(workers int) (int, error) {
 	if err != nil || len(targets) == 0 {
 		return 0, err
 	}
-	results := media.HashArtworkTargets(ctx, targets, workers)
+	results := media.ProcessArtworkTargets(ctx, targets, workers, a.warmThumbnail)
 	if len(results) == 0 {
 		return 0, nil
 	}

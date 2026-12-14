@@ -5,12 +5,20 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/image/draw"
+
+	"popcorn/internal/media"
 )
 
 // thumbWidths lists the only sizes the server will generate. Requests snap up
@@ -132,15 +140,90 @@ func (a *App) cleanThumbCache() {
 		return
 	}
 	dir := filepath.Join(filepath.Dir(dbPath), "thumb-cache")
+	trimThumbCache(dir, 2<<30)
+}
+
+func trimThumbCache(dir string, budget int64) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
 	cutoff := time.Now().Add(-thumbMaxAge)
+	var files []os.FileInfo
+	var total int64
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err == nil && info.Mode().IsRegular() && info.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
 		}
+		if info.ModTime().Before(cutoff) {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+			continue
+		}
+		if strings.HasPrefix(entry.Name(), "gen-") {
+			continue
+		}
+		total += info.Size()
+		files = append(files, info)
+	}
+	if total <= budget {
+		return
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].ModTime().Before(files[j].ModTime()) })
+	for _, f := range files {
+		if os.Remove(filepath.Join(dir, f.Name())) == nil {
+			total -= f.Size()
+		}
+		if total <= budget {
+			break
+		}
+	}
+}
+
+// Reuse the hash worker's decoded pixels without another NAS read or ffmpeg process.
+func (a *App) warmThumbnail(t media.ArtworkHashTarget, src image.Image) {
+	if t.MTimeUnix == 0 {
+		return
+	}
+	dir := a.thumbCacheDir()
+	if dir == "" {
+		return
+	}
+	width := 400
+	if t.Kind == "backdrop" {
+		width = 1280
+	}
+	name := thumbCacheName(t.Path, t.MTimeUnix, 0, width)
+	dst := filepath.Join(dir, name)
+	lock := &a.thumbLocks[int(name[0])%len(a.thumbLocks)]
+	if !lock.TryLock() {
+		return
+	}
+	defer lock.Unlock()
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	b := src.Bounds()
+	if b.Dx() > width {
+		height := max(1, int(int64(width)*int64(b.Dy())/int64(b.Dx())))
+		if height > 4096 {
+			return
+		}
+		img := image.NewRGBA(image.Rect(0, 0, width, height))
+		draw.ApproxBiLinear.Scale(img, img.Bounds(), src, b, draw.Src, nil)
+		src = img
+	}
+	f, err := os.CreateTemp(dir, "gen-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	if filepath.Ext(name) == ".png" {
+		err = png.Encode(f, src)
+	} else {
+		err = jpeg.Encode(f, src, &jpeg.Options{Quality: 85})
+	}
+	if closeErr := f.Close(); err == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), dst)
 	}
 }

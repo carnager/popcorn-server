@@ -110,6 +110,10 @@ type ArtworkHashResult struct {
 // It returns "" for anything it cannot turn into a hash; callers persist that
 // as a tombstone rather than treating it as a retryable error.
 func HashArtworkFile(path string) string {
+	return hashArtworkFile(path, nil)
+}
+
+func hashArtworkFile(path string, decoded func(image.Image)) string {
 	f, err := os.Open(path)
 	if err != nil {
 		return ""
@@ -119,6 +123,9 @@ func HashArtworkFile(path string) string {
 	img, _, err := image.Decode(f)
 	if err != nil {
 		return ""
+	}
+	if decoded != nil {
+		decoded(img)
 	}
 	hash := ImageToThumbHash(img)
 	if len(hash) == 0 {
@@ -131,6 +138,12 @@ func HashArtworkFile(path string) string {
 // decoding each distinct artwork file only once no matter how many items
 // reference it. It returns one result per distinct (kind, path, mtime).
 func HashArtworkTargets(ctx context.Context, targets []ArtworkHashTarget, workers int) []ArtworkHashResult {
+	return ProcessArtworkTargets(ctx, targets, workers, nil)
+}
+
+// ProcessArtworkTargets lets each worker reuse its decoded image before release.
+// The callback may run concurrently and must not retain the image.
+func ProcessArtworkTargets(ctx context.Context, targets []ArtworkHashTarget, workers int, decoded func(ArtworkHashTarget, image.Image)) []ArtworkHashResult {
 	if workers < 1 {
 		workers = 1
 	}
@@ -166,7 +179,11 @@ func HashArtworkTargets(ctx context.Context, targets []ArtworkHashTarget, worker
 					Kind:      t.Kind,
 					Path:      t.Path,
 					MTimeUnix: t.MTimeUnix,
-					Hash:      HashArtworkFile(ResolveExistingPath(t.Path)),
+					Hash: hashArtworkFile(ResolveExistingPath(t.Path), func(img image.Image) {
+						if decoded != nil {
+							decoded(t, img)
+						}
+					}),
 				}
 			}
 		}()

@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"image"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"popcorn/internal/auth"
 	"popcorn/internal/config"
@@ -190,5 +193,41 @@ func TestImageWidthFallsBackToOriginalWhenFFmpegFails(t *testing.T) {
 	}
 	if got := rec.Body.String(); got != "FULLSIZE" {
 		t.Fatalf("body = %q, want original poster when ffmpeg is unavailable", got)
+	}
+}
+
+func TestWarmArtworkWithoutSource(t *testing.T) {
+	dir := t.TempDir()
+	a := &App{cfg: config.Config{DatabasePath: filepath.Join(dir, "db")}}
+	target := media.ArtworkHashTarget{Kind: "poster", Path: filepath.Join(dir, "missing.jpg"), MTimeUnix: 123}
+	a.warmThumbnail(target, image.NewRGBA(image.Rect(0, 0, 800, 1200)))
+	path := a.thumbnail(t.Context(), target.Path, 400, 123)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	cfg, err := jpeg.DecodeConfig(f)
+	if err != nil || cfg.Width != 400 || cfg.Height != 600 {
+		t.Fatal(cfg, err)
+	}
+	old := filepath.Join(filepath.Dir(path), "old.jpg")
+	if err = os.WriteFile(old, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	then := time.Now().Add(-time.Hour)
+	if err = os.Chtimes(old, then, then); err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimThumbCache(filepath.Dir(path), info.Size())
+	if _, err = os.Stat(old); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(path); err != nil {
+		t.Fatal(err)
 	}
 }
