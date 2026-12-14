@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"popcorn/internal/auth"
+	"popcorn/internal/media"
 	"popcorn/internal/organizer"
 )
 
@@ -44,9 +45,10 @@ type MediaRequest struct {
 	Kind          string  `json:"kind"` // "movie" or "tv"
 	TMDbID        int     `json:"tmdbId"`
 	IMDbID        string  `json:"imdbId,omitempty"`
-	TVDbID        int     `json:"tvdbId,omitempty"`
-	Title         string  `json:"title"`
-	Year          int     `json:"year,omitempty"`
+	TVDbID        int      `json:"tvdbId,omitempty"`
+	Title         string   `json:"title"`
+	AltTitles     []string `json:"altTitles,omitempty"`
+	Year          int      `json:"year,omitempty"`
 	ReleaseDate   string  `json:"releaseDate,omitempty"` // YYYY-MM-DD when known
 	PosterURL     string  `json:"posterUrl,omitempty"`
 	Overview      string  `json:"overview,omitempty"`
@@ -69,6 +71,7 @@ type MonitoredShow struct {
 	IMDbID       string        `json:"imdbId,omitempty"`
 	TVDbID       int           `json:"tvdbId,omitempty"`
 	Title        string        `json:"title"`
+	AltTitles    []string      `json:"altTitles,omitempty"`
 	Year         int           `json:"year,omitempty"`
 	LibraryID    string        `json:"libraryId,omitempty"`
 	Enabled      bool          `json:"enabled"`
@@ -537,12 +540,102 @@ func (a *App) fetchTMDbRequestMeta(ctx context.Context, kind string, tmdbID int,
 	return
 }
 
+// tmdbAltTitles returns localized/original alternate titles (German & English)
+// distinct from primaryTitle, cached in tmdb_title_translations, so external
+// acquisition daemons can match German tracker releases (e.g. "Parallelwelten"
+// for a request titled "Mirage").
+func (a *App) tmdbAltTitles(ctx context.Context, kind string, tmdbID int, primaryTitle string) []string {
+	if a.store == nil || tmdbID <= 0 {
+		return nil
+	}
+	normKind := "movie"
+	if normalizeRequestKind(kind) == "tv" {
+		normKind = "tv"
+	}
+	seen := map[string]bool{}
+	if p := strings.ToLower(strings.TrimSpace(primaryTitle)); p != "" {
+		seen[p] = true
+	}
+	var out []string
+	add := func(t string) {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			return
+		}
+		k := strings.ToLower(t)
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, t)
+	}
+
+	for _, lang := range []string{"de-DE", "en-US"} {
+		cached, _ := a.store.TMDbTitleTranslations(ctx, normKind, lang, []int{tmdbID})
+		if tr, ok := cached[tmdbID]; ok && strings.TrimSpace(tr.Title) != "" {
+			add(tr.Title)
+			continue
+		}
+		if !a.tmdbConfigured() {
+			continue
+		}
+		var path string
+		if normKind == "tv" {
+			path = fmt.Sprintf("/3/tv/%d", tmdbID)
+		} else {
+			path = fmt.Sprintf("/3/movie/%d", tmdbID)
+		}
+		var raw struct {
+			Title         string `json:"title"`
+			Name          string `json:"name"`
+			OriginalTitle string `json:"original_title"`
+			OriginalName  string `json:"original_name"`
+			Overview      string `json:"overview"`
+			Genres        []struct {
+				Name string `json:"name"`
+			} `json:"genres"`
+		}
+		if err := a.tmdbGet(ctx, path, url.Values{"language": {lang}}, &raw); err == nil {
+			localized := firstNonEmpty(raw.Title, raw.Name)
+			if localized != "" {
+				var gnames []string
+				for _, g := range raw.Genres {
+					if g.Name != "" {
+						gnames = append(gnames, g.Name)
+					}
+				}
+				_ = a.store.SaveTMDbTitleTranslation(ctx, normKind, tmdbID, lang, media.TMDbTitleTranslation{
+					Title:    localized,
+					Overview: raw.Overview,
+					Genres:   strings.Join(gnames, ", "),
+				})
+				add(localized)
+			}
+			add(firstNonEmpty(raw.OriginalTitle, raw.OriginalName))
+		}
+	}
+	return out
+}
+
 func (a *App) dispatchAcquisitionWebhook(event string, payload any) {
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
 	cfg, rawToken := a.loadAcquisitionSettings(ctx)
 	if cfg.WebhookURL == "" {
 		return
+	}
+	switch p := payload.(type) {
+	case MediaRequest:
+		if len(p.AltTitles) == 0 && p.TMDbID > 0 {
+			p.AltTitles = a.tmdbAltTitles(ctx, p.Kind, p.TMDbID, p.Title)
+			payload = p
+		}
+	case *MediaRequest:
+		if p != nil && len(p.AltTitles) == 0 && p.TMDbID > 0 {
+			cp := *p
+			cp.AltTitles = a.tmdbAltTitles(ctx, cp.Kind, cp.TMDbID, cp.Title)
+			payload = cp
+		}
 	}
 	body, err := json.Marshal(map[string]any{
 		"event":     event,
@@ -1402,6 +1495,17 @@ func (a *App) acquisitionWanted(w http.ResponseWriter, r *http.Request) {
 					monitored[i].HaveEpisodes = deduped
 				}
 			}
+		}
+	}
+
+	for i := range reqs {
+		if reqs[i].TMDbID > 0 {
+			reqs[i].AltTitles = a.tmdbAltTitles(r.Context(), reqs[i].Kind, reqs[i].TMDbID, reqs[i].Title)
+		}
+	}
+	for i := range monitored {
+		if monitored[i].TMDbID > 0 {
+			monitored[i].AltTitles = a.tmdbAltTitles(r.Context(), "tv", monitored[i].TMDbID, monitored[i].Title)
 		}
 	}
 
