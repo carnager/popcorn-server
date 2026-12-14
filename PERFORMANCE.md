@@ -103,7 +103,66 @@ storage, rename during export and a crash immediately after file replacement.
 rereading unrelated titles. Disconnecting a mount removes no library entries.
 Repeat the baseline during bulk imports and verify playback remains responsive.
 
-## 5. Optional NAS acceleration
+## 5. Integrate popcorn-fetch with the same database and import paths
+
+Start the server changes alongside phases 2 and 4. Keep the existing
+acquisition API usable by older clients. Changes to the separate
+`popcorn-fetch` repository can ship independently after server support.
+
+### Wanted list (Cinnamon)
+
+With any monitored show, `acquisitionWanted` in `internal/server/requests.go`
+loads all media items and builds a Trakt scope that can populate the Studio
+catalog from disk. Each title also gets separate translation lookups and a
+cache miss can wait on TMDb.
+
+- [ ] Query only monitored shows and their season and episode numbers. Use
+  show IDs, distinguish episode IDs and keep a fallback for unambiguous
+  legacy titles. Preserve sorted, unique `haveEpisodes` values. If inventory
+  lookup fails, return a retryable error instead of implying nothing is owned.
+- [ ] Batch cached alternate titles by kind and language. Fill gaps in the
+  background. Update fulfillment on library changes and reconcile active
+  requests periodically so polls need no full request history.
+- [ ] Measure payload size before adding conditional requests. If implemented,
+  exclude `generatedAt` from the revision and keep evaluating due searches
+  on the last valid snapshot. New releases can appear at an indexer while
+  the wanted list stays unchanged.
+
+### Arrival and import (Cinnamon first, then popcorn-fetch)
+
+The arrival handler calls `AddManual`, which rejects paths already under
+the configured Incoming directory. The fallback refresh skips the supplied
+choice and auto-import branch, yet can still return success. On the direct
+transfer path, fetch records arrival before notification and only logs a
+failed callback.
+
+- [ ] Accept a completed release through a scoped Inbox operation. Validate
+  the path, persist the request, kind, TMDb ID, library and auto-import
+  preference together, then acknowledge. Use the supplied match before
+  attempting discovery. Keep manual review available when auto-import is off.
+- [ ] Merge watcher events and repeated callbacks for the same delivery into
+  one release and at most one import job. Support a stable delivery ID for
+  new clients and recognize existing releases from older clients. A request
+  can span multiple episodes. Never deduplicate by request ID alone.
+- [ ] Separate transfer completion from callback acknowledgement in fetch.
+  Persist pending notifications and retry transient failures after restart
+  without repeating the transfer. Keep staging files out of discovery.
+  Mark fulfillment once the library transaction commits, independently of
+  background NFO export.
+- [ ] In fetch's `internal/engine/engine.go`, measure whether slow wanted
+  searches delay download polling in the shared ticker loop. If so, separate
+  the schedules, prevent overlapping runs of each and retain indexer limits,
+  search cooldowns and existing progress throttling.
+
+**Exit check** — With one monitored show, grow only the unrelated library and
+compare cold and repeated poll latency, rows read and allocations. Require
+zero media or provider calls on the request path. Test different show and
+episode IDs, a delayed indexer, watcher-first and callback-first delivery,
+a lost acknowledgement, restart, manual review and a multi-episode release.
+Verify one import per delivery, correct matching and no full Inbox refresh.
+Run with the helper disabled first.
+
+## 6. Optional NAS acceleration
 
 Start only after measuring the direct backend. The existing `popcorn-watch`
 already reports changed directories. Keep that mode compatible.
