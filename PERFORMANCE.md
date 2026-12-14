@@ -1,9 +1,10 @@
-# Cinnamon performance plan
+# Performance plan for the popcornd server and Cinnamon clients
 
 **Status** — Proposal. The phases below are independently testable milestones.
 
-After initial import, SQLite owns the library metadata. Opening a title, editing
-its plot and seeing the change on another client should work even if the NAS
+After initial import, `popcornd` keeps authoritative library metadata in SQLite.
+Opening a title in Cinnamon, editing its plot and seeing the change on another
+client should work even if the NAS
 is asleep. NFO files remain useful for import, interoperability and recovery.
 A successful save means the database committed the edit. Studio shows export
 progress separately.
@@ -11,6 +12,28 @@ progress separately.
 **The NAS helper is optional.** Every phase must work with ordinary local,
 NFS and SMB paths. Keep existing playback paths and client APIs. A library
 must be able to enable or disable the helper without reimporting anything.
+
+## Component names and responsibilities
+
+| Component | Responsibility |
+| --- | --- |
+| `popcornd` | Media server. Owns SQLite, the API, imports, NFO exports, artwork processing and playback delivery. |
+| Cinnamon | Client software for browsing, editing and playback. The Cinnamon web client includes Studio and ships inside `popcornd`. |
+| `popcorn-fetch` | Optional acquisition service that exchanges wanted lists and delivery notifications with `popcornd`. |
+| `popcorn-watch` | Optional storage watcher that reports changed directories to `popcornd`. Phase 6 explores additional NAS operations. |
+
+Apply these names in each phase as affected surfaces change.
+
+- [ ] Correct the README introduction and distinguish installing or upgrading
+  `popcornd` from connecting or updating a Cinnamon client in deployment guides.
+- [ ] In setup, About and diagnostics, label the server address and report
+  the Cinnamon client version separately from the connected `popcornd` version.
+  Make errors identify which component failed and where to retry.
+- [ ] Keep existing executable names, config paths, environment variables,
+  package IDs and API routes compatible. Check that existing clients still
+  connect after a server upgrade.
+- [ ] Report `popcornd` request duration separately from Cinnamon's time to
+  display a usable screen. Measure both for the same browse and edit flows.
 
 ## 1. Establish a baseline and close metadata gaps
 
@@ -105,11 +128,11 @@ Repeat the baseline during bulk imports and verify playback remains responsive.
 
 ## 5. Integrate popcorn-fetch with the same database and import paths
 
-Start the server changes alongside phases 2 and 4. Keep the existing
-acquisition API usable by older clients. Changes to the separate
-`popcorn-fetch` repository can ship independently after server support.
+Start the `popcornd` changes alongside phases 2 and 4. Keep the existing
+acquisition API usable by older versions of `popcorn-fetch`. Changes to the
+separate `popcorn-fetch` repository can ship after `popcornd` supports them.
 
-### Wanted list (Cinnamon)
+### Wanted list (popcornd)
 
 With any monitored show, `acquisitionWanted` in `internal/server/requests.go`
 loads all media items and builds a Trakt scope that can populate the Studio
@@ -128,7 +151,7 @@ cache miss can wait on TMDb.
   on the last valid snapshot. New releases can appear at an indexer while
   the wanted list stays unchanged.
 
-### Arrival and import (Cinnamon first, then popcorn-fetch)
+### Arrival and import (popcornd first, then popcorn-fetch)
 
 The arrival handler calls `AddManual`, which rejects paths already under
 the configured Incoming directory. The fallback refresh skips the supplied
@@ -141,8 +164,8 @@ failed callback.
   preference together, then acknowledge. Use the supplied match before
   attempting discovery. Keep manual review available when auto-import is off.
 - [ ] Merge watcher events and repeated callbacks for the same delivery into
-  one release and at most one import job. Support a stable delivery ID for
-  new clients and recognize existing releases from older clients. A request
+  one release and at most one import job. Support a stable delivery ID in
+  `popcorn-fetch` and recognize existing releases from older versions. A request
   can span multiple episodes. Never deduplicate by request ID alone.
 - [ ] Separate transfer completion from callback acknowledgement in fetch.
   Persist pending notifications and retry transient failures after restart
