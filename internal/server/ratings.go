@@ -57,7 +57,7 @@ func (a *App) ratingsForItem(ctx context.Context, item media.Item) (externalRati
 		TMDbConfigured: a.tmdbConfigured(),
 		OMDbConfigured: strings.TrimSpace(a.config().OMDbAPIKey) != "",
 	}
-	a.fillRatingsFromNFO(item, &out)
+	a.fillRatingsFromNFO(ctx, item, &out)
 	if cached, ok := a.cachedRatings(ctx, item.ID); ok && !ratingsCacheExpired(cached.FetchedAt) {
 		updated := false
 		if out.IMDbRating > 0 && cached.IMDbRating == 0 {
@@ -118,8 +118,8 @@ func (a *App) ratingsForItem(ctx context.Context, item media.Item) (externalRati
 	return out, nil
 }
 
-func (a *App) fillRatingsFromNFO(item media.Item, ratings *externalRatings) {
-	sourceRatings := media.ReadNFOSourceRatings(item.NFOPath)
+func (a *App) fillRatingsFromNFO(ctx context.Context, item media.Item, ratings *externalRatings) {
+	sourceRatings, _ := a.store.SourceRatings(ctx, item.ID)
 	if sourceRatings.IMDb > 0 {
 		ratings.IMDbRating = sourceRatings.IMDb
 		ratings.Source = appendSource(ratings.Source, "nfo")
@@ -293,11 +293,7 @@ func (a *App) tmdbEpisodeLocation(ctx context.Context, item media.Item, ratings 
 }
 
 func (a *App) tmdbShowIDForEpisode(ctx context.Context, item media.Item) int {
-	showNFO := media.ShowNFOPath(a.libraryRoot(item.LibraryID), item.Path)
-	if showNFO == "" {
-		return 0
-	}
-	imdbID, tmdbID, tvdbID := media.ReadNFOExternalIDs(showNFO)
+	imdbID, tmdbID, tvdbID, _ := a.store.ShowIDs(ctx, item.LibraryID, item.ShowTitle)
 	if n := atoi(tmdbID); n > 0 {
 		return n
 	}

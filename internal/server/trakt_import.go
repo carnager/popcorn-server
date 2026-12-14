@@ -258,11 +258,6 @@ func newTraktImportIndex(items []media.Item) traktImportIndex {
 		case "movie":
 			index.localMovies++
 			imdbID, tmdbID := item.IMDbID, item.TMDbID
-			if imdbID == "" && tmdbID == "" && item.NFOPath != "" {
-				imdbID, tmdbID = media.ReadNFOIDs(item.NFOPath)
-			}
-			item.IMDbID = imdbID
-			item.TMDbID = tmdbID
 			hadID := false
 			if imdbID != "" {
 				index.moviesByIMDb[strings.ToLower(imdbID)] = item
@@ -281,18 +276,6 @@ func newTraktImportIndex(items []media.Item) traktImportIndex {
 		case "episode":
 			index.localEpisodes++
 			imdbID, tmdbID, tvdbID := item.IMDbID, item.TMDbID, item.TVDbID
-			if (imdbID == "" || tmdbID == "" || tvdbID == "") && item.NFOPath != "" {
-				nfoIMDb, nfoTMDb, nfoTVDb := media.ReadNFOExternalIDs(item.NFOPath)
-				if imdbID == "" {
-					imdbID = nfoIMDb
-				}
-				if tmdbID == "" {
-					tmdbID = nfoTMDb
-				}
-				if tvdbID == "" {
-					tvdbID = nfoTVDb
-				}
-			}
 			hadID := false
 			if imdbID != "" {
 				index.episodesByIMDb[strings.ToLower(imdbID)] = item

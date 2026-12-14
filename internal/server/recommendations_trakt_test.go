@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,6 +98,12 @@ func TestTraktShowEntryUsesTVShowNFOIDs(t *testing.T) {
 	if _, err := store.DB().Exec(`INSERT INTO media_shows(library_id, show_title, sort_title, year, nfo_path) VALUES ('tv', 'Haus des Geldes', 'haus des geldes', 2017, ?)`, nfo); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.BackfillSidecars(context.Background(), "tv", slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(nfo); err != nil {
+		t.Fatal(err)
+	}
 	app := New(Options{Store: store, Log: slog.New(slog.DiscardHandler)})
 	t.Cleanup(app.Close)
 
@@ -141,6 +148,12 @@ func TestTraktItemsBodyNestsIDlessEpisodesUnderShowIDs(t *testing.T) {
 	nfo := filepath.Join(t.TempDir(), "tvshow.nfo")
 	writeTestFile(t, nfo, `<tvshow><title>Stilles Wasser</title><uniqueid type="tvdb">123456</uniqueid></tvshow>`)
 	if _, err := store.DB().Exec(`INSERT INTO media_shows(library_id, show_title, sort_title, nfo_path) VALUES ('tv', 'Stilles Wasser', 'stilles wasser', ?)`, nfo); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.BackfillSidecars(context.Background(), "tv", slog.Default()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(nfo); err != nil {
 		t.Fatal(err)
 	}
 	app := New(Options{Store: store, Log: slog.New(slog.DiscardHandler)})

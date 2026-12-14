@@ -151,15 +151,20 @@ func upsertItemTx(ctx context.Context, tx *sql.Tx, item Item) error {
 	if err := reconcileItemIdentityTx(ctx, tx, item); err != nil {
 		return err
 	}
+	ratings, err := json.Marshal(item.SourceRatings)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `
-INSERT INTO media_items (
+INSERT INTO media_items (source_ratings,
 	library_id, path, kind, title, sort_title, original_title, year, duration_ms, container,
 	video_codec, audio_codec, imdb_id, tmdb_id, tvdb_id, width, height, bit_rate, size_bytes, mtime_unix,
 	nfo_path, nfo_mtime_unix, poster_path, poster_mtime_unix, backdrop_path, backdrop_mtime_unix,
 	overview, tagline, official_rating, genres, tags, studios, directors, writers, countries, rating, premiered,
 	show_title, season_number, episode_number, episode_title, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 ON CONFLICT(path) DO UPDATE SET
+ source_ratings=excluded.source_ratings,
 	library_id=excluded.library_id,
 	kind=excluded.kind,
 	title=excluded.title,
@@ -200,7 +205,7 @@ ON CONFLICT(path) DO UPDATE SET
 	episode_number=excluded.episode_number,
 	episode_title=excluded.episode_title,
 	updated_at=CURRENT_TIMESTAMP`,
-		item.LibraryID, item.Path, item.Kind, item.Title, item.SortTitle, nullString(item.OriginalTitle), nullableInt(item.Year),
+		string(ratings), item.LibraryID, item.Path, item.Kind, item.Title, item.SortTitle, nullString(item.OriginalTitle), nullableInt(item.Year),
 		nullableInt64(item.DurationMS), item.Container, item.VideoCodec, item.AudioCodec,
 		nullString(item.IMDbID), nullString(item.TMDbID), nullString(item.TVDbID),
 		nullableInt(item.Width), nullableInt(item.Height), item.BitRate, item.SizeBytes, item.MTimeUnix,
@@ -533,9 +538,10 @@ func upsertShowMetadataTx(ctx context.Context, tx *sql.Tx, meta ShowMetadata) er
 		meta.SortTitle = sortKey(meta.Title)
 	}
 	_, err := tx.ExecContext(ctx, `
-INSERT INTO media_shows(library_id, show_title, sort_title, original_title, year, nfo_path, nfo_mtime_unix, overview, genres, rating, premiered, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+INSERT INTO media_shows(imdb_id,tmdb_id,tvdb_id,library_id, show_title, sort_title, original_title, year, nfo_path, nfo_mtime_unix, overview, genres, rating, premiered, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 ON CONFLICT(library_id, show_title) DO UPDATE SET
+ imdb_id=excluded.imdb_id,tmdb_id=excluded.tmdb_id,tvdb_id=excluded.tvdb_id,
 	sort_title=excluded.sort_title,
 	original_title=excluded.original_title,
 	year=excluded.year,
@@ -546,7 +552,7 @@ ON CONFLICT(library_id, show_title) DO UPDATE SET
 	rating=excluded.rating,
 	premiered=excluded.premiered,
 	updated_at=CURRENT_TIMESTAMP`,
-		meta.LibraryID, meta.Title, meta.SortTitle, nullString(meta.OriginalTitle), nullableInt(meta.Year),
+		meta.IMDbID, meta.TMDbID, meta.TVDbID, meta.LibraryID, meta.Title, meta.SortTitle, nullString(meta.OriginalTitle), nullableInt(meta.Year),
 		nullString(meta.NFOPath), meta.NFOMTimeUnix, nullString(meta.Overview), nullString(meta.Genres),
 		nullableFloat(meta.Rating), nullString(meta.Premiered))
 	if err != nil {
@@ -3197,6 +3203,7 @@ ON CONFLICT(kind, tmdb_id, lang) DO UPDATE SET
 		kind, tmdbID, lang, tr.Title, tr.Overview, tr.Genres)
 	return err
 }
+
 // OwnershipMovie is a slim movie projection used to check whether a title is
 // already in the library without loading full media_items rows.
 type OwnershipMovie struct {
@@ -3439,4 +3446,18 @@ ON CONFLICT(imdb_id) DO UPDATE SET
 	fetched_at = CURRENT_TIMESTAMP`,
 		strings.ToLower(rating.IMDbID), rating.Rating, rating.RottenTomatoes, rating.Metacritic)
 	return err
+}
+
+func (s *Store) ShowIDs(ctx context.Context, library, title string) (imdb, tmdb, tvdb string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT imdb_id,COALESCE(tmdb_id,''),tvdb_id FROM media_shows WHERE library_id=? AND show_title=?`, library, title).Scan(&imdb, &tmdb, &tvdb)
+	return
+}
+func (s *Store) SourceRatings(ctx context.Context, id int64) (SourceRatings, error) {
+	var result SourceRatings
+	var raw string
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(source_ratings,'{}') FROM media_items WHERE id=?`, id).Scan(&raw); err != nil {
+		return result, err
+	}
+	err := json.Unmarshal([]byte(raw), &result)
+	return result, err
 }

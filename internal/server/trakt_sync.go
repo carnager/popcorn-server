@@ -321,18 +321,6 @@ func traktHistoryEntry(item media.Item, includeWatchedAt bool, watchedAt string)
 func traktIDs(item media.Item) map[string]any {
 	ids := map[string]any{}
 	imdbID, tmdbID, tvdbID := item.IMDbID, item.TMDbID, item.TVDbID
-	if (imdbID == "" || tmdbID == "" || tvdbID == "") && item.NFOPath != "" {
-		nfoIMDb, nfoTMDb, nfoTVDb := media.ReadNFOExternalIDs(item.NFOPath)
-		if imdbID == "" {
-			imdbID = nfoIMDb
-		}
-		if tmdbID == "" {
-			tmdbID = nfoTMDb
-		}
-		if tvdbID == "" {
-			tvdbID = nfoTVDb
-		}
-	}
 	if imdbID != "" {
 		ids["imdb"] = imdbID
 	}
@@ -364,8 +352,7 @@ func firstNonEmpty(values ...string) string {
 // is not, and Trakt answers such a miss with a 2xx and a not_found list.
 func (a *App) traktShowEntry(ctx context.Context, show media.ShowSummary) map[string]any {
 	ids := map[string]any{}
-	if path, err := a.store.ShowNFOPath(ctx, show.LibraryID, show.Title); err == nil && path != "" {
-		imdbID, tmdbID, tvdbID := media.ReadNFOExternalIDs(path)
+	if imdbID, tmdbID, tvdbID, err := a.store.ShowIDs(ctx, show.LibraryID, show.Title); err == nil {
 		if imdbID != "" {
 			ids["imdb"] = imdbID
 		}

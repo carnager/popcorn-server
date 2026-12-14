@@ -38,12 +38,16 @@ func TestEpisodeRatingsUseTMDbEpisodeEndpointFromShowNFO(t *testing.T) {
 		NFOPath:       nfo,
 		SizeBytes:     10,
 		MTimeUnix:     123,
+		ShowMetadata:  &media.ShowMetadata{LibraryID: "tv", Title: "Lost", TMDbID: "4607"},
 		ShowTitle:     "Lost",
 		SeasonNumber:  1,
 		EpisodeNumber: 2,
 		Rating:        0,
 	})
 
+	if err := os.RemoveAll(showDir); err != nil {
+		t.Fatal(err)
+	}
 	seen := map[string]int{}
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen[r.URL.Path]++

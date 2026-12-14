@@ -638,6 +638,9 @@ func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) (retErr e
 			s.log.Info("scan pruned orphan show rows", "library", lib.ID, "rows", orphanShowRows)
 		}
 	}
+	if err == nil {
+		err = s.store.BackfillSidecars(ctx, lib.ID, s.log)
+	}
 	if err == nil && backfillNeeded {
 		if markErr := s.store.MarkMetadataBackfillComplete(ctx, lib.ID, metadataBackfillNFOActors); markErr != nil {
 			err = markErr
@@ -771,6 +774,7 @@ func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string
 	if lib.Type == "tv" && showTitle != "" {
 		showActorDirs := tvActorDirs(lib.Path, path)
 		showMetadata = &ShowMetadata{
+			IMDbID: showMeta.imdbID(), TMDbID: showMeta.tmdbID(), TVDbID: showMeta.tvdbID(),
 			LibraryID:     lib.ID,
 			Title:         showTitle,
 			SortTitle:     sortKey(showTitle),
@@ -836,6 +840,7 @@ func (s *Scanner) buildItem(ctx context.Context, lib config.Library, path string
 		Container:         strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), "."),
 		VideoCodec:        videoStream.Codec,
 		AudioCodec:        audioStream.Codec,
+		SourceRatings:     meta.sourceRatings(),
 		IMDbID:            meta.imdbID(),
 		TMDbID:            meta.tmdbID(),
 		TVDbID:            meta.tvdbID(),
@@ -1165,7 +1170,9 @@ func ShowNFOPath(root, video string) string {
 }
 
 func ReadNFOSourceRatings(path string) SourceRatings {
-	meta := readNFO(path)
+	return readNFO(path).sourceRatings()
+}
+func (meta nfoMovie) sourceRatings() SourceRatings {
 	var out SourceRatings
 	for _, rating := range meta.Ratings {
 		name := strings.ToLower(strings.TrimSpace(rating.Name))

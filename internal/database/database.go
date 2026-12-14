@@ -527,6 +527,12 @@ CREATE INDEX IF NOT EXISTS idx_app_updates_updated ON app_updates(updated_at);`)
 	}
 	for _, stmt := range []string{
 		`ALTER TABLE media_items ADD COLUMN show_title TEXT`,
+		`ALTER TABLE media_shows ADD COLUMN tmdb_id TEXT`,
+		`ALTER TABLE media_shows ADD COLUMN imdb_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE media_shows ADD COLUMN tvdb_id TEXT NOT NULL DEFAULT ''`,
+		`CREATE INDEX IF NOT EXISTS idx_shows_tmdb ON media_shows(tmdb_id, library_id, show_title)`,
+		`CREATE INDEX IF NOT EXISTS idx_episode_inventory ON media_items(show_title COLLATE NOCASE, library_id, season_number, episode_number) WHERE kind='episode'`,
+		`ALTER TABLE media_items ADD COLUMN source_ratings TEXT`,
 		`ALTER TABLE media_items ADD COLUMN original_title TEXT`,
 		`ALTER TABLE media_items ADD COLUMN imdb_id TEXT`,
 		`ALTER TABLE media_items ADD COLUMN tmdb_id TEXT`,
