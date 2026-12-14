@@ -88,9 +88,9 @@ fun LoginView(initialServer: String, error: String, onScan: () -> Unit, onLogin:
                 verticalArrangement = Arrangement.spacedBy(13.dp),
             ) {
                 Text("Welcome back", color = TextColor, fontSize = 23.sp, fontWeight = FontWeight.Black)
-                Text("Connect to your Cinnamon server to browse and play.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("Connect to popcornd to browse and play your library.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
                 Spacer(Modifier.height(2.dp))
-                PopTextField(server, { server = it }, "Server address")
+                PopTextField(server, { server = it }, "popcornd server address")
                 PopTextField(username, { username = it }, "Username")
                 PopTextField(password, { password = it }, "Password", password = true)
                 Button(

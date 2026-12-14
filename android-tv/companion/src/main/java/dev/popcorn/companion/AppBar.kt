@@ -252,6 +252,18 @@ private fun UserMenuSheet(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (page == UserMenuPage.Root) {
+                val server = android.net.Uri.parse(session.server)
+                val host = server.host.orEmpty()
+                val port = if (server.port > 0) ":${server.port}" else ""
+                Text(
+                    "Cinnamon ${BuildConfig.VERSION_NAME}  ·  popcornd $host$port",
+                    color = Muted,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(18.dp))
             when (page) {
                 UserMenuPage.Root -> {

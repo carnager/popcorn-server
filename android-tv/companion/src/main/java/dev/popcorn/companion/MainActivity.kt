@@ -259,7 +259,7 @@ fun CompanionApp() {
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         val parsed = parseQr(result.contents.orEmpty())
         if (parsed == null) {
-            error = "That QR code is not a Popcorn login code"
+            error = "That QR code is not a Cinnamon login code"
             return@rememberLauncherForActivityResult
         }
         when (parsed.type) {
@@ -280,7 +280,7 @@ fun CompanionApp() {
                     pendingQrServer = parsed.server
                     completeQr(active, parsed.code)
                 } else if (active != null) {
-                    error = "That sign-in code belongs to a different Cinnamon server"
+                    error = "That sign-in code belongs to a different popcornd server"
                 } else {
                     val server = parsed.server.ifBlank { prefs.getString("server", "").orEmpty() }.trimEnd('/')
                     if (server.isBlank()) {
@@ -323,7 +323,7 @@ fun CompanionApp() {
                 scanner.launch(
                     ScanOptions()
                         .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("Scan the Popcorn QR on your TV")
+                        .setPrompt("Scan the QR code in Cinnamon on your TV")
                         .setBeepEnabled(false)
                         .addExtra(Intents.Scan.SCAN_TYPE, Intents.Scan.MIXED_SCAN)
                 )
@@ -369,7 +369,7 @@ fun CompanionApp() {
                 error = ""
             },
             onScan = {
-                scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the Popcorn QR on your TV").setBeepEnabled(false))
+                scanner.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setPrompt("Scan the QR code in Cinnamon on your TV").setBeepEnabled(false))
             },
         )
     }

@@ -40,7 +40,7 @@ fun CompanionUpdateDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Update Popcorn") },
+        title = { Text("Update Cinnamon") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Version ${info.versionName} (${info.versionCode}) is available.")
@@ -92,7 +92,7 @@ private fun installCompanionApk(context: Context, apk: File): String {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
-        return "Allow Popcorn to install unknown apps, then press Install again."
+        return "Allow Cinnamon to install unknown apps, then press Install again."
     }
 
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
