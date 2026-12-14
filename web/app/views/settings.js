@@ -1,5 +1,6 @@
 // Settings: personal viewer preferences (Account, Playback, Home layout, Trakt,
-// Not interested). All server & admin settings live in Popcorn Studio (/studio/settings).
+// Not interested) and, for admins, library order. All other server & admin settings
+// live in Popcorn Studio (/studio/settings).
 import { html, useState, useEffect, useRef, cx } from "../lib/html.js";
 import { api, setToken } from "../lib/api.js";
 import { useResource, invalidate, setData, clearAll } from "../lib/cache.js";
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: "home", label: "Home layout", icon: "layers" },
   { id: "trakt", label: "Trakt", icon: "history" },
   { id: "hidden", label: "Not interested", icon: "eyeOff" },
+  { id: "libraries", label: "Libraries", icon: "layers", admin: true },
 ];
 
 const LANGUAGES = [["de", "Deutsch"], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["ja", "日本語"]];
@@ -506,13 +508,69 @@ function HiddenSection() {
 
 // ---- Page ---------------------------------------------------------------------
 
+// Admins set the order libraries appear in: the top bar here, Studio, home and
+// every client that lists libraries.
+function LibraryOrderSection() {
+  const { data: libraries, error } = useResource(R.libraries());
+  const [draft, setDraft] = useState(null);
+  const [dirty, setDirty] = useState(false);
+  const action = useAction();
+
+  useEffect(() => {
+    if (libraries && !dirty) setDraft(libraries.map(({ id, name, type }) => ({ id, name, type })));
+  }, [libraries]);
+
+  if (error) return html`<${ErrorState} error=${error} />`;
+  if (!draft) return html`<div class="set-loading"></div>`;
+
+  const move = (i, delta) => {
+    const next = [...draft];
+    next.splice(i + delta, 0, next.splice(i, 1)[0]);
+    setDraft(next);
+    setDirty(true);
+  };
+  const save = () => action.run("save", async () => {
+    await api("/api/admin/libraries/reorder", { method: "POST", body: { ids: draft.map((l) => l.id) } });
+    setDirty(false);
+    invalidate("libraries");
+    invalidate("home");
+    return "Saved. Libraries appear in this order for everyone.";
+  });
+  const undo = () => {
+    setDirty(false);
+    setDraft(libraries.map(({ id, name, type }) => ({ id, name, type })));
+  };
+
+  return html`<${Group} title="Library order" description="The order libraries appear in the top bar, in Studio and on home, for every user.">
+    ${draft.length === 0 && html`<${Empty} title="No libraries">Add libraries in Studio.<//>`}
+    <ul class="shelf-list">
+      ${draft.map((lib, i) => html`<li key=${lib.id} class="shelf-edit">
+        <div class="shelf-edit-main">
+          <span class="shelf-move">
+            <button type="button" class="btn btn-icon" aria-label=${`Move ${lib.name} up`} disabled=${i === 0} onClick=${() => move(i, -1)}><${Icon} name="chevronLeft" class="rot-up" size=${16} /></button>
+            <button type="button" class="btn btn-icon" aria-label=${`Move ${lib.name} down`} disabled=${i === draft.length - 1} onClick=${() => move(i, 1)}><${Icon} name="chevronLeft" class="rot-down" size=${16} /></button>
+          </span>
+          <div class="set-copy"><strong>${lib.name}</strong><span>${lib.type === "tv" ? "TV shows" : "Movies"} · ${lib.id}</span></div>
+        </div>
+      </li>`)}
+    </ul>
+    <div class="set-actions">
+      <span class="set-spacer"></span>
+      <button type="button" class="btn btn-ghost" disabled=${Boolean(action.busy) || !dirty} onClick=${undo}>Undo changes</button>
+      <button type="button" class="btn btn-primary" disabled=${Boolean(action.busy) || !dirty} onClick=${save}>${dirty ? "Save order" : "Saved"}</button>
+    </div>
+    <${ActionResult} action=${action} />
+  <//>`;
+}
+
 export function SettingsView({ section = "", user }) {
-  const current = SECTIONS.find((s) => s.id === section) || SECTIONS[0];
+  const sections = SECTIONS.filter((s) => !s.admin || user?.isAdmin);
+  const current = sections.find((s) => s.id === section) || sections[0];
   return html`<main class="page settings">
     <header class="page-head"><h1 class="display">Settings</h1></header>
     <div class="set-layout">
       <nav class="set-nav" aria-label="Settings sections">
-        ${SECTIONS.map((s) => html`<${Link} key=${s.id} href=${paths.settings(s.id)} class=${cx("set-link", s.id === current.id && "is-active")} aria-current=${s.id === current.id ? "page" : undefined}>
+        ${sections.map((s) => html`<${Link} key=${s.id} href=${paths.settings(s.id)} class=${cx("set-link", s.id === current.id && "is-active")} aria-current=${s.id === current.id ? "page" : undefined}>
           <${Icon} name=${s.icon} size=${18} /> ${s.label}
         <//>`)}
       </nav>
@@ -523,6 +581,7 @@ export function SettingsView({ section = "", user }) {
         ${current.id === "home" && html`<${HomeLayoutSection} />`}
         ${current.id === "trakt" && html`<${TraktSection} />`}
         ${current.id === "hidden" && html`<${HiddenSection} />`}
+        ${current.id === "libraries" && html`<${LibraryOrderSection} />`}
       </div>
     </div>
   </main>`;

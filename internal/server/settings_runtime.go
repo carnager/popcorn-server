@@ -1052,6 +1052,49 @@ func (a *App) adminCreateLibrary(w http.ResponseWriter, r *http.Request) {
 	a.adminListLibraries(w, r)
 }
 
+// adminReorderLibraries sets the order libraries are listed in everywhere
+// (navigation, home, clients). The body names every library ID exactly once.
+func (a *App) adminReorderLibraries(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.requireAdmin(w, r); !ok {
+		return
+	}
+	cfg := a.config()
+	if cfg.EnvOverrides != nil && cfg.EnvOverrides["libraries"] {
+		http.Error(w, "libraries are locked by POPCORN_LIBRARY environment variable", http.StatusConflict)
+		return
+	}
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return
+	}
+	if len(in.IDs) != len(cfg.Libraries) {
+		http.Error(w, "ids must list every library exactly once", http.StatusBadRequest)
+		return
+	}
+	byID := make(map[string]config.Library, len(cfg.Libraries))
+	for _, lib := range cfg.Libraries {
+		byID[lib.ID] = lib
+	}
+	libs := make([]config.Library, 0, len(in.IDs))
+	for _, id := range in.IDs {
+		lib, ok := byID[strings.TrimSpace(id)]
+		if !ok {
+			http.Error(w, "ids must list every library exactly once", http.StatusBadRequest)
+			return
+		}
+		delete(byID, lib.ID)
+		libs = append(libs, lib)
+	}
+	if _, err := a.saveLibraries(r.Context(), libs); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	a.adminListLibraries(w, r)
+}
+
 func (a *App) adminUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireAdmin(w, r); !ok {
 		return
