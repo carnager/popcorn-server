@@ -65,6 +65,7 @@ export interface StudioCatalog {
   tmdb: boolean;
   fanart: boolean;
   audited: boolean;
+  probing?: boolean;
 }
 
 export interface StudioRating {

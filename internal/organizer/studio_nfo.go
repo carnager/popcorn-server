@@ -122,6 +122,13 @@ func readStudioNFO(path, dir string, findActor func(name, actorDir string) strin
 	if err != nil {
 		return StudioNFO{}, false
 	}
+	return parseStudioNFO(data, dir, findActor)
+}
+
+func parseStudioNFO(data []byte, dir string, findActor func(name, actorDir string) string) (StudioNFO, bool) {
+	if len(data) == 0 {
+		return StudioNFO{}, false
+	}
 	var raw rawStudioNFO
 	if err := xml.Unmarshal(data, &raw); err != nil {
 		return StudioNFO{}, false

@@ -450,3 +450,91 @@ func TestNFOLanguageAndFallback(t *testing.T) {
 		t.Errorf("expected no fallback plot when fallback is disabled, got:\n%s", string(raw2))
 	}
 }
+
+func TestStudioCatalogFastYearlessShowAndCachePatch(t *testing.T) {
+	h := newHarness(t)
+	showDir := filepath.Join(h.shows, "Slow Horses") // intentionally no (Year) in folder name
+	seasonDir := filepath.Join(showDir, "Season 1")
+	_ = os.MkdirAll(seasonDir, 0o755)
+	epVideo := filepath.Join(seasonDir, "Slow Horses - S01E01.mkv")
+	_ = os.WriteFile(epVideo, []byte("v"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "poster.jpg"), []byte("\xff\xd8\xff\xe0p"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "fanart.jpg"), []byte("\xff\xd8\xff\xe0f"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "clearlogo.png"), []byte("\x89PNG\r\n\x1a\nl"), 0o644)
+	_ = os.WriteFile(filepath.Join(seasonDir, "poster.jpg"), []byte("\xff\xd8\xff\xe0s"), 0o644)
+	_ = os.WriteFile(filepath.Join(showDir, "tvshow.nfo"), []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<tvshow>
+  <title>Slow Horses</title>
+  <year>2022</year>
+  <tmdbid>95480</tmdbid>
+  <uniqueid type="tmdb" default="true">95480</uniqueid>
+  <uniqueid type="tvdb">397296</uniqueid>
+  <uniqueid type="imdb">tt5875444</uniqueid>
+</tvshow>
+`), 0o644)
+	h.items = []media.Item{
+		{
+			ID:            701,
+			Kind:          "episode",
+			LibraryID:     "tv",
+			ShowTitle:     "Slow Horses",
+			EpisodeTitle:  "Failure's Contagious",
+			SeasonNumber:  1,
+			EpisodeNumber: 1,
+			Path:          epVideo,
+		},
+	}
+
+	ctx := context.Background()
+	// Cold StudioCatalogFast returns immediately with Probing=true without blocking on SMB/disk reads.
+	fast, err := h.s.StudioCatalogFast(ctx)
+	if err != nil {
+		t.Fatalf("StudioCatalogFast: %v", err)
+	}
+	if !fast.Probing || len(fast.Titles) != 1 || fast.Titles[0].Title != "Slow Horses" {
+		t.Fatalf("unexpected cold fast catalog: %+v", fast)
+	}
+
+	// Full fresh catalog reads tvshow.nfo once in parallel pool and resolves Year + all external IDs.
+	full, err := h.s.StudioCatalogFresh(ctx, true)
+	if err != nil {
+		t.Fatalf("StudioCatalogFresh: %v", err)
+	}
+	if full.Probing || len(full.Titles) != 1 {
+		t.Fatalf("unexpected full catalog: %+v", full)
+	}
+	row := full.Titles[0]
+	if row.Year != 2022 || row.TMDbID != 95480 || row.TVDbID != 397296 || row.IMDbID != "tt5875444" {
+		t.Fatalf("expected year=2022 and IDs from tvshow.nfo, got %+v", row)
+	}
+
+	// StudioSeasonPosterPath resolves season poster via lightweight ReadDir.
+	p, err := h.s.StudioSeasonPosterPath(ctx, row.ID, 1)
+	if err != nil || filepath.Base(p) != "poster.jpg" {
+		t.Fatalf("StudioSeasonPosterPath = %q, %v", p, err)
+	}
+
+	// Saving one title's NFO patches the cache in-place instead of forcing a full catalog rebuild.
+	det, err := h.s.StudioTitleDetail(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("StudioTitleDetail: %v", err)
+	}
+	if len(det.Seasons) != 1 || !det.Seasons[0].HasPoster {
+		t.Fatalf("expected season 1 poster present in detail: %+v", det.Seasons)
+	}
+	in := det.NFO
+	in.Title = "Slow Horses (Edited)"
+	if _, err := h.s.StudioSaveNFO(ctx, row.ID, in); err != nil {
+		t.Fatalf("StudioSaveNFO: %v", err)
+	}
+	warm, err := h.s.StudioCatalogFast(ctx)
+	if err != nil {
+		t.Fatalf("StudioCatalogFast after save: %v", err)
+	}
+	if warm.Probing {
+		t.Fatalf("expected warm patched cache (Probing=false) after single-title NFO save")
+	}
+	if len(warm.Titles) != 1 || warm.Titles[0].Title != "Slow Horses (Edited)" {
+		t.Fatalf("expected patched title in warm cache, got %+v", warm.Titles)
+	}
+}

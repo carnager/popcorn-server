@@ -294,6 +294,25 @@ function StudioShell() {
     }
   }, [toast]);
 
+  // When the server returned an instant SQLite-indexed catalog while probing
+  // SMB/NAS folders in the background, silently swap in the full snapshot once ready.
+  useEffect(() => {
+    if (!catalog?.probing) return;
+    let alive = true;
+    const id = window.setTimeout(async () => {
+      try {
+        const next = await api<StudioCatalog>("/api/studio/titles");
+        if (alive) setCatalog(next);
+      } catch {
+        /* ignore transient */
+      }
+    }, 1500);
+    return () => {
+      alive = false;
+      window.clearTimeout(id);
+    };
+  }, [catalog]);
+
   const ensureCatalog = useCallback(() => {
     if (!catalogRef.current) void loadCatalog();
   }, [loadCatalog]);

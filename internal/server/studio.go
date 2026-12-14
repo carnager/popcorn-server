@@ -20,7 +20,15 @@ func (a *App) studioCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	fresh := r.URL.Query().Get("fresh") == "1"
-	cat, err := a.organizer.StudioCatalogFresh(r.Context(), fresh)
+	var (
+		cat organizer.StudioCatalog
+		err error
+	)
+	if fresh {
+		cat, err = a.organizer.StudioCatalogFresh(r.Context(), true)
+	} else {
+		cat, err = a.organizer.StudioCatalogFast(r.Context())
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

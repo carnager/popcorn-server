@@ -78,6 +78,7 @@ type StudioCatalog struct {
 	TMDb      bool          `json:"tmdb"`
 	Fanart    bool          `json:"fanart"`
 	Audited   bool          `json:"audited"`
+	Probing   bool          `json:"probing,omitempty"`
 }
 
 // StudioFile is one file inside a title's folder.
@@ -204,7 +205,107 @@ func statExactFile(dir, name string) StudioAssetStatus {
 	return StudioAssetStatus{}
 }
 
-const studioCatalogTTL = 5 * time.Minute
+const studioCatalogTTL = 15 * time.Minute
+
+// readNFOYearAndIDs reads an NFO file once and extracts year/premiered and
+// external IDs (IMDb, TMDb, TVDb) without parsing cast or ratings subtrees.
+func readNFOYearAndIDs(path string) (year int, imdb, tmdb, tvdb string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, "", "", ""
+	}
+	dec := xml.NewDecoder(strings.NewReader(string(data)))
+	depth := 0
+	var premiered, fallbackID string
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if depth != 2 {
+				continue
+			}
+			switch strings.ToLower(t.Name.Local) {
+			case "year":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil {
+					if y, _ := strconv.Atoi(strings.TrimSpace(v)); y > 1800 && y < 2200 {
+						year = y
+					}
+				}
+				depth--
+			case "premiered", "aired", "releasedate":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && premiered == "" {
+					premiered = strings.TrimSpace(v)
+				}
+				depth--
+			case "imdbid", "imdb_id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && imdb == "" {
+					imdb = strings.TrimSpace(v)
+				}
+				depth--
+			case "tmdbid", "tmdb_id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && tmdb == "" {
+					tmdb = strings.TrimSpace(v)
+				}
+				depth--
+			case "tvdbid", "tvdb_id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && tvdb == "" {
+					tvdb = strings.TrimSpace(v)
+				}
+				depth--
+			case "id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && fallbackID == "" {
+					fallbackID = strings.TrimSpace(v)
+				}
+				depth--
+			case "uniqueid":
+				var typ string
+				for _, a := range t.Attr {
+					if strings.EqualFold(a.Name.Local, "type") {
+						typ = strings.ToLower(strings.TrimSpace(a.Value))
+					}
+				}
+				var v string
+				if dec.DecodeElement(&v, &t) == nil {
+					v = strings.TrimSpace(v)
+					switch typ {
+					case "imdb":
+						if imdb == "" {
+							imdb = v
+						}
+					case "tmdb", "themoviedb":
+						if tmdb == "" {
+							tmdb = v
+						}
+					case "tvdb", "thetvdb":
+						if tvdb == "" {
+							tvdb = v
+						}
+					}
+				}
+				depth--
+			}
+		case xml.EndElement:
+			depth--
+		}
+	}
+	if year == 0 && premiered != "" {
+		year = yearOf(premiered)
+	}
+	if imdb == "" && strings.HasPrefix(strings.ToLower(fallbackID), "tt") {
+		imdb = fallbackID
+	}
+	return year, imdb, tmdb, tvdb
+}
 
 // probeDirAssets checks a single title folder for NFO, logo, trailer, and theme
 // files with ONE os.ReadDir call instead of 25-30 sequential os.Stat calls.
@@ -280,6 +381,61 @@ func (s *Service) StudioCatalogCached() (StudioCatalog, int64, bool) {
 	return StudioCatalog{}, rev, false
 }
 
+type studioDiskJob struct {
+	titleIdx  int
+	videoPath string
+	nfoPath   string
+	isTV      bool
+	flat      bool
+	needProbe bool
+	readIDs   bool
+	needYear  bool
+	hasDBNFO  bool
+}
+
+func sortStudioTitles(titles []StudioTitle) {
+	sort.Slice(titles, func(i, j int) bool {
+		return strings.ToLower(titles[i].Title) < strings.ToLower(titles[j].Title)
+	})
+}
+
+// StudioCatalogFast returns the cached Studio catalog immediately, or serves
+// the SQLite-indexed catalog right away (~50-100ms) while refreshing disk
+// assets and TV NFO external IDs asynchronously in the background.
+func (s *Service) StudioCatalogFast(ctx context.Context) (StudioCatalog, error) {
+	rev := s.revision.Load()
+	s.studioCacheMu.Lock()
+	if s.studioCache != nil && s.studioCacheRev == rev {
+		cached := *s.studioCache
+		stale := time.Since(s.studioCacheAt) >= studioCatalogTTL
+		s.studioCacheMu.Unlock()
+		if stale {
+			s.WarmStudioCatalog()
+		}
+		return cached, nil
+	}
+	s.studioCacheMu.Unlock()
+
+	cat, jobs, builtRev, err := s.buildStudioCatalogIndexed(ctx)
+	if err != nil {
+		return StudioCatalog{}, err
+	}
+	sortStudioTitles(cat.Titles)
+	if len(jobs) == 0 {
+		if ctx.Err() == nil {
+			s.studioCacheMu.Lock()
+			s.studioCache = &cat
+			s.studioCacheAt = time.Now()
+			s.studioCacheRev = builtRev
+			s.studioCacheMu.Unlock()
+		}
+		return cat, nil
+	}
+	cat.Probing = true
+	s.WarmStudioCatalog()
+	return cat, nil
+}
+
 // StudioCatalogFresh returns a snapshot of every movie and TV show in Popcorn,
 // optionally bypassing the in-memory cache when fresh is true.
 func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCatalog, error) {
@@ -294,9 +450,29 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 		s.studioCacheMu.Unlock()
 	}
 
-	items, err := s.items(ctx)
+	cat, jobs, builtRev, err := s.buildStudioCatalogIndexed(ctx)
 	if err != nil {
 		return StudioCatalog{}, err
+	}
+	if len(jobs) > 0 {
+		runStudioDiskJobs(ctx, cat.Titles, jobs)
+	}
+	sortStudioTitles(cat.Titles)
+	if ctx.Err() == nil {
+		s.studioCacheMu.Lock()
+		s.studioCache = &cat
+		s.studioCacheAt = time.Now()
+		s.studioCacheRev = builtRev
+		s.studioCacheMu.Unlock()
+	}
+	return cat, nil
+}
+
+func (s *Service) buildStudioCatalogIndexed(ctx context.Context) (StudioCatalog, []studioDiskJob, int64, error) {
+	rev := s.revision.Load()
+	items, err := s.items(ctx)
+	if err != nil {
+		return StudioCatalog{}, nil, rev, err
 	}
 	s.mu.RLock()
 	cfgLibs := append([]config.Library(nil), s.libs...)
@@ -311,14 +487,27 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 		outLibs = append(outLibs, StudioLib{ID: l.ID, Name: l.Name, Type: l.Type, Path: l.Path})
 	}
 
+	type upkeepMeta struct {
+		UpkeepTitle
+		hasIDs bool
+		tmdb   int
+		imdb   string
+		tvdb   int
+	}
 	s.upkeep.mu.Lock()
 	audited := s.upkeep.audit.At != ""
-	upkeepMap := make(map[string]UpkeepTitle, len(s.upkeep.titles)+len(s.upkeep.audit.List))
+	upkeepMap := make(map[string]upkeepMeta, len(s.upkeep.titles)+len(s.upkeep.audit.List))
 	for _, v := range s.upkeep.audit.List {
-		upkeepMap[v.ID] = v
+		upkeepMap[v.ID] = upkeepMeta{UpkeepTitle: v}
 	}
 	for k, v := range s.upkeep.titles {
-		upkeepMap[k] = v.UpkeepTitle
+		upkeepMap[k] = upkeepMeta{
+			UpkeepTitle: v.UpkeepTitle,
+			hasIDs:      true,
+			tmdb:        v.tmdb,
+			imdb:        v.imdb,
+			tvdb:        v.tvdb,
+		}
 	}
 	s.upkeep.mu.Unlock()
 
@@ -327,19 +516,9 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 		seasons map[int]bool
 		nfoPath string
 	}
-	type diskJob struct {
-		titleIdx  int
-		videoPath string
-		nfoPath   string
-		isTV      bool
-		flat      bool
-		needProbe bool
-		readIDs   bool
-		hasDBNFO  bool
-	}
 	shows := map[string]*showAgg{}
 	titles := make([]StudioTitle, 0)
-	var jobs []diskJob
+	var jobs []studioDiskJob
 
 	for _, it := range items {
 		lib, ok := libs[it.LibraryID]
@@ -421,7 +600,7 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 					row.Missing.Fanart = 1
 				}
 			} else {
-				jobs = append(jobs, diskJob{
+				jobs = append(jobs, studioDiskJob{
 					titleIdx:  idx,
 					videoPath: it.Path,
 					flat:      flat,
@@ -455,15 +634,6 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 					title = parts[0]
 				}
 				nfoPath := filepath.Join(dir, "tvshow.nfo")
-				if year == 0 {
-					if nfo, ok := readStudioNFO(nfoPath, dir, nil); ok {
-						if nfo.Year > 0 {
-							year = nfo.Year
-						} else if y := yearOf(nfo.Premiered); y > 0 {
-							year = y
-						}
-					}
-				}
 				agg = &showAgg{
 					seasons: map[int]bool{},
 					nfoPath: nfoPath,
@@ -480,6 +650,7 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 						Genres:         splitCSV(it.Genres),
 						Dir:            dir,
 						RelDir:         parts[0],
+						HasNFO:         true,
 						HasPoster:      it.PosterPath != "",
 						HasFanart:      it.BackdropPath != "",
 						HasLogo:        true,
@@ -531,106 +702,133 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 			agg.row.Missing = ut.Missing
 			agg.row.Unavailable = ut.Unavailable
 			agg.row.Unmatched = ut.Unmatched
-			if agg.row.HasNFO {
-				jobs = append(jobs, diskJob{
+			if agg.row.Year == 0 && ut.Year > 0 {
+				agg.row.Year = ut.Year
+			}
+			if ut.hasIDs {
+				agg.row.TMDbID = ut.tmdb
+				agg.row.IMDbID = ut.imdb
+				agg.row.TVDbID = ut.tvdb
+			}
+			needIDs := !ut.hasIDs
+			needYear := agg.row.Year == 0
+			if agg.row.HasNFO && (needIDs || needYear) {
+				jobs = append(jobs, studioDiskJob{
 					titleIdx: idx,
 					nfoPath:  agg.nfoPath,
 					isTV:     true,
-					readIDs:  true,
+					readIDs:  needIDs,
+					needYear: needYear,
 				})
 			}
 		} else {
-			jobs = append(jobs, diskJob{
+			jobs = append(jobs, studioDiskJob{
 				titleIdx:  idx,
 				nfoPath:   agg.nfoPath,
 				isTV:      true,
 				needProbe: true,
 				readIDs:   true,
+				needYear:  agg.row.Year == 0,
 			})
 		}
 		titles = append(titles, agg.row)
 	}
 
-	// Run all remaining NAS/disk probes in parallel with a bounded worker pool.
-	if len(jobs) > 0 {
-		workers := 16
-		if len(jobs) < workers {
-			workers = len(jobs)
-		}
-		ch := make(chan diskJob, len(jobs))
-		for _, j := range jobs {
-			ch <- j
-		}
-		close(ch)
+	return StudioCatalog{
+		Titles:    titles,
+		Libraries: outLibs,
+		TMDb:      hasTMDb,
+		Fanart:    hasFanart,
+		Audited:   audited,
+	}, jobs, rev, nil
+}
 
-		var wg sync.WaitGroup
-		wg.Add(workers)
-		for range workers {
-			go func() {
-				defer wg.Done()
-				for j := range ch {
-					if ctx.Err() != nil {
-						return
-					}
-					row := &titles[j.titleIdx]
-					if j.needProbe {
-						if j.isTV {
-							hasNFO, hasLogo, _, hasTheme := probeDirAssets(row.Dir, "", true)
-							row.HasNFO = hasNFO
-							row.HasLogo = hasLogo
-							row.HasTheme = hasTheme
-							if !hasNFO {
-								row.Missing.NFO = 1
-							}
-							if !row.HasPoster {
-								row.Missing.Poster = 1
-							}
-							if !row.HasFanart {
-								row.Missing.Fanart = 1
-							}
-							if !hasLogo {
-								row.Missing.Logo = 1
-							}
-							if !hasTheme {
-								row.Missing.Theme = 1
-							}
-						} else if j.flat {
-							hasNFO := j.hasDBNFO || fileExists(strings.TrimSuffix(j.videoPath, filepath.Ext(j.videoPath))+".nfo")
-							row.HasNFO = hasNFO
-							if !hasNFO {
-								row.Missing.NFO = 1
-							}
-							if !row.HasPoster {
-								row.Missing.Poster = 1
-							}
-							if !row.HasFanart {
-								row.Missing.Fanart = 1
-							}
-						} else {
-							dirNFO, hasLogo, hasTrailer, _ := probeDirAssets(row.Dir, j.videoPath, false)
-							hasNFO := j.hasDBNFO || dirNFO
-							row.HasNFO = hasNFO
-							row.HasLogo = hasLogo
-							row.HasTrailer = hasTrailer
-							if !hasNFO {
-								row.Missing.NFO = 1
-							}
-							if !row.HasPoster {
-								row.Missing.Poster = 1
-							}
-							if !row.HasFanart {
-								row.Missing.Fanart = 1
-							}
-							if !hasLogo {
-								row.Missing.Logo = 1
-							}
-							if !hasTrailer {
-								row.Missing.Trailer = 1
-							}
+func runStudioDiskJobs(ctx context.Context, titles []StudioTitle, jobs []studioDiskJob) {
+	if len(jobs) == 0 {
+		return
+	}
+	workers := 24
+	if len(jobs) < workers {
+		workers = len(jobs)
+	}
+	ch := make(chan studioDiskJob, len(jobs))
+	for _, j := range jobs {
+		ch <- j
+	}
+	close(ch)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for j := range ch {
+				if ctx.Err() != nil {
+					return
+				}
+				row := &titles[j.titleIdx]
+				if j.needProbe {
+					if j.isTV {
+						hasNFO, hasLogo, _, hasTheme := probeDirAssets(row.Dir, "", true)
+						row.HasNFO = hasNFO
+						row.HasLogo = hasLogo
+						row.HasTheme = hasTheme
+						if !hasNFO {
+							row.Missing.NFO = 1
+						}
+						if !row.HasPoster {
+							row.Missing.Poster = 1
+						}
+						if !row.HasFanart {
+							row.Missing.Fanart = 1
+						}
+						if !hasLogo {
+							row.Missing.Logo = 1
+						}
+						if !hasTheme {
+							row.Missing.Theme = 1
+						}
+					} else if j.flat {
+						hasNFO := j.hasDBNFO || fileExists(strings.TrimSuffix(j.videoPath, filepath.Ext(j.videoPath))+".nfo")
+						row.HasNFO = hasNFO
+						if !hasNFO {
+							row.Missing.NFO = 1
+						}
+						if !row.HasPoster {
+							row.Missing.Poster = 1
+						}
+						if !row.HasFanart {
+							row.Missing.Fanart = 1
+						}
+					} else {
+						dirNFO, hasLogo, hasTrailer, _ := probeDirAssets(row.Dir, j.videoPath, false)
+						hasNFO := j.hasDBNFO || dirNFO
+						row.HasNFO = hasNFO
+						row.HasLogo = hasLogo
+						row.HasTrailer = hasTrailer
+						if !hasNFO {
+							row.Missing.NFO = 1
+						}
+						if !row.HasPoster {
+							row.Missing.Poster = 1
+						}
+						if !row.HasFanart {
+							row.Missing.Fanart = 1
+						}
+						if !hasLogo {
+							row.Missing.Logo = 1
+						}
+						if !hasTrailer {
+							row.Missing.Trailer = 1
 						}
 					}
-					if j.readIDs && row.HasNFO {
-						imdb, tmdb, tvdb := media.ReadNFOExternalIDs(j.nfoPath)
+				}
+				if (j.readIDs || j.needYear) && row.HasNFO {
+					year, imdb, tmdb, tvdb := readNFOYearAndIDs(j.nfoPath)
+					if j.needYear && row.Year == 0 && year > 0 {
+						row.Year = year
+					}
+					if j.readIDs {
 						row.IMDbID = imdb
 						row.TMDbID, _ = strconv.Atoi(tmdb)
 						row.TVDbID, _ = strconv.Atoi(tvdb)
@@ -639,35 +837,15 @@ func (s *Service) StudioCatalogFresh(ctx context.Context, fresh bool) (StudioCat
 						}
 					}
 				}
-			}()
-		}
-		wg.Wait()
+			}
+		}()
 	}
-
-	sort.Slice(titles, func(i, j int) bool {
-		return strings.ToLower(titles[i].Title) < strings.ToLower(titles[j].Title)
-	})
-
-	cat := StudioCatalog{
-		Titles:    titles,
-		Libraries: outLibs,
-		TMDb:      hasTMDb,
-		Fanart:    hasFanart,
-		Audited:   audited,
-	}
-	if ctx.Err() == nil {
-		s.studioCacheMu.Lock()
-		s.studioCache = &cat
-		s.studioCacheAt = time.Now()
-		s.studioCacheRev = rev
-		s.studioCacheMu.Unlock()
-	}
-	return cat, nil
+	wg.Wait()
 }
 
-// resolveStudioTitle finds a title by its Studio/Upkeep ID ("m:<id>" or "s:<dir>"),
-// using targeted single-title DB lookups instead of scanning the entire library.
-func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTitle, []media.Item, error) {
+// resolveStudioTitleLite resolves a title from SQLite without scanning disk
+// folders or refreshing upkeep missing counts.
+func (s *Service) resolveStudioTitleLite(ctx context.Context, id string) (*upkeepTitle, []media.Item, error) {
 	s.mu.RLock()
 	cfgLibs := append([]config.Library(nil), s.libs...)
 	s.mu.RUnlock()
@@ -722,12 +900,9 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 		t.tmdb, _ = strconv.Atoi(matched.TMDbID)
 		t.imdb = matched.IMDbID
 		t.nfo = strings.TrimSuffix(matched.Path, filepath.Ext(matched.Path)) + ".nfo"
-		if !fileExists(t.nfo) {
-			if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); !flat && fileExists(movieNFOPath) {
-				t.nfo = movieNFOPath
-			}
+		if matched.NFOPath != "" {
+			t.nfo = matched.NFOPath
 		}
-		s.refreshUpkeepTitle(t, s.loadUnavailable(ctx))
 		return t, []media.Item{matched}, nil
 	}
 	if strings.HasPrefix(id, "s:") {
@@ -775,15 +950,6 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 				} else {
 					t.Year = ParseName(parts[0]).Year
 				}
-				if t.Year == 0 {
-					if nfo, ok := readStudioNFO(t.nfo, showDir, nil); ok {
-						if nfo.Year > 0 {
-							t.Year = nfo.Year
-						} else if y := yearOf(nfo.Premiered); y > 0 {
-							t.Year = y
-						}
-					}
-				}
 			}
 			eps = append(eps, it)
 			t.episodes = append(t.episodes, episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path})
@@ -796,10 +962,25 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 		if t == nil {
 			return nil, nil, os.ErrNotExist
 		}
-		s.refreshUpkeepTitle(t, s.loadUnavailable(ctx))
 		return t, eps, nil
 	}
 	return nil, nil, os.ErrNotExist
+}
+
+// resolveStudioTitle finds a title by its Studio/Upkeep ID ("m:<id>" or "s:<dir>"),
+// using targeted single-title DB lookups instead of scanning the entire library.
+func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTitle, []media.Item, error) {
+	t, items, err := s.resolveStudioTitleLite(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if t.Kind == "movie" && !t.flat && !fileExists(t.nfo) {
+		if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); fileExists(movieNFOPath) {
+			t.nfo = movieNFOPath
+		}
+	}
+	s.refreshUpkeepTitle(t, s.loadUnavailable(ctx))
+	return t, items, nil
 }
 
 // StudioTitleDetail returns full NFO metadata, asset statuses, folder files, and
@@ -809,12 +990,169 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 }
 
 func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs bool) (StudioTitleDetail, error) {
-	t, items, err := s.resolveStudioTitle(ctx, id)
+	t, items, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
 		return StudioTitleDetail{}, err
 	}
-	actorFinder := media.NewActorThumbFinder(s.actorSearchDirs(t.dir)...)
-	nfo, hasNFO := readStudioNFO(t.nfo, t.dir, func(name, _ string) string { return actorFinder.Find(name) })
+
+	// Read title folder ONCE and share it across NFO resolution, asset status,
+	// file listing, and upkeep missing counts (zero redundant SMB stat storms).
+	files := []StudioFile{}
+	dirFiles := map[string]StudioFile{}
+	dirFilesLower := map[string]StudioFile{}
+	dirNameSet := map[string]bool{}
+	dirLowerSet := map[string]bool{}
+	hasActorsDir := false
+	if t.flat {
+		if st, err := os.Stat(t.item.Path); err == nil {
+			sf := StudioFile{
+				Name:    filepath.Base(t.item.Path),
+				RelPath: filepath.Base(t.item.Path),
+				Size:    st.Size(),
+				Kind:    fileKindOf(t.item.Path),
+				MTime:   st.ModTime().Unix(),
+			}
+			files = append(files, sf)
+			dirFiles[sf.Name] = sf
+			dirFilesLower[strings.ToLower(sf.Name)] = sf
+		}
+	} else if entries, err := os.ReadDir(t.dir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if e.IsDir() {
+				if name == ".actors" {
+					hasActorsDir = true
+				}
+				continue
+			}
+			dirNameSet[name] = true
+			dirLowerSet[strings.ToLower(name)] = true
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			sf := StudioFile{
+				Name:    name,
+				RelPath: name,
+				Size:    info.Size(),
+				Kind:    fileKindOf(name),
+				MTime:   info.ModTime().Unix(),
+			}
+			files = append(files, sf)
+			dirFiles[sf.Name] = sf
+			dirFilesLower[strings.ToLower(sf.Name)] = sf
+		}
+		sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i].Name) < strings.ToLower(files[j].Name) })
+		if t.Kind == "movie" && !dirNameSet[filepath.Base(t.nfo)] {
+			if dirNameSet["movie.nfo"] {
+				t.nfo = filepath.Join(t.dir, "movie.nfo")
+			}
+		}
+	}
+
+	// Read title NFO at most ONCE and reuse bytes for both StudioNFO and upkeep.
+	var nfoBytes []byte
+	if t.flat || dirNameSet[filepath.Base(t.nfo)] {
+		if b, rerr := os.ReadFile(t.nfo); rerr == nil {
+			nfoBytes = b
+		}
+	}
+	if t.flat && len(nfoBytes) > 0 {
+		if st, err := os.Stat(t.nfo); err == nil {
+			sf := StudioFile{
+				Name:    filepath.Base(t.nfo),
+				RelPath: filepath.Base(t.nfo),
+				Size:    st.Size(),
+				Kind:    "nfo",
+				MTime:   st.ModTime().Unix(),
+			}
+			files = append(files, sf)
+			dirFiles[sf.Name] = sf
+			dirFilesLower[strings.ToLower(sf.Name)] = sf
+		}
+	}
+
+	// For TV shows, read all unique season/episode folders ONCE in parallel and
+	// reuse the listings for both upkeep counts and the Seasons & Episodes view.
+	seasonDirEntries := map[string]map[string]os.DirEntry{}
+	seasonDirNames := map[string]map[string]bool{}
+	if t.Kind == "tv" {
+		seasonDirNames[filepath.Clean(t.dir)] = dirNameSet
+		var dirsToRead []string
+		seenDir := map[string]bool{filepath.Clean(t.dir): true}
+		addDir := func(d string) {
+			if d == "" {
+				return
+			}
+			c := filepath.Clean(d)
+			if seenDir[c] {
+				return
+			}
+			seenDir[c] = true
+			dirsToRead = append(dirsToRead, c)
+		}
+		for _, sdir := range t.seasonOf {
+			addDir(sdir)
+		}
+		for _, ep := range items {
+			addDir(filepath.Dir(ep.Path))
+		}
+		readOne := func(d string) (map[string]os.DirEntry, map[string]bool) {
+			deMap := map[string]os.DirEntry{}
+			nmMap := map[string]bool{}
+			if entries, err := os.ReadDir(d); err == nil {
+				for _, e := range entries {
+					if !e.IsDir() {
+						deMap[e.Name()] = e
+						nmMap[e.Name()] = true
+					}
+				}
+			}
+			return deMap, nmMap
+		}
+		if len(dirsToRead) == 1 {
+			de, nm := readOne(dirsToRead[0])
+			seasonDirEntries[dirsToRead[0]] = de
+			seasonDirNames[dirsToRead[0]] = nm
+		} else if len(dirsToRead) > 1 {
+			var mu sync.Mutex
+			var wg sync.WaitGroup
+			sem := make(chan struct{}, 8)
+			for _, d := range dirsToRead {
+				wg.Add(1)
+				sem <- struct{}{}
+				go func(dir string) {
+					defer wg.Done()
+					defer func() { <-sem }()
+					de, nm := readOne(dir)
+					mu.Lock()
+					seasonDirEntries[dir] = de
+					seasonDirNames[dir] = nm
+					mu.Unlock()
+				}(d)
+			}
+			wg.Wait()
+		}
+	}
+
+	if !t.flat {
+		s.refreshUpkeepTitleWithSnap(t, s.loadUnavailable(ctx), dirNameSet, dirLowerSet, hasActorsDir, nfoBytes, seasonDirNames)
+	} else {
+		s.refreshUpkeepTitleWithSnap(t, s.loadUnavailable(ctx), nil, nil, false, nfoBytes, nil)
+	}
+
+	var actorDirs []string
+	if shared := s.sharedActorsDir(); shared != "" {
+		actorDirs = append(actorDirs, shared)
+	}
+	if hasActorsDir && t.dir != "" {
+		actorDirs = append(actorDirs, filepath.Join(t.dir, ".actors"))
+	}
+	actorFinder := media.NewActorThumbFinder(actorDirs...)
+	nfo, hasNFO := parseStudioNFO(nfoBytes, t.dir, func(name, _ string) string { return actorFinder.Find(name) })
 	if !hasNFO {
 		nfo = StudioNFO{
 			Title:          t.Title,
@@ -850,60 +1188,6 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 		if nfo.TVDbID == "" && t.tvdb > 0 {
 			nfo.TVDbID = strconv.Itoa(t.tvdb)
 		}
-	}
-
-	// Read title folder once and derive files + asset statuses without dozens of NFS stat calls.
-	files := []StudioFile{}
-	dirFiles := map[string]StudioFile{}
-	dirFilesLower := map[string]StudioFile{}
-	if t.flat {
-		if st, err := os.Stat(t.item.Path); err == nil {
-			sf := StudioFile{
-				Name:    filepath.Base(t.item.Path),
-				RelPath: filepath.Base(t.item.Path),
-				Size:    st.Size(),
-				Kind:    fileKindOf(t.item.Path),
-				MTime:   st.ModTime().Unix(),
-			}
-			files = append(files, sf)
-			dirFiles[sf.Name] = sf
-			dirFilesLower[strings.ToLower(sf.Name)] = sf
-		}
-		if hasNFO {
-			if st, err := os.Stat(t.nfo); err == nil {
-				sf := StudioFile{
-					Name:    filepath.Base(t.nfo),
-					RelPath: filepath.Base(t.nfo),
-					Size:    st.Size(),
-					Kind:    "nfo",
-					MTime:   st.ModTime().Unix(),
-				}
-				files = append(files, sf)
-				dirFiles[sf.Name] = sf
-				dirFilesLower[strings.ToLower(sf.Name)] = sf
-			}
-		}
-	} else if entries, err := os.ReadDir(t.dir); err == nil {
-		for _, e := range entries {
-			if e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-				continue
-			}
-			info, err := e.Info()
-			if err != nil {
-				continue
-			}
-			sf := StudioFile{
-				Name:    e.Name(),
-				RelPath: e.Name(),
-				Size:    info.Size(),
-				Kind:    fileKindOf(e.Name()),
-				MTime:   info.ModTime().Unix(),
-			}
-			files = append(files, sf)
-			dirFiles[sf.Name] = sf
-			dirFilesLower[strings.ToLower(sf.Name)] = sf
-		}
-		sort.Slice(files, func(i, j int) bool { return strings.ToLower(files[i].Name) < strings.ToLower(files[j].Name) })
 	}
 
 	assetFromDir := func(bases ...string) StudioAssetStatus {
@@ -956,21 +1240,29 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 
 	var seasons []StudioSeason
 	if t.Kind == "tv" {
-		seasonDirEntries := map[string]map[string]bool{}
-		getDirNames := func(d string) map[string]bool {
-			if m, ok := seasonDirEntries[d]; ok {
-				return m
+		seasonPosterFromCache := func(sdir string, season int) StudioAssetStatus {
+			var names []string
+			if season == 0 {
+				names = []string{"season-specials-poster"}
+			} else {
+				names = []string{fmt.Sprintf("season%02d-poster", season), fmt.Sprintf("season%d-poster", season)}
 			}
-			m := map[string]bool{}
-			if entries, err := os.ReadDir(d); err == nil {
-				for _, e := range entries {
-					if !e.IsDir() {
-						m[e.Name()] = true
+			if sdir != "" {
+				sEntries := seasonDirEntries[filepath.Clean(sdir)]
+				for _, b := range append([]string{"poster", "folder"}, names...) {
+					for _, e := range imageExts {
+						if de, ok := sEntries[b+e]; ok {
+							st := StudioAssetStatus{Present: true, File: b + e}
+							if info, ierr := de.Info(); ierr == nil {
+								st.Size = info.Size()
+								st.MTime = info.ModTime().Unix()
+							}
+							return st
+						}
 					}
 				}
 			}
-			seasonDirEntries[d] = m
-			return m
+			return assetFromDir(names...)
 		}
 		hasImageIn := func(names map[string]bool, bases ...string) bool {
 			for _, b := range bases {
@@ -991,7 +1283,7 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 				if sdir != "" {
 					folder, _ = filepath.Rel(t.dir, sdir)
 				}
-				posterSt := seasonPosterStatus(t.dir, sdir, ep.SeasonNumber)
+				posterSt := seasonPosterFromCache(sdir, ep.SeasonNumber)
 				sec = &StudioSeason{
 					Number:    ep.SeasonNumber,
 					Folder:    filepath.ToSlash(folder),
@@ -1003,8 +1295,8 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 			}
 			rel, _ := filepath.Rel(t.dir, ep.Path)
 			epStem := stem(ep.Path)
-			epDir := filepath.Dir(ep.Path)
-			epNames := getDirNames(epDir)
+			epDir := filepath.Clean(filepath.Dir(ep.Path))
+			epNames := seasonDirNames[epDir]
 			epNFO := nfoFor(ep.Path)
 			hasEpNFO := epNames[filepath.Base(epNFO)]
 			epTitle := ep.EpisodeTitle
@@ -1040,15 +1332,23 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 		relDir = filepath.Base(t.item.Path)
 	}
 	var totalSize int64
+	var maxMTime int64
 	for _, it := range items {
 		totalSize += it.SizeBytes
+		if it.MTimeUnix > maxMTime {
+			maxMTime = it.MTimeUnix
+		}
+	}
+	summaryTitle := t.Title
+	if strings.TrimSpace(nfo.Title) != "" {
+		summaryTitle = strings.TrimSpace(nfo.Title)
 	}
 	titleSummary := StudioTitle{
 		ID:             t.ID,
 		Kind:           t.Kind,
 		LibraryID:      t.lib.ID,
 		ItemID:         t.item.ID,
-		Title:          t.Title,
+		Title:          summaryTitle,
 		SortTitle:      nfo.SortTitle,
 		OriginalTitle:  nfo.OriginalTitle,
 		Year:           t.Year,
@@ -1073,13 +1373,17 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 		HasPoster:      assets["poster"].Present,
 		HasFanart:      assets["fanart"].Present,
 		HasLogo:        assets["logo"].Present,
+		HasTrailer:     assets["trailer"].Present,
 		HasTheme:       assets["theme"].Present,
 		MissingActors:  t.Missing.Actors,
 		MissingSeasons: t.Missing.Seasons,
 		MissingStills:  t.Missing.Stills,
+		Missing:        t.Missing,
+		Unavailable:    t.Unavailable,
 		Unmatched:      t.Unmatched,
 		PosterV:        assets["poster"].MTime,
 		BackdropV:      assets["fanart"].MTime,
+		MTime:          maxMTime,
 	}
 
 	return StudioTitleDetail{
@@ -1112,7 +1416,7 @@ func seasonPosterStatus(showDir, seasonDir string, season int) StudioAssetStatus
 
 // StudioSeasonPosterPath finds the on-disk poster file for a TV show's season.
 func (s *Service) StudioSeasonPosterPath(ctx context.Context, id string, season int) (string, error) {
-	t, _, err := s.resolveStudioTitle(ctx, id)
+	t, _, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -1124,20 +1428,22 @@ func (s *Service) StudioSeasonPosterPath(ctx context.Context, id string, season 
 		names = []string{fmt.Sprintf("season%02d-poster", season), fmt.Sprintf("season%d-poster", season)}
 	}
 	if sdir != "" {
-		for _, b := range append([]string{"poster", "folder"}, names...) {
-			for _, e := range imageExts {
-				p := filepath.Join(sdir, b+e)
-				if fileExists(p) {
-					return p, nil
+		if files, _, _ := readDirNameSet(sdir); files != nil {
+			for _, b := range append([]string{"poster", "folder"}, names...) {
+				for _, e := range imageExts {
+					if files[b+e] {
+						return filepath.Join(sdir, b+e), nil
+					}
 				}
 			}
 		}
 	}
-	for _, b := range names {
-		for _, e := range imageExts {
-			p := filepath.Join(t.dir, b+e)
-			if fileExists(p) {
-				return p, nil
+	if files, _, _ := readDirNameSet(t.dir); files != nil {
+		for _, b := range names {
+			for _, e := range imageExts {
+				if files[b+e] {
+					return filepath.Join(t.dir, b+e), nil
+				}
 			}
 		}
 	}
@@ -1147,9 +1453,14 @@ func (s *Service) StudioSeasonPosterPath(ctx context.Context, id string, season 
 // StudioSaveNFO patches (or creates) a title's NFO file surgically, validates
 // XML, refreshes upkeep state, and triggers a scoped library rescan.
 func (s *Service) StudioSaveNFO(ctx context.Context, id string, in StudioNFO) (StudioTitleDetail, error) {
-	t, _, err := s.resolveStudioTitle(ctx, id)
+	t, _, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
 		return StudioTitleDetail{}, err
+	}
+	if t.Kind == "movie" && !t.flat && !fileExists(t.nfo) {
+		if movieNFOPath := filepath.Join(t.dir, "movie.nfo"); fileExists(movieNFOPath) {
+			t.nfo = movieNFOPath
+		}
 	}
 	existing := ""
 	if b, err := os.ReadFile(t.nfo); err == nil {
@@ -1164,12 +1475,15 @@ func (s *Service) StudioSaveNFO(ctx context.Context, id string, in StudioNFO) (S
 	}
 	s.clearUnavailable(ctx, t.ID, "")
 	s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
-	s.refreshSingleUpkeepTitle(ctx, t.ID)
-	return s.StudioTitleDetail(ctx, id)
+	s.refreshSingleUpkeepTitleKeepCache(ctx, t.ID)
+	det, err := s.StudioTitleDetail(ctx, id)
+	if err == nil {
+		s.patchStudioCacheTitle(det.Title)
+	}
+	return det, err
 }
 
-func (s *Service) refreshSingleUpkeepTitle(ctx context.Context, id string) {
-	s.InvalidateStudioCatalog()
+func (s *Service) refreshSingleUpkeepTitleKeepCache(ctx context.Context, id string) {
 	s.upkeep.mu.Lock()
 	existing := s.upkeep.titles[id]
 	s.upkeep.mu.Unlock()
@@ -1178,6 +1492,11 @@ func (s *Service) refreshSingleUpkeepTitle(ctx context.Context, id string) {
 	} else {
 		s.revision.Add(1)
 	}
+}
+
+func (s *Service) refreshSingleUpkeepTitle(ctx context.Context, id string) {
+	s.InvalidateStudioCatalog()
+	s.refreshSingleUpkeepTitleKeepCache(ctx, id)
 }
 
 // StartBatchRescrape re-scrapes a batch of titles in the background as a
@@ -1215,7 +1534,7 @@ func (s *Service) StartBatchRescrape(ids, sections []string) error {
 				return
 			}
 			label := id
-			if t, _, rerr := s.resolveStudioTitle(ctx, id); rerr == nil && t != nil && t.Title != "" {
+			if t, _, rerr := s.resolveStudioTitleLite(ctx, id); rerr == nil && t != nil && t.Title != "" {
 				label = t.Title
 			}
 			s.bump(func(t *UpkeepTask) {
@@ -1435,8 +1754,12 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 
 	s.clearUnavailable(ctx, t.ID, "")
 	s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
-	s.refreshSingleUpkeepTitle(ctx, t.ID)
-	return s.studioTitleDetail(ctx, id, sec["episodes"])
+	s.refreshSingleUpkeepTitleKeepCache(ctx, t.ID)
+	det, err := s.studioTitleDetail(ctx, id, sec["episodes"])
+	if err == nil {
+		s.patchStudioCacheTitle(det.Title)
+	}
+	return det, err
 }
 
 func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdbID, tvdbID int, preferTVDb bool, showTitle string) error {
@@ -1832,7 +2155,7 @@ func allowedArtworkURL(raw string) (string, error) {
 // StudioApplyArtwork downloads the selected artwork URL and atomically replaces
 // the canonical image file on disk, then triggers a scoped library rescan.
 func (s *Service) StudioApplyArtwork(ctx context.Context, id, kind string, season int, rawURL string) (StudioAssetStatus, error) {
-	t, _, err := s.resolveStudioTitle(ctx, id)
+	t, _, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
 		return StudioAssetStatus{}, err
 	}

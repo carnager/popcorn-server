@@ -32,7 +32,7 @@ type StudioDeleteResult struct {
 // (when on the same filesystem), falling back to a same-mount .popcorn-trash
 // directory on NAS/external mounts, or permanently erasing it when permanent is true.
 func (s *Service) StudioDeleteTitle(ctx context.Context, id string, permanent bool) (StudioDeleteResult, error) {
-	t, items, err := s.resolveStudioTitle(ctx, id)
+	t, items, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
 		return StudioDeleteResult{}, err
 	}

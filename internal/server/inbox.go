@@ -67,6 +67,7 @@ func (a *App) startOrganizer() {
 		},
 	})
 	a.organizer.Start(a.ctx)
+	a.organizer.WarmStudioCatalog()
 }
 
 func (a *App) requireInbox(w http.ResponseWriter, r *http.Request) bool {

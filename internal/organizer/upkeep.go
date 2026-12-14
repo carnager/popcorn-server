@@ -360,50 +360,144 @@ func fileExists(p string) bool {
 	return err == nil
 }
 
-// nfoActors reads the cast of an NFO's first document.
-func nfoActors(path string) []actorRef {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
+// nfoSummaryFromBytes parses external IDs, year/premiered, and up to 30 cast
+// entries from an NFO document in a single XML pass.
+func nfoSummaryFromBytes(data []byte) (year int, imdb, tmdb, tvdb string, actors []actorRef) {
+	if len(data) == 0 {
+		return 0, "", "", "", nil
 	}
-	defer f.Close()
-	dec := xml.NewDecoder(f)
-	var out []actorRef
+	dec := xml.NewDecoder(strings.NewReader(string(data)))
 	depth := 0
+	var premiered, fallbackID string
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return out
+			break
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
 			depth++
-			if depth == 2 && t.Name.Local == "actor" {
+			if depth != 2 {
+				continue
+			}
+			switch strings.ToLower(t.Name.Local) {
+			case "year":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil {
+					if y, _ := strconv.Atoi(strings.TrimSpace(v)); y > 1800 && y < 2200 {
+						year = y
+					}
+				}
+				depth--
+			case "premiered", "aired", "releasedate":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && premiered == "" {
+					premiered = strings.TrimSpace(v)
+				}
+				depth--
+			case "imdbid", "imdb_id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && imdb == "" {
+					imdb = strings.TrimSpace(v)
+				}
+				depth--
+			case "tmdbid", "tmdb_id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && tmdb == "" {
+					tmdb = strings.TrimSpace(v)
+				}
+				depth--
+			case "tvdbid", "tvdb_id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && tvdb == "" {
+					tvdb = strings.TrimSpace(v)
+				}
+				depth--
+			case "id":
+				var v string
+				if dec.DecodeElement(&v, &t) == nil && fallbackID == "" {
+					fallbackID = strings.TrimSpace(v)
+				}
+				depth--
+			case "uniqueid":
+				var typ string
+				for _, a := range t.Attr {
+					if strings.EqualFold(a.Name.Local, "type") {
+						typ = strings.ToLower(strings.TrimSpace(a.Value))
+					}
+				}
+				var v string
+				if dec.DecodeElement(&v, &t) == nil {
+					v = strings.TrimSpace(v)
+					switch typ {
+					case "imdb":
+						if imdb == "" {
+							imdb = v
+						}
+					case "tmdb", "themoviedb":
+						if tmdb == "" {
+							tmdb = v
+						}
+					case "tvdb", "thetvdb":
+						if tvdb == "" {
+							tvdb = v
+						}
+					}
+				}
+				depth--
+			case "actor":
 				var a struct {
 					Name  string `xml:"name"`
 					Thumb string `xml:"thumb"`
 				}
 				if dec.DecodeElement(&a, &t) == nil {
-					out = append(out, actorRef{strings.TrimSpace(a.Name), strings.TrimSpace(a.Thumb)})
+					actors = append(actors, actorRef{strings.TrimSpace(a.Name), strings.TrimSpace(a.Thumb)})
 				}
 				depth--
 			}
 		case xml.EndElement:
 			depth--
 			if depth == 0 {
-				return out
+				goto done
 			}
 		}
 	}
+done:
+	if year == 0 && premiered != "" {
+		year = yearOf(premiered)
+	}
+	if imdb == "" && strings.HasPrefix(strings.ToLower(fallbackID), "tt") {
+		imdb = fallbackID
+	}
+	return year, imdb, tmdb, tvdb, actors
 }
 
-func (s *Service) missingActors(path, dir string) []actorRef {
+func nfoActors(path string) []actorRef {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	_, _, _, _, actors := nfoSummaryFromBytes(data)
+	return actors
+}
+
+func (s *Service) missingActorsFrom(actors []actorRef, dir string, hasLocalActorsDir bool) []actorRef {
+	if len(actors) == 0 {
+		return nil
+	}
+	var dirs []string
+	if shared := s.sharedActorsDir(); shared != "" {
+		dirs = append(dirs, shared)
+	}
+	if hasLocalActorsDir && dir != "" {
+		dirs = append(dirs, filepath.Join(dir, ".actors"))
+	}
+	finder := media.NewActorThumbFinder(dirs...)
 	var out []actorRef
 	seen := map[string]bool{}
-	dirs := s.actorSearchDirs(dir)
 	const maxAuditActors = 30
 	checked := 0
-	for _, a := range nfoActors(path) {
+	for _, a := range actors {
 		key := strings.ToLower(a.name)
 		if a.name == "" || seen[key] || media.ActorImageFile(a.name) == "" {
 			continue
@@ -413,11 +507,64 @@ func (s *Service) missingActors(path, dir string) []actorRef {
 		if checked > maxAuditActors {
 			break
 		}
-		if media.FindActorThumb(a.name, dirs...) == "" {
+		if finder.Find(a.name) == "" {
 			out = append(out, a)
 		}
 	}
 	return out
+}
+
+func readDirNameSet(dir string) (files map[string]bool, lower map[string]bool, hasActorsDir bool) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, false
+	}
+	files = make(map[string]bool, len(entries))
+	lower = make(map[string]bool, len(entries))
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() {
+			if name == ".actors" {
+				hasActorsDir = true
+			}
+			continue
+		}
+		files[name] = true
+		lower[strings.ToLower(name)] = true
+	}
+	return files, lower, hasActorsDir
+}
+
+func anyImageInSet(files map[string]bool, bases ...string) bool {
+	for _, b := range bases {
+		for _, e := range imageExts {
+			if files[b+e] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasTrailerInSet(lower map[string]bool, videoPath string) bool {
+	base := ""
+	if videoPath != "" {
+		base = strings.ToLower(stem(videoPath))
+	}
+	for _, ext := range trailerExts {
+		if lower["trailer"+ext] || lower["movie-trailer"+ext] {
+			return true
+		}
+		if base != "" && (lower[base+"-trailer"+ext] || lower[base+".trailer"+ext]) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasSeasonArtInSets(showFiles, seasonFiles map[string]bool, season int) bool {
+	name := seasonPosterName(season)
+	return seasonFiles[name] || showFiles[name] || seasonFiles["poster.jpg"]
 }
 
 // actorImageURL accepts the image hosts NFOs really point at, and asks TMDb
@@ -838,10 +985,48 @@ func applyUnavailable(t *upkeepTitle, unavail map[string]bool) {
 }
 
 func (s *Service) refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
+	s.refreshUpkeepTitleWithSnap(t, unavail, nil, nil, false, nil, nil)
+}
+
+// refreshUpkeepTitleWithSnap updates missing/unavailable asset counts using a
+// single os.ReadDir per folder and a single os.ReadFile of the title NFO,
+// avoiding dozens-to-thousands of sequential os.Stat round-trips over SMB/NFS.
+func (s *Service) refreshUpkeepTitleWithSnap(
+	t *upkeepTitle,
+	unavail map[string]bool,
+	dirFiles map[string]bool,
+	dirLower map[string]bool,
+	hasActorsDir bool,
+	nfoData []byte,
+	seasonDirFiles map[string]map[string]bool,
+) {
 	t.Missing = MissingCounts{}
 	t.Unavailable = MissingCounts{}
-	if fileExists(t.nfo) && (t.tmdb == 0 || t.imdb == "" || (t.Kind == "tv" && t.tvdb == 0)) {
-		imdb, tmdb, tvdb := media.ReadNFOExternalIDs(t.nfo)
+
+	if !t.flat && dirFiles == nil {
+		dirFiles, dirLower, hasActorsDir = readDirNameSet(t.dir)
+	}
+	hasNFO := false
+	if t.flat {
+		if len(nfoData) > 0 {
+			hasNFO = true
+		} else {
+			hasNFO = fileExists(t.nfo)
+		}
+	} else {
+		hasNFO = dirFiles[filepath.Base(t.nfo)]
+	}
+
+	var actors []actorRef
+	if hasNFO {
+		if nfoData == nil {
+			nfoData, _ = os.ReadFile(t.nfo)
+		}
+		year, imdb, tmdb, tvdb, parsedActors := nfoSummaryFromBytes(nfoData)
+		actors = parsedActors
+		if t.Year == 0 && year > 0 {
+			t.Year = year
+		}
 		if t.imdb == "" && imdb != "" {
 			t.imdb = imdb
 		}
@@ -857,8 +1042,9 @@ func (s *Service) refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 		}
 	}
 	t.Unmatched = t.tmdb == 0 && t.imdb == "" && t.tvdb == 0
+
 	if t.Kind == "movie" {
-		if !fileExists(t.nfo) {
+		if !hasNFO {
 			t.Missing.NFO = 1
 		}
 		stemName := stem(t.item.Path)
@@ -873,44 +1059,96 @@ func (s *Service) refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 			applyUnavailable(t, unavail)
 			return
 		}
-		if !anyImage(t.dir, "poster", "folder", "cover", stemName+"-poster", stemName) {
+		if !anyImageInSet(dirFiles, "poster", "folder", "cover", stemName+"-poster", stemName) {
 			t.Missing.Poster = 1
 		}
-		if !anyImage(t.dir, "fanart", "backdrop", stemName+"-fanart") {
+		if !anyImageInSet(dirFiles, "fanart", "backdrop", stemName+"-fanart") {
 			t.Missing.Fanart = 1
 		}
-		if media.ClearLogoArtworkPath("", t.item) == "" {
+		if !anyImageInSet(dirFiles, "clearlogoart", "clearlogo", "logo", "clearart") {
 			t.Missing.Logo = 1
 		}
-		if s.trailersEnabled() && findTrailerPath(t.dir, t.item.Path) == "" {
+		if s.trailersEnabled() && !hasTrailerInSet(dirLower, t.item.Path) {
 			t.Missing.Trailer = 1
 		}
-		t.actors = s.missingActors(t.nfo, t.dir)
+		t.actors = s.missingActorsFrom(actors, t.dir, hasActorsDir)
 		t.Missing.Actors = len(t.actors)
 		applyUnavailable(t, unavail)
 		return
 	}
-	t.missingShowNFO = !fileExists(t.nfo)
+
+	t.missingShowNFO = !hasNFO
 	if t.missingShowNFO {
 		t.Missing.NFO++
 	}
-	if !anyImage(t.dir, "poster", "folder", "cover") {
+	if !anyImageInSet(dirFiles, "poster", "folder", "cover") {
 		t.Missing.Poster = 1
 	}
-	if !anyImage(t.dir, "fanart", "backdrop") {
+	if !anyImageInSet(dirFiles, "fanart", "backdrop") {
 		t.Missing.Fanart = 1
 	}
-	if !anyImage(t.dir, "clearlogoart", "clearlogo", "logo", "clearart") {
+	if !anyImageInSet(dirFiles, "clearlogoart", "clearlogo", "logo", "clearart") {
 		t.Missing.Logo = 1
 	}
-	if s.themesEnabled() && !fileExists(filepath.Join(t.dir, "theme.mp3")) {
+	if s.themesEnabled() && !dirFiles["theme.mp3"] {
 		t.Missing.Theme = 1
 	}
-	t.actors = s.missingActors(t.nfo, t.dir)
+	t.actors = s.missingActorsFrom(actors, t.dir, hasActorsDir)
 	t.Missing.Actors = len(t.actors)
+
+	// Read all unique season/episode folders once (in parallel when there are multiple)
+	// instead of stat'ing each episode's thumb and NFO individually.
+	if seasonDirFiles == nil {
+		seasonDirFiles = map[string]map[string]bool{}
+	}
+	if dirFiles != nil {
+		seasonDirFiles[filepath.Clean(t.dir)] = dirFiles
+	}
+	var toRead []string
+	queued := map[string]bool{}
+	queueDir := func(d string) {
+		if d == "" {
+			return
+		}
+		c := filepath.Clean(d)
+		if _, ok := seasonDirFiles[c]; ok || queued[c] {
+			return
+		}
+		queued[c] = true
+		toRead = append(toRead, c)
+	}
+	for _, sdir := range t.seasonOf {
+		queueDir(sdir)
+	}
+	for _, ep := range t.episodes {
+		queueDir(filepath.Dir(ep.video))
+	}
+	if len(toRead) == 1 {
+		f, _, _ := readDirNameSet(toRead[0])
+		seasonDirFiles[toRead[0]] = f
+	} else if len(toRead) > 1 {
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 8)
+		for _, d := range toRead {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(dir string) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				f, _, _ := readDirNameSet(dir)
+				mu.Lock()
+				seasonDirFiles[dir] = f
+				mu.Unlock()
+			}(d)
+		}
+		wg.Wait()
+	}
+
 	t.seasons = nil
 	for season, seasonDir := range t.seasonOf {
-		if !hasSeasonArt(t.dir, seasonDir, season) {
+		sfiles := seasonDirFiles[filepath.Clean(seasonDir)]
+		if !hasSeasonArtInSets(dirFiles, sfiles, season) {
 			t.seasons = append(t.seasons, season)
 			t.Missing.Seasons++
 		}
@@ -919,12 +1157,13 @@ func (s *Service) refreshUpkeepTitle(t *upkeepTitle, unavail map[string]bool) {
 	t.stills = nil
 	t.missingEpNFOs = nil
 	for _, ep := range t.episodes {
-		seasonDir := filepath.Dir(ep.video)
-		if !anyImage(seasonDir, stem(ep.video)+"-thumb", stem(ep.video)) {
+		sfiles := seasonDirFiles[filepath.Clean(filepath.Dir(ep.video))]
+		epStem := stem(ep.video)
+		if !anyImageInSet(sfiles, epStem+"-thumb", epStem) {
 			t.stills = append(t.stills, ep)
 			t.Missing.Stills++
 		}
-		if (ep.season > 0 || ep.episode > 0) && !fileExists(nfoFor(ep.video)) {
+		if (ep.season > 0 || ep.episode > 0) && !sfiles[filepath.Base(nfoFor(ep.video))] {
 			t.missingEpNFOs = append(t.missingEpNFOs, ep)
 			t.Missing.NFO++
 		}
