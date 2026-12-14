@@ -34,6 +34,8 @@ type Options struct {
 }
 
 type App struct {
+	ratingsWork       sync.Map
+	ratingsSlots      chan struct{}
 	thumbLocks        [32]sync.Mutex
 	wantedRefresh     atomic.Bool
 	cfgMu             sync.RWMutex
@@ -104,22 +106,23 @@ type loginAttempt struct {
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
-		baseCfg:     opts.Config.Clone(),
-		cfg:         opts.Config.Clone(),
-		log:         opts.Log,
-		logLevelVar: opts.LogLevelVar,
-		store:       opts.Store,
-		auth:        opts.Auth,
-		ctx:         ctx,
-		cancel:      cancel,
-		hlsSessions: map[string]*hlsSession{},
-		plans:       map[string]PlaybackPlan{},
-		failHints:   map[string]time.Time{},
-		loginFails:  map[string]loginAttempt{},
-		cache:       responseCache{entries: map[string]cachedResponse{}},
-		history:     map[int64]historyCacheEntry{},
-		similar:     map[int64]similarCacheEntry{},
-		similarWork: map[int64]bool{},
+		ratingsSlots: make(chan struct{}, 3),
+		baseCfg:      opts.Config.Clone(),
+		cfg:          opts.Config.Clone(),
+		log:          opts.Log,
+		logLevelVar:  opts.LogLevelVar,
+		store:        opts.Store,
+		auth:         opts.Auth,
+		ctx:          ctx,
+		cancel:       cancel,
+		hlsSessions:  map[string]*hlsSession{},
+		plans:        map[string]PlaybackPlan{},
+		failHints:    map[string]time.Time{},
+		loginFails:   map[string]loginAttempt{},
+		cache:        responseCache{entries: map[string]cachedResponse{}},
+		history:      map[int64]historyCacheEntry{},
+		similar:      map[int64]similarCacheEntry{},
+		similarWork:  map[int64]bool{},
 
 		scopedPending: map[string]map[string]bool{},
 		scopedRunning: map[string]bool{},
@@ -995,57 +998,21 @@ func (a *App) actorsForResponse(actors []media.Actor) []media.Actor {
 }
 
 func (a *App) actorsForItemResponse(item media.Item, actors []media.Actor) []media.Actor {
-	if len(actors) == 0 {
-		return []media.Actor{}
-	}
-	lib := config.Library{ID: item.LibraryID, Type: "movies", Path: a.libraryRoot(item.LibraryID)}
-	if item.Kind == "episode" {
-		lib.Type = "tv"
-	}
-	itemDirs := media.ActorDirsForItem(lib, item.Path)
-	sharedDir := a.actorsDir()
-	if sharedDir != "" {
-		itemDirs = append([]string{sharedDir}, itemDirs...)
-	}
-	finder := media.NewActorThumbFinder(itemDirs...)
-	itemIDStr := strconv.FormatInt(item.ID, 10)
-	out := make([]media.Actor, len(actors))
-	for i, actor := range actors {
-		if thumb := finder.Find(actor.Name); thumb != "" {
-			actor.Thumb = a.actorImageURL(actor.Name, thumb, map[string]string{
-				"itemId": itemIDStr,
-			})
-		} else {
-			actor = a.actorForResponseNoDisk(actor)
-		}
-		out[i] = actor
-	}
-	return out
+	return a.indexedActors(actors, url.Values{"itemId": {strconv.FormatInt(item.ID, 10)}})
 }
 
-func (a *App) actorsForShowResponse(ctx context.Context, libraryID, showTitle string, actors []media.Actor) []media.Actor {
-	if len(actors) == 0 {
-		return []media.Actor{}
-	}
-	sample, err := a.store.ShowSampleItem(ctx, libraryID, showTitle)
-	if err != nil {
-		return a.actorsForResponse(actors)
-	}
-	root := a.libraryRoot(sample.LibraryID)
-	showDirs := media.ActorDirsForShow(root, sample.Path)
-	if sharedDir := a.actorsDir(); sharedDir != "" {
-		showDirs = append([]string{sharedDir}, showDirs...)
-	}
-	finder := media.NewActorThumbFinder(showDirs...)
+func (a *App) actorsForShowResponse(_ context.Context, libraryID, showTitle string, actors []media.Actor) []media.Actor {
+	return a.indexedActors(actors, url.Values{"libraryId": {libraryID}, "showTitle": {showTitle}})
+}
+
+// The scanner already indexed local actor paths. Resolve the actual file
+// only when the client asks for the image, never while building a cast list.
+func (a *App) indexedActors(actors []media.Actor, values url.Values) []media.Actor {
 	out := make([]media.Actor, len(actors))
 	for i, actor := range actors {
-		if thumb := finder.Find(actor.Name); thumb != "" {
-			actor.Thumb = a.actorImageURL(actor.Name, thumb, map[string]string{
-				"libraryId": libraryID,
-				"showTitle": showTitle,
-			})
-		} else {
-			actor = a.actorForResponseNoDisk(actor)
+		if a.localActorThumbPath(actor.Thumb) != "" || actor.Thumb == "" && a.actorsDir() != "" {
+			values.Set("name", actor.Name)
+			actor.Thumb = "/api/actors/image?" + values.Encode()
 		}
 		out[i] = actor
 	}

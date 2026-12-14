@@ -40,12 +40,36 @@ func (a *App) itemRatings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ratings, err := a.ratingsForItem(r.Context(), item)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+	ctx := r.Context()
+	out, found := a.cachedRatings(ctx, item.ID)
+	out.ItemID = item.ID
+	out.LocalRating = item.Rating
+	out.IMDbID = firstNonEmpty(item.IMDbID, out.IMDbID)
+	out.TMDbID = firstNonEmpty(item.TMDbID, out.TMDbID)
+	out.TMDbConfigured = a.tmdbConfigured()
+	out.OMDbConfigured = strings.TrimSpace(a.config().OMDbAPIKey) != ""
+	a.fillIndexedRatings(ctx, item, &out)
+	if (!found || ratingsCacheExpired(out.FetchedAt)) && (out.TMDbConfigured || out.OMDbConfigured) {
+		a.scheduleRatings(item)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (a *App) scheduleRatings(item media.Item) {
+	if _, busy := a.ratingsWork.LoadOrStore(item.ID, true); busy {
 		return
 	}
-	writeJSON(w, http.StatusOK, ratings)
+	select {
+	case a.ratingsSlots <- struct{}{}:
+		go func() {
+			defer func() { <-a.ratingsSlots; a.ratingsWork.Delete(item.ID) }()
+			ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+			defer cancel()
+			_, _ = a.ratingsForItem(ctx, item)
+		}()
+	default:
+		a.ratingsWork.Delete(item.ID)
+	}
 }
 
 func (a *App) ratingsForItem(ctx context.Context, item media.Item) (externalRatings, error) {
@@ -57,51 +81,9 @@ func (a *App) ratingsForItem(ctx context.Context, item media.Item) (externalRati
 		TMDbConfigured: a.tmdbConfigured(),
 		OMDbConfigured: strings.TrimSpace(a.config().OMDbAPIKey) != "",
 	}
-	a.fillRatingsFromNFO(ctx, item, &out)
+	a.fillIndexedRatings(ctx, item, &out)
 	if cached, ok := a.cachedRatings(ctx, item.ID); ok && !ratingsCacheExpired(cached.FetchedAt) {
-		updated := false
-		if out.IMDbRating > 0 && cached.IMDbRating == 0 {
-			cached.IMDbRating = out.IMDbRating
-			updated = true
-		}
-		if out.RottenTomatoesRating > 0 && cached.RottenTomatoesRating == 0 {
-			cached.RottenTomatoesRating = out.RottenTomatoesRating
-			updated = true
-		}
-		if out.TMDbRating > 0 && cached.TMDbRating == 0 {
-			cached.TMDbRating = out.TMDbRating
-			updated = true
-		}
-		if out.MetacriticRating > 0 && cached.MetacriticRating == 0 {
-			cached.MetacriticRating = out.MetacriticRating
-			updated = true
-		}
-		if cached.IMDbID == "" {
-			cached.IMDbID = out.IMDbID
-			updated = true
-		}
-		if cached.TMDbID == "" {
-			cached.TMDbID = out.TMDbID
-			updated = true
-		}
-		if out.TMDbConfigured {
-			before := cached
-			a.fillFromTMDb(ctx, item, &cached)
-			if cached != before {
-				updated = true
-			}
-		}
-		if out.OMDbConfigured && cached.IMDbID != "" && (cached.IMDbRating == 0 || cached.RottenTomatoesRating == 0 || cached.MetacriticRating == 0) {
-			before := cached
-			a.fillRatingsFromOMDb(ctx, cached.IMDbID, &cached)
-			if cached != before {
-				updated = true
-			}
-		}
-		if updated {
-			cached.FetchedAt = time.Now().UTC().Format(time.RFC3339)
-			_ = a.saveRatingsCache(ctx, cached)
-		}
+		a.fillIndexedRatings(ctx, item, &cached)
 		cached.LocalRating = item.Rating
 		cached.TMDbConfigured = out.TMDbConfigured
 		cached.OMDbConfigured = out.OMDbConfigured
@@ -118,7 +100,7 @@ func (a *App) ratingsForItem(ctx context.Context, item media.Item) (externalRati
 	return out, nil
 }
 
-func (a *App) fillRatingsFromNFO(ctx context.Context, item media.Item, ratings *externalRatings) {
+func (a *App) fillIndexedRatings(ctx context.Context, item media.Item, ratings *externalRatings) {
 	sourceRatings, _ := a.store.SourceRatings(ctx, item.ID)
 	if sourceRatings.IMDb > 0 {
 		ratings.IMDbRating = sourceRatings.IMDb

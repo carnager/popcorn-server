@@ -84,12 +84,12 @@ type traktLiveEntry struct {
 // the import matchers for movies and episodes, plus external IDs and localized/
 // original titles from StudioCatalog (tvshow.nfo / movie NFOs).
 type traktLiveScope struct {
-	index       traktImportIndex
-	shows       map[string]bool
-	showTMDb    map[int]bool
-	showIMDb    map[string]bool
-	showTVDb    map[int]bool
-	movieTMDb   map[int]int64
+	index           traktImportIndex
+	shows           map[string]bool
+	showTMDb        map[int]bool
+	showIMDb        map[string]bool
+	showTVDb        map[int]bool
+	movieTMDb       map[int]int64
 	movieIMDb       map[string]int64
 	showTitleByTMDb map[int]string
 	showTMDbByTitle map[string]map[int]bool
@@ -220,14 +220,7 @@ func (a *App) fastOwnershipScope(ctx context.Context) *cachedOwnershipScope {
 			showSeasonsByTMDb[tid][ss.SeasonNumber] = true
 		}
 	}
-	for _, sh := range own.Shows {
-		if k := strings.ToLower(strings.TrimSpace(sh.ShowTitle)); k != "" {
-			scope.shows[k] = true
-		}
-		if orig := strings.ToLower(strings.TrimSpace(sh.OriginalTitle)); orig != "" {
-			scope.shows[orig] = true
-		}
-	}
+	scope.addStoredShows(own.Shows)
 
 	if a.organizer != nil {
 		if cat, rev, ok := a.organizer.StudioCatalogCached(); ok {
@@ -342,52 +335,38 @@ func (a *App) buildTraktLiveScopeDBOnly(ctx context.Context, items []media.Item)
 
 func (a *App) buildTraktLiveScope(ctx context.Context, items []media.Item) traktLiveScope {
 	scope := a.buildTraktLiveScopeDBOnly(ctx, items)
-	if a.organizer != nil {
-		if cat, err := a.organizer.StudioCatalog(ctx); err == nil {
-			for _, t := range cat.Titles {
-				if t.Kind == "tv" {
-					if t.TMDbID > 0 {
-						scope.showTMDb[t.TMDbID] = true
-						if scope.showTitleByTMDb[t.TMDbID] == "" {
-							scope.showTitleByTMDb[t.TMDbID] = t.Title
-						}
-					}
-					if imdb := strings.ToLower(strings.TrimSpace(t.IMDbID)); imdb != "" {
-						scope.showIMDb[imdb] = true
-					}
-					if t.TVDbID > 0 {
-						scope.showTVDb[t.TVDbID] = true
-					}
-					if k := strings.ToLower(strings.TrimSpace(t.Title)); k != "" {
-						scope.shows[k] = true
-						if t.TMDbID > 0 {
-							if scope.showTMDbByTitle[k] == nil {
-								scope.showTMDbByTitle[k] = map[int]bool{}
-							}
-							scope.showTMDbByTitle[k][t.TMDbID] = true
-						}
-					}
-					if k := strings.ToLower(strings.TrimSpace(t.OriginalTitle)); k != "" {
-						scope.shows[k] = true
-						if t.TMDbID > 0 {
-							if scope.showTMDbByTitle[k] == nil {
-								scope.showTMDbByTitle[k] = map[int]bool{}
-							}
-							scope.showTMDbByTitle[k][t.TMDbID] = true
-						}
-					}
-				} else if t.Kind == "movie" {
-					if t.TMDbID > 0 {
-						scope.movieTMDb[t.TMDbID] = t.ItemID
-					}
-					if imdb := strings.ToLower(strings.TrimSpace(t.IMDbID)); imdb != "" {
-						scope.movieIMDb[imdb] = t.ItemID
-					}
+	shows, _ := a.store.OwnershipShows(ctx)
+	scope.addStoredShows(shows)
+	return scope
+}
+
+func (s traktLiveScope) addStoredShows(shows []media.OwnershipShow) {
+	for _, sh := range shows {
+		tid, _ := strconv.Atoi(sh.TMDbID)
+		if tid > 0 {
+			s.showTMDb[tid] = true
+			s.showTitleByTMDb[tid] = sh.ShowTitle
+		}
+		if tv, _ := strconv.Atoi(sh.TVDbID); tv > 0 {
+			s.showTVDb[tv] = true
+		}
+		if sh.IMDbID != "" {
+			s.showIMDb[strings.ToLower(sh.IMDbID)] = true
+		}
+		for _, name := range []string{sh.ShowTitle, sh.OriginalTitle} {
+			k := strings.ToLower(strings.TrimSpace(name))
+			if k == "" {
+				continue
+			}
+			s.shows[k] = true
+			if tid > 0 {
+				if s.showTMDbByTitle[k] == nil {
+					s.showTMDbByTitle[k] = map[int]bool{}
 				}
+				s.showTMDbByTitle[k][tid] = true
 			}
 		}
 	}
-	return scope
 }
 
 func (s traktLiveScope) ownsShowByID(tmdbID int, imdbID string, tvdbID int) bool {

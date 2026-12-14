@@ -3262,8 +3262,9 @@ type OwnershipShowSeason struct {
 
 // OwnershipShow is a slim show projection from media_shows.
 type OwnershipShow struct {
-	ShowTitle     string
-	OriginalTitle string
+	IMDbID, TMDbID, TVDbID string
+	ShowTitle              string
+	OriginalTitle          string
 }
 
 // LibraryOwnership holds lightweight DB projections for fast ownership checks
@@ -3309,10 +3310,9 @@ func (s *Store) LibraryOwnership(ctx context.Context) (LibraryOwnership, error) 
 	mRows.Close()
 
 	eRows, err := s.db.QueryContext(ctx, `
-		SELECT COALESCE(show_title, ''), COALESCE(original_title, ''), COALESCE(season_number, 0), COALESCE(tmdb_id, '')
-		FROM media_items
-		WHERE kind = 'episode'
-		GROUP BY show_title, season_number`)
+		SELECT i.show_title,COALESCE(s.original_title,''),COALESCE(i.season_number,0),COALESCE(s.tmdb_id,'')
+ FROM media_items i LEFT JOIN media_shows s ON s.library_id=i.library_id AND s.show_title=i.show_title
+ WHERE i.kind='episode' AND i.show_title IS NOT NULL GROUP BY i.library_id,i.show_title,i.season_number`)
 	if err != nil {
 		return out, err
 	}
@@ -3330,23 +3330,25 @@ func (s *Store) LibraryOwnership(ctx context.Context) (LibraryOwnership, error) 
 	}
 	eRows.Close()
 
-	sRows, err := s.db.QueryContext(ctx, `
-		SELECT COALESCE(show_title, ''), COALESCE(original_title, '')
-		FROM media_shows`)
-	if err != nil {
-		return out, err
-	}
-	for sRows.Next() {
-		var sh OwnershipShow
-		if err := sRows.Scan(&sh.ShowTitle, &sh.OriginalTitle); err != nil {
-			sRows.Close()
-			return out, err
-		}
-		out.Shows = append(out.Shows, sh)
-	}
-	err = sRows.Err()
-	sRows.Close()
+	out.Shows, err = s.OwnershipShows(ctx)
 	return out, err
+}
+
+func (s *Store) OwnershipShows(ctx context.Context) ([]OwnershipShow, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT show_title,COALESCE(original_title,''),imdb_id,COALESCE(tmdb_id,''),tvdb_id FROM media_shows`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var shows []OwnershipShow
+	for rows.Next() {
+		var sh OwnershipShow
+		if err := rows.Scan(&sh.ShowTitle, &sh.OriginalTitle, &sh.IMDbID, &sh.TMDbID, &sh.TVDbID); err != nil {
+			return nil, err
+		}
+		shows = append(shows, sh)
+	}
+	return shows, rows.Err()
 }
 
 // and, where the NFO has one, the original title. A German library files Fringe
