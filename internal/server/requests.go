@@ -1504,6 +1504,7 @@ func (a *App) acquisitionArrived(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		DeliveryID string `json:"deliveryId"`
 		Path       string `json:"path"`
 		RequestID  int64  `json:"requestId"`
 		Kind       string `json:"kind"`
@@ -1516,41 +1517,28 @@ func (a *App) acquisitionArrived(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if body.RequestID > 0 {
-		_, _ = a.store.DB().ExecContext(r.Context(), `
-			UPDATE media_requests
-			SET status = ?, status_message = 'Arrived in inbox', updated_at = CURRENT_TIMESTAMP
-			WHERE id = ?`, reqStatusImporting, body.RequestID)
-	}
-
 	var releaseID string
 	var jobID int64
 	if p := strings.TrimSpace(body.Path); p != "" {
-		a.organizer.MarkSettled(p)
-		id, err := a.organizer.AddManual(r.Context(), p)
+		var choice *organizer.Choice
+		if kind := normalizeRequestKind(body.Kind); body.TMDbID > 0 && kind != "" {
+			choice = &organizer.Choice{Kind: kind, TMDbID: body.TMDbID, LibraryID: strings.TrimSpace(body.LibraryID)}
+		}
+		var err error
+		releaseID, jobID, err = a.organizer.AcceptDelivery(r.Context(), p, body.DeliveryID, choice, body.AutoImport)
 		if err != nil {
-			// Path might already be inside a watched inbox folder; fall back to refresh.
-			a.organizer.Refresh(a.ctx)
-		} else {
-			releaseID = id
-			kind := normalizeRequestKind(body.Kind)
-			if body.TMDbID > 0 && kind != "" {
-				_ = a.organizer.SetChoice(r.Context(), releaseID, &organizer.Choice{
-					Kind:      kind,
-					TMDbID:    body.TMDbID,
-					LibraryID: strings.TrimSpace(body.LibraryID),
-				})
-			}
-			if body.AutoImport {
-				if jid, ierr := a.organizer.Import(r.Context(), releaseID); ierr == nil {
-					jobID = jid
-				}
-			}
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
 		}
 	} else {
 		a.organizer.Refresh(a.ctx)
 	}
-
+	if body.RequestID > 0 {
+		if _, err := a.store.DB().ExecContext(r.Context(), `UPDATE media_requests SET status=?,status_message='Arrived in inbox',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('approved','searching','downloading','copying')`, reqStatusImporting, body.RequestID); err != nil {
+			http.Error(w, "updating request", 503)
+			return
+		}
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"ok":        true,
 		"releaseId": releaseID,

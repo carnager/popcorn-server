@@ -143,6 +143,9 @@ func (s *Service) cleanStaging(context.Context) {
 
 // Import queues a release that is ready to be added.
 func (s *Service) Import(ctx context.Context, id string) (int64, error) {
+	return s.queueImport(ctx, id, "")
+}
+func (s *Service) queueImport(ctx context.Context, id, delivery string) (int64, error) {
 	s.mu.RLock()
 	e := s.entries[id]
 	idx := s.index
@@ -173,12 +176,34 @@ func (s *Service) Import(ctx context.Context, id string) (int64, error) {
 	if snapshot.Match != nil {
 		title = snapshot.Match.Title
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO organizer_jobs(release_id, title, status, release_size, release_mod) VALUES (?, ?, ?, ?, ?)`,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM organizer_jobs WHERE release_id=? AND status IN (?,?)`, id, JobQueued, JobRunning).Scan(&active); err != nil {
+		return 0, err
+	}
+	if active > 0 {
+		return 0, fmt.Errorf("this release is already being added")
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO organizer_jobs(release_id, title, status, release_size, release_mod) VALUES (?, ?, ?, ?, ?)`,
 		id, title, JobQueued, snapshot.Size, snapshot.ModTime)
 	if err != nil {
 		return 0, err
 	}
-	jobID, _ := res.LastInsertId()
+	jobID, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if delivery != "" {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO acquisition_receipts(delivery_id,release_id,job_id) VALUES(?,?,?)`, delivery, id, jobID); err != nil {
+			return 0, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
 	s.signal()
 	return jobID, nil
 }

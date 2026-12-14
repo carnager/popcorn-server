@@ -957,3 +957,30 @@ func TestPlanShowInSecondaryTVLibrary(t *testing.T) {
 		t.Fatalf("expected plan ready, blockers=%v", d.Plan.Blockers)
 	}
 }
+
+func TestDeliveryRetryAfterImport(t *testing.T) {
+	h := newHarness(t)
+	root := h.s.IncomingDir()
+	if err := os.MkdirAll(root, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "Ausloeschung.2018.1080p.mkv")
+	if err := os.WriteFile(path, []byte("video"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, minVideoBytes); err != nil {
+		t.Fatal(err)
+	}
+	choice := &Choice{Kind: "movie", LibraryID: "movies", TMDbID: 10}
+	id, job, err := h.s.AcceptDelivery(h.ctx, path, "delivery-1", choice, true)
+	if err != nil || job == 0 {
+		t.Fatal(id, job, err)
+	}
+	if j := h.job(job); j.Status != JobDone {
+		t.Fatal(j)
+	}
+	again, repeat, err := h.s.AcceptDelivery(h.ctx, path, "delivery-1", choice, true)
+	if err != nil || again != id || repeat != job {
+		t.Fatal(again, repeat, err)
+	}
+}
