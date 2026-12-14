@@ -14,7 +14,7 @@ class StudioErrorBoundary extends React.Component<
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
-    console.error("Popcorn Studio crashed:", error, info.componentStack);
+    console.error("Cinnamon Studio crashed:", error, info.componentStack);
   }
 
   render() {
@@ -22,7 +22,7 @@ class StudioErrorBoundary extends React.Component<
       return (
         <div className="flex h-screen w-screen flex-col items-center justify-center gap-3 bg-canvas p-6 text-ink">
           <div className="max-w-lg rounded-xl border border-danger/45 bg-surface p-5 text-center shadow-xl">
-            <h1 className="font-display text-base font-bold text-danger">Popcorn Studio encountered an error</h1>
+            <h1 className="font-display text-base font-bold text-danger">Cinnamon Studio encountered an error</h1>
             <p className="mt-2 font-mono text-xs text-ink-2 break-words">{this.state.error.message}</p>
             <button
               type="button"

@@ -9,6 +9,29 @@ const LIBRARY_DATA = ["lib:", "home", "genres:", "decades:", "alphabet:", "show:
 let timer = 0;
 let active = false;
 let last = "";
+let events;
+let refreshTimer;
+function watchEvents() {
+  if (!window.EventSource) return;
+  events = new EventSource("/api/v1/events");
+  events.onopen = () => {
+    clearTimeout(timer);
+    timer = 0;
+  };
+  events.onerror = () => {
+    if (active && !timer) scheduleNext();
+  };
+  const changed = () => {
+    // A scan can publish thousands of changes in a single transaction.
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      if (active) refreshLibraryData();
+    }, 350);
+  };
+  for (const topic of ["library.item.added", "library.item.updated", "library.item.removed", "metadata.updated", "reset"]) {
+    events.addEventListener(topic, changed);
+  }
+}
 
 export function scanSignature(statuses) {
   return (statuses || [])
@@ -28,7 +51,7 @@ export function refreshLibraryData() {
 function scheduleNext() {
   clearTimeout(timer);
   timer = 0;
-  if (!active || document.hidden) return;
+  if (!active || document.hidden || events?.readyState === 1) return;
   timer = setTimeout(poll, POLL_MS);
 }
 
@@ -60,12 +83,16 @@ function onVisibilityChange() {
 export function startScanPolling() {
   if (active) return;
   active = true;
+  watchEvents();
   document.addEventListener("visibilitychange", onVisibilityChange);
   poll();
 }
 
 export function stopScanPolling() {
   active = false;
+  events?.close();
+  events = null;
+  clearTimeout(refreshTimer);
   document.removeEventListener("visibilitychange", onVisibilityChange);
   clearTimeout(timer);
   timer = 0;

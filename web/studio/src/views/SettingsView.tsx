@@ -418,7 +418,7 @@ function LibrariesPanel({
             <EnvLockBadge locked={locked} />
           </h2>
           <p className="text-xs text-ink-3">
-            Changes apply immediately across Popcorn, Popcorn Studio, and the background scanner.
+            Changes apply immediately across Cinnamon, Cinnamon Studio, and the background scanner.
           </p>
         </div>
         <Button size="sm" variant="secondary" loading={scanning} onClick={() => void triggerScan()}>
@@ -1972,7 +1972,7 @@ function UsersPanel({
                   onChange={(e) => setNewIsAdmin(e.target.checked)}
                   className="accent-accent"
                 />
-                Administrator (full access to all libraries & Popcorn Studio)
+                Administrator (full access to all libraries & Cinnamon Studio)
               </label>
               {!newIsAdmin && (
                 <div className="rounded-lg border border-line bg-panel p-3 flex flex-col gap-2.5">

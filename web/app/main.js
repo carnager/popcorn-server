@@ -104,7 +104,7 @@ function Login({ onDone }) {
     setBusy(true);
     setError("");
     try {
-      const res = await api("/api/auth/login", { method: "POST", body: { username: form.get("username"), password: form.get("password") } });
+      const res = await api("/api/v1/auth/login", { method: "POST", body: { username: form.get("username"), password: form.get("password") } });
       setToken(res.token);
       onDone();
     } catch (err) {

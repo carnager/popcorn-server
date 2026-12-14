@@ -7,10 +7,10 @@ const enc = encodeURIComponent;
 
 export const R = {
   me: () => ({ key: "me", fetch: () => api("/api/auth/me"), maxAge: 300_000 }),
-  libraries: () => ({ key: "libraries", fetch: () => api("/api/libraries"), maxAge: 300_000 }),
+  libraries: () => ({ key: "libraries", fetch: () => api("/api/v1/libraries"), maxAge: 300_000 }),
   home: () => ({ key: "home", fetch: () => api("/api/home"), maxAge: 30_000 }),
 
-  item: (id) => ({ key: `item:${id}`, fetch: () => api(`/api/items/${enc(id)}`), maxAge: 120_000 }),
+  item: (id) => ({ key: `item:${id}`, fetch: () => api(`/api/v1/items/${enc(id)}`), maxAge: 120_000 }),
   itemStreams: (id) => ({ key: `item:${id}:streams`, fetch: () => api(`/api/items/${enc(id)}/streams`), maxAge: 600_000 }),
   itemRatings: (id) => ({ key: `item:${id}:ratings`, fetch: () => api(`/api/items/${enc(id)}/ratings`), maxAge: 600_000 }),
   itemSimilar: (id) => ({ key: `item:${id}:similar`, fetch: () => api(`/api/items/${enc(id)}/similar`), maxAge: 600_000 }),
@@ -20,7 +20,7 @@ export const R = {
   libraryPage: (library, filters, offset, limit = 60) => {
     const isTV = library.type === "tv";
     const params = { libraryId: library.id, limit, offset, ...filters };
-    const path = isTV ? "/api/tv/shows" : "/api/items";
+    const path = isTV ? "/api/tv/shows" : "/api/v1/items";
     return { key: `lib:${library.id}:${JSON.stringify(filters)}:${offset}:${limit}`, fetch: () => api(q(path, params)), maxAge: 60_000 };
   },
   genres: (libraryId) => ({ key: `genres:${libraryId}`, fetch: () => api(q("/api/genres", { libraryId })), maxAge: 600_000 }),

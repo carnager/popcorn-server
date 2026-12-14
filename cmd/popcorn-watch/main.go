@@ -24,6 +24,7 @@ import (
 
 func main() {
 	server := flag.String("server", env("POPCORN_WATCH_SERVER", ""), "popcorn base URL, e.g. http://gemenon:8097")
+	key := flag.String("token", env("POPCORN_WATCH_TOKEN", ""), "library-scoped popcornd scan token")
 	user := flag.String("user", env("POPCORN_WATCH_USER", ""), "popcorn admin username")
 	password := flag.String("password", env("POPCORN_WATCH_PASSWORD", ""), "popcorn admin password")
 	watch := flag.String("watch", env("POPCORN_WATCH_DIRS", ""), "comma-separated local directories to watch")
@@ -33,7 +34,7 @@ func main() {
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	roots := splitList(*watch)
-	if *server == "" || *user == "" || *password == "" || len(roots) == 0 {
+	if *server == "" || (*key == "" && (*user == "" || *password == "")) || len(roots) == 0 {
 		log.Error("missing required config", "server", *server != "", "user", *user != "", "password", *password != "", "watch", len(roots))
 		flag.Usage()
 		os.Exit(2)
@@ -44,7 +45,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	c := &client{base: strings.TrimRight(*server, "/"), user: *user, password: *password, log: log}
+	c := &client{token: *key, scoped: *key != "", base: strings.TrimRight(*server, "/"), user: *user, password: *password, log: log}
 	if err := c.login(); err != nil {
 		log.Error("initial login failed", "error", err)
 		os.Exit(1)
@@ -293,6 +294,7 @@ func splitList(s string) []string {
 // ── popcorn client ──
 
 type client struct {
+	scoped     bool
 	base       string
 	user       string
 	password   string
@@ -309,6 +311,9 @@ func (c *client) http() *http.Client {
 }
 
 func (c *client) login() error {
+	if c.scoped {
+		return nil
+	}
 	body, _ := json.Marshal(map[string]string{"username": c.user, "password": c.password})
 	resp, err := c.http().Post(c.base+"/api/auth/login", "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -335,7 +340,7 @@ func (c *client) login() error {
 func (c *client) notify(paths []string) error {
 	if err := c.post(paths); err == nil {
 		return nil
-	} else if !isUnauthorized(err) {
+	} else if c.scoped || !isUnauthorized(err) {
 		return err
 	}
 	// Token expired: re-login once and retry.
@@ -352,7 +357,11 @@ func isUnauthorized(err error) bool       { _, ok := err.(unauthorizedError); re
 
 func (c *client) post(paths []string) error {
 	body, _ := json.Marshal(map[string]any{"paths": paths})
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.base+"/api/scan/path", bytes.NewReader(body))
+	endpoint := "/api/scan/path"
+	if c.scoped {
+		endpoint = "/api/v1/scan/path"
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, c.base+endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

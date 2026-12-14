@@ -1,4 +1,21 @@
-# Deployment Notes
+# Deploying popcornd and Cinnamon
+
+Install `popcornd` on the host that owns the SQLite database and can access
+the media. Keep the database and thumbnail cache on local storage. Open the
+server URL to use the bundled Cinnamon web client and Studio. Install the
+Cinnamon phone and TV clients separately and connect them to that same URL.
+Use `GET /api/v1/capabilities` to identify the running server independently
+of the installed client version.
+
+Before upgrading, stop the server and back up the database together with its
+WAL files, or use SQLite's online backup facility. Run a full library scan
+after upgrading to index missing show IDs and source ratings. Unreadable
+sidecars are retried on later scans. Inspect pending exports in Studio before
+downgrading. Keep a database backup even when NFO files are up to date.
+Only SQLite contains accounts, history, pending edits and delivery receipts.
+
+Upgrade the server before popcorn-fetch so delivery retries can use the
+server's receipt records. Older acquisition clients remain supported.
 
 ## Release Bundle
 

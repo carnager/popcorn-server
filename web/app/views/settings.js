@@ -1,5 +1,5 @@
 // Settings: personal viewer preferences (Account, Playback, Home layout, Trakt,
-// Not interested). All server & admin settings live in Popcorn Studio (/studio/settings).
+// Not interested). All server & admin settings live in Cinnamon Studio (/studio/settings).
 import { html, useState, useEffect, useRef, cx } from "../lib/html.js";
 import { api, setToken } from "../lib/api.js";
 import { useResource, invalidate, setData, clearAll } from "../lib/cache.js";
@@ -139,6 +139,8 @@ function AvatarImage({ user, size = 64 }) {
 }
 
 function AccountSection({ user }) {
+  const { data: server } = useResource({ key: "capabilities", fetch: () => api("/api/v1/capabilities") });
+  const build = new URL(import.meta.url).pathname.split("/").find((part) => part.startsWith("@"))?.slice(1) || "dev";
   const [metaLang, setMetaLang] = useState(user?.metadataLanguage || "en-US");
   const [savingLang, setSavingLang] = useState(false);
 
@@ -170,7 +172,13 @@ function AccountSection({ user }) {
         <button type="button" class="btn btn-ghost" onClick=${logout}><${Icon} name="logout" size=${18} /> Sign out</button>
       </div>
     <//>
-    <${Group} title="Language" description="Synced across all your Popcorn clients (web, phone, TV).">
+    <${Group} title="Connection">
+      <${Row} title="Cinnamon web client" description=${"Build " + build} />
+      <${Row} title=${"popcornd " + (server?.version || "")} description=${location.origin}>
+        <a class="btn btn-ghost" href="/api/v1/docs">API reference</a>
+      <//>
+    <//>
+    <${Group} title="Language" description="Synced across all your Cinnamon clients (web, phone, TV).">
       <${Row} title="Remote synopsis language" description="Used for Discover, Upcoming recommendations, and TMDb request search.">
         <${SelectField} label="Remote synopsis language" class="is-bare" value=${metaLang} disabled=${savingLang}
           options=${METADATA_LANGUAGES}
@@ -178,7 +186,7 @@ function AccountSection({ user }) {
       <//>
     <//>
     ${user?.isAdmin && html`<${Group} title="Server administration">
-      <${Row} title="Popcorn Studio" description="Manage libraries, API keys, transcoding, scanner, users, and Android builds.">
+      <${Row} title="Cinnamon Studio" description="Manage libraries, API keys, transcoding, scanner, users, and Android builds.">
         <a class="btn btn-primary" href="/studio/settings">Open Studio Settings</a>
       <//>
     <//>`}`;
@@ -436,7 +444,7 @@ function TraktSection() {
   return html`
     <${Group} title="Account">
       <${Row} title=${status.connected ? "Connected" : "Not connected"}
-        description=${status.connected ? (status.expiresAt ? `Token valid until ${formatDate(status.expiresAt)}` : "") : status.configured ? "Link Trakt to sync what you watch, your watchlist and your ratings." : "Configure your Trakt Client ID in Popcorn Studio → Settings → Integrations."}>
+        description=${status.connected ? (status.expiresAt ? `Token valid until ${formatDate(status.expiresAt)}` : "") : status.configured ? "Link Trakt to sync what you watch, your watchlist and your ratings." : "Configure your Trakt Client ID in Cinnamon Studio → Settings → Integrations."}>
         ${status.configured && (status.connected
           ? html`<${ActionButton} action=${action} name="disconnect" label="Disconnect" danger run=${disconnect} />`
           : html`<${TraktLink} onLinked=${() => { refresh(); toast("Trakt account linked."); }} />`)}

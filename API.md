@@ -1,0 +1,64 @@
+# Building a client for popcornd
+
+Point a browser at the running server's `/api/v1/docs` to try read requests
+using a Cinnamon session. The machine-readable description lives at
+`/api/v1/openapi.json`. Both ship in the binary and work on a LAN without
+internet access. Use HTTPS outside a trusted local connection.
+
+Start with `GET /api/v1/capabilities` to discover the server version. The v1
+routes coexist with the original endpoints. Clients should ignore additional
+fields and unfamiliar event names. Breaking changes require a new API version
+and a documented migration. No legacy routes are scheduled for removal.
+
+## Standalone playback
+
+Run `python3 scripts/play-example.py http://localhost:8097` with Python 3 and
+mpv installed. Pick a movie you can play directly. The example uses only HTTP,
+prompts for credentials, resumes from saved progress and ends its session on
+exit. It passes the session header through a temporary private mpv configuration. The server may discard progress reports until playback is established.
+Send actual uninterrupted playback time in `continuousMs` when available.
+Never count a seek as watched time.
+
+## Integration credentials
+
+Sign in with `POST /api/v1/auth/login` and a JSON object with `username` and
+`password`. Use the returned `token` in the Authorization header as a Bearer
+token. An administrator can issue an integration credential by posting JSON
+to `/api/v1/tokens`.
+
+```json
+{"libraryId":"movies","scope":"scan"}
+```
+
+Record the returned numeric ID for revocation and store the token securely.
+Only its digest is stored. Revoke with `DELETE /api/v1/tokens/{id}` using an
+admin session. A disabled owner or loss of admin rights also stops access.
+
+| Scope | Allowed operations in the selected library |
+| --- | --- |
+| read | Browse items, read artwork and subscribe to library events |
+| play | Read access plus streaming and the owner's playback progress |
+| scan | Submit server-visible file paths to POST /api/v1/scan/path |
+
+Use a normal session for Studio. Fetch `/api/v1/studio/title?id=m:7`, edit
+the returned `nfo` object and send the full object to
+`PUT /api/v1/studio/title/nfo?id=m:7&revision=0` using the returned revision.
+On HTTP 409, fetch the new version and reconcile the edits. A successful save
+commits locally. Check `exportState` for pending, synced or conflict. When
+a file changes externally, compare it against the Studio version before
+reconciling. Retain both copies until the desired result is clear.
+
+## Library events
+
+Use `GET /api/v1/events` with a session cookie or Bearer header. Events use
+the Server-Sent Events format. The event names are `library.item.added`,
+`library.item.updated`, `library.item.removed`, `metadata.updated` and
+`metadata.exported`. Each data object has a libraryId and a resourceId
+identifying a media item. For TV metadata this is a representative episode.
+Refresh affected data from the API. Multiple changes can refer to one item.
+
+A new subscription starts at the latest committed change. Reconnect with
+`Last-Event-ID` to replay later changes, in order, within the retained window
+of roughly 10,000 events. Treat IDs as opaque positions with gaps. Reload
+your snapshot after a `reset` event. Clients without streaming support can
+still poll scan status.

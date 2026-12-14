@@ -13,10 +13,16 @@ storage host (local fs events)              popcorn server
 
 ## Configuration
 
+For a single library, create a `scan` token with the [popcornd API](../API.md)
+and set `POPCORN_WATCH_TOKEN` in the watcher environment. This replaces the
+admin username and password. Run a separate watcher for each library scope.
+The existing username/password login remains available for older servers.
+
 Flags (or the matching environment variables):
 
 | flag         | env                       | description                                                        |
 |--------------|---------------------------|--------------------------------------------------------------------|
+| `-token` | `POPCORN_WATCH_TOKEN` | Library-scoped scan credential |
 | `-server`    | `POPCORN_WATCH_SERVER`    | popcorn base URL, e.g. `http://gemenon:8097`                        |
 | `-user`      | `POPCORN_WATCH_USER`      | popcorn **admin** username                                          |
 | `-password`  | `POPCORN_WATCH_PASSWORD`  | popcorn admin password                                             |

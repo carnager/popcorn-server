@@ -268,7 +268,7 @@ export function SetupWizard({
       if (res.scanStarted) {
         toast("Setup complete — initial library scan started", "ok");
       } else {
-        toast("Setup complete — welcome to Popcorn Studio", "ok");
+        toast("Setup complete — welcome to Cinnamon Studio", "ok");
       }
       onFinished();
     } catch (err) {
@@ -299,7 +299,7 @@ export function SetupWizard({
                 <path d="M29.8 26.6a6.4 6.4 0 1 1 0-5.2" />
               </svg>
               <div>
-                <h1 className="font-display text-sm font-bold text-ink leading-none">Popcorn Setup</h1>
+                <h1 className="font-display text-sm font-bold text-ink leading-none">popcornd setup</h1>
                 <p className="text-[12.5px] text-ink-3 mt-0.5">Configure your server in a few quick steps</p>
               </div>
             </div>
@@ -340,7 +340,7 @@ export function SetupWizard({
               <div>
                 <h2 className="font-display text-base font-bold text-ink">Create your administrator account</h2>
                 <p className="mt-0.5 text-xs text-ink-2">
-                  This account manages libraries, metadata scrapers, users, and Popcorn Studio.
+                  This account manages libraries, metadata scrapers, users, and Cinnamon Studio.
                 </p>
               </div>
 
@@ -415,7 +415,7 @@ export function SetupWizard({
           {step === 2 && (
             <div className="flex flex-col gap-4">
               <div>
-                <h2 className="font-display text-base font-bold text-ink">Choose your Popcorn Studio theme</h2>
+                <h2 className="font-display text-base font-bold text-ink">Choose your Cinnamon Studio theme</h2>
                 <p className="mt-0.5 text-xs text-ink-2">
                   Pick a dark or light workspace palette — previews live as you click, and you can switch anytime from the sidebar.
                 </p>
@@ -487,7 +487,7 @@ export function SetupWizard({
               <div>
                 <h2 className="font-display text-base font-bold text-ink">Add your media folders</h2>
                 <p className="mt-0.5 text-xs text-ink-2">
-                  Point Popcorn at your Movies and TV Shows folders. You can add or change libraries later in Settings.
+                  Point popcornd at your Movies and TV Shows folders. You can add or change libraries later in Settings.
                 </p>
               </div>
 
@@ -628,7 +628,7 @@ export function SetupWizard({
               <div>
                 <h2 className="font-display text-base font-bold text-ink">Metadata &amp; finish</h2>
                 <p className="mt-0.5 text-xs text-ink-2">
-                  Optional: add a free TMDb API key so Popcorn can automatically fetch titles, plots, artwork, trailers, and cast portraits for folders without `.nfo` files.
+                  Optional: add a free TMDb API key so popcornd can automatically fetch titles, plots, artwork, trailers, and cast portraits for folders without `.nfo` files.
                 </p>
               </div>
 

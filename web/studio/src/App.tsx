@@ -277,7 +277,7 @@ function StudioShell() {
 
   useEffect(() => {
     const label = tab.charAt(0).toUpperCase() + tab.slice(1);
-    document.title = `Popcorn Studio · ${label}`;
+    document.title = `Cinnamon Studio · ${label}`;
   }, [tab]);
 
   const loadCatalog = useCallback(async (fresh = false) => {
@@ -384,7 +384,7 @@ function StudioShell() {
       } else if (me.err instanceof ApiError && (me.err.status === 401 || me.err.status === 403)) {
         setUser(null);
       } else {
-        setBootError((me.err as Error)?.message || "Could not reach Popcorn server");
+        setBootError((me.err as Error)?.message || "Could not reach popcornd server");
         setUser(null);
       }
     });
@@ -612,7 +612,7 @@ function StudioShell() {
     return (
       <div className="flex h-full items-center justify-center gap-2 text-xs text-ink-3">
         <Loader2 className="h-4 w-4 animate-spin text-accent" />
-        Loading Popcorn Studio…
+        Loading Cinnamon Studio…
       </div>
     );
   }
@@ -621,7 +621,7 @@ function StudioShell() {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
         <ShieldAlert className="h-9 w-9 text-warn" />
-        <h1 className="font-display text-xl font-bold text-ink">Could not reach Popcorn</h1>
+        <h1 className="font-display text-xl font-bold text-ink">Could not reach popcornd</h1>
         <p className="max-w-sm text-xs text-ink-3">{bootError}</p>
         <Button variant="primary" size="md" onClick={bootAuth}>
           Retry
@@ -656,11 +656,11 @@ function StudioShell() {
         <ShieldAlert className="h-9 w-9 text-accent" />
         <h1 className="font-display text-xl font-bold text-ink">Admin access required</h1>
         <p className="max-w-sm text-xs text-ink-3">
-          Sign in with an administrator account in Popcorn to use Popcorn Studio.
+          Sign in with an administrator account in Cinnamon to use Cinnamon Studio.
         </p>
         <a href="/">
           <Button variant="primary" size="md">
-            Go to Popcorn
+            Go to Cinnamon
           </Button>
         </a>
       </div>
@@ -710,7 +710,7 @@ function StudioShell() {
             <path d="M29.8 26.6a6.4 6.4 0 1 1 0-5.2" />
           </svg>
           <div className="min-w-0">
-            <div className="font-display text-sm font-bold leading-none text-ink">Popcorn</div>
+            <div className="font-display text-sm font-bold leading-none text-ink">Cinnamon</div>
             <div className="text-[11.5px] font-semibold uppercase tracking-widest text-accent mt-0.5">Studio</div>
           </div>
         </div>
@@ -753,7 +753,7 @@ function StudioShell() {
           })}
         </nav>
 
-        {/* Bottom status & Back to Popcorn */}
+        {/* Bottom status & Back to Cinnamon */}
         <div className="border-t border-line p-2 flex flex-col gap-1.5">
           {(upkeepBusy || inboxBusy || scanBusy || hygieneBusy) && (
             <button
@@ -785,7 +785,7 @@ function StudioShell() {
             className="flex items-center gap-2 rounded-md px-2.5 py-2 text-xs text-ink-3 hover:bg-surface hover:text-ink transition-colors"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to Popcorn</span>
+            <span>Back to Cinnamon</span>
           </a>
         </div>
       </aside>

@@ -18,6 +18,10 @@ var gzipWriterPool = sync.Pool{
 const gzipMinBytes = 512
 
 func skipGzipPath(path string) bool {
+	if path == "/api/v1/events" {
+		return true
+	}
+	path = strings.Replace(path, "/api/v1/", "/api/", 1)
 	if strings.HasPrefix(path, "/api/items/") {
 		switch {
 		case strings.HasSuffix(path, "/stream"),

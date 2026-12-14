@@ -1,8 +1,14 @@
-# Cinnamon
+# popcornd and Cinnamon
 
-Cinnamon is a media server for your own movies and TV shows. It runs on a
-machine with access to your media, with clients for the browser, Android TV,
-Android phones, and mpv on the desktop.
+**popcornd** is the local media server. Run it on a machine with access to
+your movies and TV shows. **Cinnamon** is the client for the browser, Android
+TV and Android phones. The server bundles the Cinnamon web client and Studio.
+You can also use the desktop mpv client or [build your own client](API.md).
+
+The server runs without a NAS helper or acquisition service. An optional
+[popcorn-watch](packaging/popcorn-watch.md) installation reports local changes
+from a storage host. The optional popcorn-fetch service handles acquisition
+through the HTTP bridge.
 
 Each account has its own watch history, resume points, watchlist, and home
 layout. You can arrange shelves around what you watch: recent additions,
@@ -13,7 +19,7 @@ The server is written in Go, stores its data in SQLite, and includes the web
 client in the binary. Playback uses the original file when the client supports
 it; otherwise, ffmpeg remuxes or transcodes it.
 
-Cinnamon was previously called Popcorn. The commands, config paths, and
+The project was previously called Popcorn. The commands, config paths, and
 `POPCORN_*` environment variables still use the old name.
 
 ## Screenshots

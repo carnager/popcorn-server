@@ -343,7 +343,10 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/studio/rename/templates", a.studioGetRenameTemplates)
 	mux.HandleFunc("PUT /api/studio/rename/templates", a.studioSaveRenameTemplates)
 	mux.Handle("/", webClient())
-	return logging(a.log, withGzip(a.authGate(mux)))
+	root := http.NewServeMux()
+	root.Handle("/api/v1/", a.v1Routes())
+	root.Handle("/", a.authGate(mux))
+	return logging(a.log, withGzip(root))
 }
 
 func (a *App) authGate(next http.Handler) http.Handler {
@@ -387,6 +390,7 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	tv, tvOK, _ := a.effectiveAppUpdate(r.Context(), "tv")
 	comp, compOK, _ := a.effectiveAppUpdate(r.Context(), "companion")
 	writeJSON(w, http.StatusOK, map[string]any{
+		"server": "popcornd", "apiVersions": []string{"v1"},
 		"ok":                         true,
 		"needsSetup":                 a.needsInitialSetup(r.Context()),
 		"version":                    version.Version,
@@ -495,10 +499,13 @@ func (a *App) items(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	if libraryID == "" && user.RestrictLibraries && len(user.AllowedLibraries) == 1 {
+		libraryID = user.AllowedLibraries[0]
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 	minRating, _ := strconv.ParseFloat(r.URL.Query().Get("minRating"), 64)
-	a.writeCachedJSON(w, r, cacheKey(r, "items", user.ID), 20*time.Second, func() (any, error) {
+	a.writeCachedJSON(w, r, cacheKey(r, "items", user.ID, libraryID, user.IsAdmin, user.RestrictLibraries, user.AllowedLibraries), 20*time.Second, func() (any, error) {
 		items, err := a.store.ListItemsForUser(r.Context(), libraryID, r.URL.Query().Get("q"), r.URL.Query().Get("genre"), r.URL.Query().Get("decades"), r.URL.Query().Get("sort"), r.URL.Query().Get("seen"), user.ID, minRating, limit, offset)
 		if err != nil {
 			return nil, err

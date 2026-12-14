@@ -92,6 +92,15 @@ func Open(path string) (*sql.DB, error) {
 
 func migrate(db *sql.DB) error {
 	_, err := db.Exec(`
+CREATE TABLE IF NOT EXISTS integration_keys(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, digest BLOB NOT NULL UNIQUE,
+ owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ library_id TEXT NOT NULL, scope TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS library_events(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, library_id TEXT NOT NULL, topic TEXT NOT NULL,
+ resource TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS studio_metadata (
  title_id TEXT PRIMARY KEY, library_id TEXT NOT NULL, media_path TEXT NOT NULL,
  path TEXT NOT NULL, detail BLOB NOT NULL, xml TEXT NOT NULL, base_xml TEXT NOT NULL,
@@ -517,6 +526,24 @@ CREATE TABLE IF NOT EXISTS monitored_shows (
 	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TRIGGER IF NOT EXISTS event_added AFTER INSERT ON media_items BEGIN
+ INSERT INTO library_events(library_id,topic,resource) VALUES(new.library_id,'library.item.added',new.id);
+END;
+CREATE TRIGGER IF NOT EXISTS event_deleted AFTER DELETE ON media_items BEGIN
+ INSERT INTO library_events(library_id,topic,resource) VALUES(old.library_id,'library.item.removed',old.id);
+END;
+CREATE TRIGGER IF NOT EXISTS event_changed AFTER UPDATE OF title,overview,nfo_mtime_unix,poster_mtime_unix,backdrop_mtime_unix,show_title ON media_items BEGIN
+ INSERT INTO library_events(library_id,topic,resource) VALUES(new.library_id,'library.item.updated',new.id);
+END;
+CREATE TRIGGER IF NOT EXISTS event_metadata AFTER UPDATE OF revision ON studio_metadata WHEN new.revision>old.revision AND new.state='pending' BEGIN
+ INSERT INTO library_events(library_id,topic,resource) VALUES(new.library_id,'metadata.updated',json_extract(CAST(new.detail AS TEXT),'$.title.itemId'));
+END;
+CREATE TRIGGER IF NOT EXISTS event_export AFTER UPDATE OF state ON studio_metadata WHEN new.state='synced' AND old.state='pending' BEGIN
+ INSERT INTO library_events(library_id,topic,resource) VALUES(new.library_id,'metadata.exported',json_extract(CAST(new.detail AS TEXT),'$.title.itemId'));
+END;
+CREATE TRIGGER IF NOT EXISTS event_retention AFTER INSERT ON library_events WHEN new.id%256=0 BEGIN
+ DELETE FROM library_events WHERE id<=new.id-10000;
+END;
 CREATE INDEX IF NOT EXISTS idx_media_requests_target ON media_requests(kind, tmdb_id);
 CREATE INDEX IF NOT EXISTS idx_media_requests_status ON media_requests(status, updated_at);
 CREATE INDEX IF NOT EXISTS idx_media_requests_user ON media_requests(user_id, created_at);

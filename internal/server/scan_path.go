@@ -19,7 +19,12 @@ import (
 // It scans only the directories that actually changed, so it stays fast no
 // matter how large the library is.
 func (a *App) scanPath(w http.ResponseWriter, r *http.Request) {
-	if _, ok := a.requireAdmin(w, r); !ok {
+	user, ok := a.requireUser(w, r)
+	if !ok {
+		return
+	}
+	if !user.IsAdmin && r.Context().Value(integrationScopeKey{}) != "scan" {
+		http.Error(w, "forbidden", 403)
 		return
 	}
 	var in struct {
@@ -35,6 +40,10 @@ func (a *App) scanPath(w http.ResponseWriter, r *http.Request) {
 		lib, abs, ok := a.libraryForPath(p)
 		if !ok {
 			continue
+		}
+		if !user.CanAccessLibrary(lib.ID) {
+			http.Error(w, "forbidden", 403)
+			return
 		}
 		byLib[lib.ID] = append(byLib[lib.ID], abs)
 		libByID[lib.ID] = lib
