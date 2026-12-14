@@ -16,12 +16,12 @@ func (a *App) wantedEpisodes(ctx context.Context, shows []MonitoredShow) error {
  SELECT m.tmdb_id,i.season_number,i.episode_number
  FROM monitored_shows m
  CROSS JOIN media_shows s ON s.tmdb_id=CAST(m.tmdb_id AS TEXT)
- CROSS JOIN media_items i ON i.library_id=s.library_id AND i.show_title=s.show_title
+ CROSS JOIN media_items i INDEXED BY idx_media_show ON i.library_id=s.library_id AND i.show_title=s.show_title
  WHERE m.enabled=1 AND (m.library_id='' OR m.library_id=s.library_id) AND i.kind='episode'
  UNION
  SELECT m.tmdb_id,i.season_number,i.episode_number
  FROM monitored_shows m
- CROSS JOIN media_items i ON i.show_title=m.title COLLATE NOCASE
+ CROSS JOIN media_items i INDEXED BY idx_episode_inventory ON i.show_title=m.title COLLATE NOCASE
  LEFT JOIN media_shows s ON s.library_id=i.library_id AND s.show_title=i.show_title
  WHERE m.enabled=1 AND (m.library_id='' OR m.library_id=i.library_id) AND i.kind='episode'
  AND COALESCE(s.tmdb_id,'')=''

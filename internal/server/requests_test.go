@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -400,5 +401,42 @@ func TestWantedUsesSeriesIdentityAndCachedTitles(t *testing.T) {
 	}
 	if len(shows[0].AltTitles) != 1 || shows[0].AltTitles[0] != "Deutsch" {
 		t.Fatal(shows)
+	}
+}
+
+func BenchmarkWantedEpisodes(b *testing.B) {
+	for _, size := range []int{0, 10000} {
+		b.Run(fmt.Sprintf("unrelated-%d", size), func(b *testing.B) {
+			db, err := database.Open(filepath.Join(b.TempDir(), "bench.db"))
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer db.Close()
+			_, err = db.Exec(`
+INSERT INTO monitored_shows(tmdb_id,title,library_id) VALUES(10,'English','tv');
+INSERT INTO media_shows(library_id,show_title,sort_title,tmdb_id) VALUES('tv','Deutsch','deutsch','10');
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<100)
+INSERT INTO media_items(library_id,kind,path,title,sort_title,show_title,season_number,episode_number,size_bytes,mtime_unix)
+ SELECT 'tv','episode','ep'||i,'A','a','Deutsch',1,i,1,1 FROM n;`)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if size > 0 {
+				_, err = db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+INSERT INTO media_items(library_id,kind,path,title,sort_title,show_title,season_number,episode_number,size_bytes,mtime_unix)
+ SELECT 'tv','episode','other'||i,'B','b','Other'||i,1,1,1,1 FROM n`, size)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+			a := &App{store: media.NewStore(db)}
+			b.ReportAllocs()
+			for b.Loop() {
+				shows := []MonitoredShow{{TMDbID: 10}}
+				if err := a.wantedEpisodes(b.Context(), shows); err != nil || len(shows[0].HaveEpisodes[1]) != 100 {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
