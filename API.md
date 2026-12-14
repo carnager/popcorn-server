@@ -108,6 +108,23 @@ of roughly 10,000 events. Treat IDs as opaque positions with gaps. Reload
 your snapshot after a `reset` event. Clients without streaming support can
 still poll scan status.
 
+## Studio maintenance
+
+These routes require an administrator session. `GET /api/studio/metadata/health`
+returns cached findings in `items`, the checked document count in `scannedNfos`
+and a `pending` count. Results can be partial during indexing. Pass title
+`ids` and `fixDeadThumbs` or `fillTmdbIds` to `POST /api/studio/hygiene/apply`
+for targeted repairs. Omitting IDs selects all matching titles.
+`POST /api/studio/hygiene/scan` explicitly inspects storage. Include its
+`fingerprint` when applying storage cleanup to reject a changed candidate list.
+
+`GET /api/v1/studio/exports` includes the maximum files per second in `rate`,
+`lastSuccess` (Unix seconds, zero until recorded), and per-document `attempts`
+and `due` (Unix seconds). Send either `{"rate":4}` (integer from 1 to 32)
+or `{"syncNow":true}` to `POST /api/studio/exports/control`. A 202 response
+acknowledges the setting or retry request. Poll the queue for completion.
+Paused libraries and conflicted documents remain untouched by sync requests.
+
 ## Reviewing an export conflict
 
 Open **Activity → NFO synchronization** in Studio or use

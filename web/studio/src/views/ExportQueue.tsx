@@ -6,11 +6,15 @@ interface DocumentStatus {
   id: string;
   library: string;
   path: string;
+  attempts: number;
+  due: number;
   state: "pending" | "paused" | "conflict";
   message?: string;
 }
 
 interface Queue {
+  rate: number;
+  lastSuccess: number;
   documents: DocumentStatus[];
   paused: string[];
 }
@@ -82,7 +86,20 @@ export function ExportQueue({ onSettings, onChanged }: { onSettings: () => void;
     } finally { setBusy(false); }
   };
 
+  const control = async (body: {rate: number} | {syncNow: true}) => {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/api/studio/exports/control", { method: "POST", body });
+      refresh(n => n + 1);
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
   const docs = queue?.documents ?? [];
+  const pending = docs.filter(doc => doc.state === "pending").length;
+  const paused = docs.filter(doc => doc.state === "paused").length;
+  const retries = docs.filter(doc => doc.state === "pending" && doc.attempts > 0).length;
   const visible = docs.filter(doc => (doc.library + " " + doc.path + " " + doc.state).toLowerCase().includes(filter.toLowerCase()));
   const conflicts = docs.filter(doc => doc.state === "conflict").length;
   return (
@@ -90,12 +107,28 @@ export function ExportQueue({ onSettings, onChanged }: { onSettings: () => void;
       <div className="mx-auto max-w-5xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">NFO synchronization</h2>
-          <Button onClick={() => refresh(n => n + 1)}>Refresh</Button>
+          <div className="flex items-center gap-2">
+            {pending > 0 && <Button variant="primary" disabled={busy} onClick={() => void control({syncNow: true})}>Sync now ({pending})</Button>}
+            <Button disabled={busy} onClick={() => refresh(n => n + 1)}>Refresh</Button>
+          </div>
         </div>
         {error && <p role="alert" className="text-danger">{error}</p>}
         {queue && <p role="status" className="text-ink-2">{docs.length
-          ? `${conflicts} conflicts · ${docs.length - conflicts} waiting for export`
+          ? `${pending - retries} queued · ${retries} retrying · ${paused} paused · ${conflicts} conflicts.`
           : "No pending exports or conflicts."} Edits are saved in popcornd before files are updated.</p>}
+        {queue && <div className="space-y-3 text-xs text-ink-2">
+          {queue.lastSuccess > 0 && <p>Last successful export · {new Date(queue.lastSuccess * 1000).toLocaleString()}</p>}
+          <details className="rounded border border-line bg-panel p-3">
+            <summary>Export speed · up to {queue.rate} files per second</summary>
+            <label>Maximum files per second
+              <select value={queue.rate} disabled={busy} className="ml-2 rounded border border-line bg-surface px-2 py-1"
+                onChange={e => void control({rate: Number(e.target.value)})}>
+                {Array.from({length: 32}, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}
+              </select>
+            </label>
+            <p className="mt-2">Lower this limit for slow storage. Sync now skips retry delays and keeps the speed limit, pauses and conflict checks in place.</p>
+          </details>
+        </div>}
         {!queue && !error && <p>Loading exports…</p>}
         {!!queue?.paused.length && <div className="flex flex-wrap items-center gap-3 text-warn">
           Exports paused for {queue.paused.join(", ")}
@@ -122,6 +155,9 @@ export function ExportQueue({ onSettings, onChanged }: { onSettings: () => void;
             <div className="min-w-0 flex-1 basis-64">
               <div className="break-all text-xs text-ink-2">{doc.library} · {doc.path}</div>
               {doc.message && <div className="break-words text-xs text-warn">{doc.message}</div>}
+              {doc.state === "pending" && doc.attempts > 0 && <div className="text-xs text-ink-3">
+                Attempts · {doc.attempts} · {doc.due * 1000 > Date.now() ? "Next retry " + new Date(doc.due * 1000).toLocaleTimeString() : "Retry queued"}
+              </div>}
             </div>
             {doc.state === "conflict" ? <Button disabled={busy} onClick={() => void compare(doc)}>Review conflict</Button>
               : <span>{doc.state === "paused" ? "Paused" : doc.message ? "Retry scheduled" : "Pending"}</span>}

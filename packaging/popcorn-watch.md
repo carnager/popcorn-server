@@ -123,4 +123,39 @@ directory modification timestamp. It sends no file contents. The server
 checks that the directory version matches before using the hint to skip
 lookups for absent files. Oversized, stale and incomplete batches fall back
 to normal mounted storage. The server still checks files it opens and owns
-all writes, playback and decisions about removals. The helper is optional.
+all metadata decisions, playback and decisions about removals.
+
+## Optional NFO publication
+
+By default popcornd writes NFOs through the mount. To try NAS-local
+publication, install the matching popcorn-watch binary on the NAS. This
+mode runs once per SSH request, independently of the inventory watcher.
+It needs no extra listening port. Imports, playback, conflict review and
+storage cleanup still need the mount.
+
+Use a separate SSH key and host alias for each library. Give the NAS account
+write access only where needed. Restrict its key in authorized_keys to the
+corresponding root, replacing the example path and public key.
+
+```text
+restrict,command="/usr/local/bin/popcorn-watch -nfo-root /media/movies" ssh-ed25519 PUBLIC_KEY
+```
+
+Configure the alias in the popcornd service account's SSH config with the NAS
+host, user, IdentityFile and IdentitiesOnly yes. Verify the host key and add
+it to known_hosts first. Batch mode uses strict host key checking. Set the
+library ID to alias mapping in the popcornd user service override, for example
+
+```ini
+[Service]
+Environment='POPCORN_NFO_HELPERS={"movies":"nas-movies"}'
+```
+
+Restart popcornd after changing the mapping. Each export checks the media
+and destination under the configured root. The helper compares file hashes,
+stages changed content in the destination directory and rechecks before
+publication. The limit is 32 MiB per NFO. New files require hard link support.
+A failed connection leaves the revision queued. There is no automatic switch
+to the mount after an uncertain write. Remove the mapping and restart to
+resume mounted exports. Benchmark both modes on your own storage. SSH
+connection setup can dominate small writes.

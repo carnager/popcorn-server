@@ -21,6 +21,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"popcorn/internal/inventory"
+	"popcorn/internal/nfoexport"
 )
 
 func main() {
@@ -32,7 +33,15 @@ func main() {
 	remap := flag.String("map", env("POPCORN_WATCH_MAP", ""), "comma-separated local=popcorn path prefix maps (e.g. /mnt/tank/movies=/nas/movies)")
 	debounce := flag.Duration("debounce", envDuration("POPCORN_WATCH_DEBOUNCE", 2*time.Second), "coalesce events within this window before notifying")
 	sendInventory := flag.Bool("inventory", false, "send sidecar names for changed directories")
+	nfoRoot := flag.String("nfo-root", "", "serve one checked NFO export over stdin/stdout under this library root")
 	flag.Parse()
+	if *nfoRoot != "" {
+		if err := nfoexport.Serve(*nfoRoot, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	roots := splitList(*watch)

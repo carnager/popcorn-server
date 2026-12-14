@@ -13,25 +13,33 @@ import (
 	"time"
 
 	"popcorn/internal/media"
+	"popcorn/internal/nfoexport"
 )
 
 // ExportQueue lists unsynchronized documents without opening NFOs or decoding
 // their XML and full Studio snapshots.
 type ExportQueue struct {
-	Paused    []string         `json:"paused"`
-	Documents []ExportDocument `json:"documents"`
+	Rate        int              `json:"rate"`
+	LastSuccess int64            `json:"lastSuccess"`
+	Paused      []string         `json:"paused"`
+	Documents   []ExportDocument `json:"documents"`
 }
 
 type ExportDocument struct {
-	ID      string `json:"id"`
-	Library string `json:"library"`
-	Path    string `json:"path"`
-	State   string `json:"state"`
-	Message string `json:"message,omitempty"`
+	Attempts int    `json:"attempts"`
+	Due      int64  `json:"due"`
+	ID       string `json:"id"`
+	Library  string `json:"library"`
+	Path     string `json:"path"`
+	State    string `json:"state"`
+	Message  string `json:"message,omitempty"`
 }
 
 func (s *Service) ExportQueue(ctx context.Context) (ExportQueue, error) {
 	out := ExportQueue{Paused: []string{}, Documents: []ExportDocument{}}
+	if err := s.db.QueryRowContext(ctx, "SELECT rate,last_success FROM studio_export_settings WHERE id=1").Scan(&out.Rate, &out.LastSuccess); err != nil {
+		return out, err
+	}
 	s.mu.RLock()
 	for _, lib := range s.libs {
 		if lib.PauseNFOExports {
@@ -39,7 +47,7 @@ func (s *Service) ExportQueue(ctx context.Context) (ExportQueue, error) {
 		}
 	}
 	s.mu.RUnlock()
-	rows, err := s.db.QueryContext(ctx, `SELECT title_id,library_id,path,state,message FROM studio_metadata
+	rows, err := s.db.QueryContext(ctx, `SELECT title_id,library_id,path,state,message,attempts,due FROM studio_metadata
  WHERE state IN ('conflict','pending') ORDER BY state, attempts DESC,library_id,path,title_id`)
 	if err != nil {
 		return out, err
@@ -47,7 +55,7 @@ func (s *Service) ExportQueue(ctx context.Context) (ExportQueue, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var doc ExportDocument
-		if err := rows.Scan(&doc.ID, &doc.Library, &doc.Path, &doc.State, &doc.Message); err != nil {
+		if err := rows.Scan(&doc.ID, &doc.Library, &doc.Path, &doc.State, &doc.Message, &doc.Attempts, &doc.Due); err != nil {
 			return out, err
 		}
 		doc.State = s.visibleExportState(doc.Library, doc.State)
@@ -244,6 +252,40 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 	return d, nil
 }
 
+// SetExportRate limits all background publishers, including automatic fills.
+func (s *Service) SetExportRate(ctx context.Context, rate int) error {
+	if rate < 1 || rate > 32 {
+		return fmt.Errorf("choose 1 to 32 files per second")
+	}
+	_, err := s.db.ExecContext(ctx, "UPDATE studio_export_settings SET rate=? WHERE id=1", rate)
+	return err
+}
+
+// SyncNow lifts retry delays only for enabled libraries. Publication stays
+// serialized in the worker and retains the normal conflict checks.
+func (s *Service) SyncNow(ctx context.Context) error {
+	s.mu.RLock()
+	var enabled []string
+	for _, lib := range s.libs {
+		if !lib.PauseNFOExports {
+			enabled = append(enabled, lib.ID)
+		}
+	}
+	s.mu.RUnlock()
+	ids, err := json.Marshal(enabled)
+	if err != nil {
+		return err
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE studio_metadata SET due=0 WHERE state='pending' AND library_id IN (SELECT value FROM json_each(?))`, string(ids)); err != nil {
+		return err
+	}
+	select {
+	case s.exportWake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
 func (s *Service) exportWorker(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -252,20 +294,21 @@ func (s *Service) exportWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			for i := 0; i < 32; i++ {
-				err := s.exportOne(ctx)
-				if errors.Is(err, sql.ErrNoRows) {
-					break
+		case <-s.exportWake:
+		}
+		for i := 0; i < 32; i++ {
+			err := s.exportOne(ctx)
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					return
 				}
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					if s.log != nil {
-						s.log.Warn("NFO export", "error", err)
-					}
-					break
+				if s.log != nil {
+					s.log.Warn("NFO export", "error", err)
 				}
+				break
 			}
 		}
 	}
@@ -317,6 +360,21 @@ func (s *Service) exportRevision(ctx context.Context, key string, revision int64
 	if s.visibleExportState(library, "pending") == "paused" {
 		return sql.ErrNoRows
 	}
+	var rate int
+	if err := s.db.QueryRowContext(ctx, "SELECT rate FROM studio_export_settings WHERE id=1").Scan(&rate); err != nil {
+		return err
+	}
+	if delay := time.Until(s.lastExport.Add(time.Second / time.Duration(max(1, rate)))); delay > 0 {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	s.lastExport = time.Now()
+	if s.visibleExportState(library, "pending") == "paused" {
+		return sql.ErrNoRows
+	}
 	publish := func() error {
 		t, _, err := s.resolveDocument(ctx, id)
 		if err != nil {
@@ -332,6 +390,45 @@ func (s *Service) exportRevision(ctx context.Context, key string, revision int64
 		if library != t.lib.ID || mediaPath != current || filepath.Dir(path) != t.dir {
 			return ErrStaleMetadata
 		}
+		recordIntent := func(observed string) error {
+			res, err := s.db.ExecContext(ctx, `UPDATE studio_metadata SET writing=?,base_xml=? WHERE title_id=? AND revision=?`, target, observed, id, rev)
+			if err != nil {
+				return err
+			}
+			if count, _ := res.RowsAffected(); count != 1 {
+				return ErrStaleMetadata
+			}
+			return nil
+		}
+		if raw := os.Getenv("POPCORN_NFO_HELPERS"); raw != "" {
+			var helpers map[string]string
+			if err := json.Unmarshal([]byte(raw), &helpers); err != nil {
+				return fmt.Errorf("invalid POPCORN_NFO_HELPERS mapping")
+			}
+			if host, ok := helpers[library]; ok {
+				media, err := filepath.Rel(t.lib.Path, t.item.Path)
+				if err != nil {
+					return err
+				}
+				file, err := filepath.Rel(t.lib.Path, path)
+				if err != nil {
+					return err
+				}
+				err = nfoexport.Publish(ctx, host, nfoexport.Request{Media: media, File: file}, target, func(hash string) error {
+					if hash == nfoexport.Digest(base) {
+						return recordIntent(base)
+					}
+					if writing.Valid && hash == nfoexport.Digest(writing.String) {
+						return recordIntent(writing.String)
+					}
+					return errExternalEdit
+				})
+				if errors.Is(err, nfoexport.ErrConflict) {
+					return errExternalEdit
+				}
+				return err
+			}
+		}
 		if _, err = os.Stat(t.item.Path); err != nil {
 			return err
 		}
@@ -346,12 +443,8 @@ func (s *Service) exportRevision(ctx context.Context, key string, revision int64
 		if string(b) != base && (!writing.Valid || string(b) != writing.String) {
 			return errExternalEdit
 		}
-		res, err := s.db.ExecContext(ctx, `UPDATE studio_metadata SET writing=?,base_xml=? WHERE title_id=? AND revision=?`, target, string(b), id, rev)
-		if err != nil {
+		if err := recordIntent(string(b)); err != nil {
 			return err
-		}
-		if count, _ := res.RowsAffected(); count != 1 {
-			return ErrStaleMetadata
 		}
 		err = writeAtomicDocument(path, []byte(target), missing)
 		if errors.Is(err, os.ErrExist) {

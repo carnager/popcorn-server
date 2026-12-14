@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./lib/api";
-import { countMissing, cx, formatBytes } from "./lib/format";
+import { countMissing, cx } from "./lib/format";
 import { useStudioTheme } from "./lib/themes";
 import type {
   InboxState,
@@ -476,7 +476,7 @@ function StudioShell() {
       const rep = await api<StudioHygieneReport>("/api/studio/hygiene/scan", { method: "POST" });
       setHygiene(rep);
     } catch (e) {
-      toast(`Hygiene scan failed: ${(e as Error).message}`, "error");
+      toast(`Storage inspection failed: ${(e as Error).message}`, "error");
     } finally {
       setScanningHygiene(false);
     }
@@ -488,22 +488,18 @@ function StudioShell() {
       try {
         const res = await api<StudioHygieneResult>("/api/studio/hygiene/apply", {
           method: "POST",
-          body: opts,
+          body: { ...opts, fingerprint: hygiene?.fingerprint },
         });
         setHygieneResult(res);
-        toast(
-          `Cleaned ${res.filesModified} NFOs · ${res.thumbsReplaced} thumbs fixed, ${res.sceneNfosRemoved} scene NFOs removed${res.clutterRemoved ? `, ${res.clutterRemoved} clutter files removed` : ""}${res.actorDirsRemoved ? `, ${res.actorsConsolidated} portraits consolidated (${res.actorDirsRemoved} folders removed)` : ""}${res.bytesReclaimed ? ` (${formatBytes(res.bytesReclaimed)} reclaimed)` : ""}`,
-          "ok",
-        );
-        await scanHygiene();
-        await postUpkeep("audit", {});
+        setHygiene(null);
+        toast(res.errors?.length ? "Storage cleanup finished with errors" : "Storage cleanup finished", res.errors?.length ? "error" : "ok");
       } catch (e) {
-        toast(`Hygiene cleanup failed: ${(e as Error).message}`, "error");
+        toast(`Storage cleanup failed: ${(e as Error).message}`, "error");
       } finally {
         setApplyingHygiene(false);
       }
     },
-    [scanHygiene, postUpkeep, toast],
+    [toast, hygiene],
   );
 
   // Poll while inbox, upkeep, or library scan is busy (visibility-aware, non-overlapping)
@@ -802,9 +798,9 @@ function StudioShell() {
                         ? `Auditing (${Math.min(100, Math.round(((upkeep.audit.done || 0) / upkeep.audit.total) * 100))}%)…`
                         : "Auditing library…"
                       : applyingHygiene
-                        ? "Cleaning NFOs…"
+                        ? "Cleaning storage…"
                         : scanningHygiene
-                          ? "Scanning NFOs…"
+                          ? "Inspecting storage…"
                           : "Inbox active…"}
               </span>
             </button>
@@ -885,6 +881,7 @@ function StudioShell() {
             scanningHygiene={scanningHygiene}
             applyingHygiene={applyingHygiene}
             hygieneResult={hygieneResult}
+            onMetadataChanged={() => { void loadCatalog(); setInspectorRefreshKey(n => n + 1); }}
             onScanHygiene={scanHygiene}
             onApplyHygiene={applyHygiene}
             onPostUpkeep={postUpkeep}

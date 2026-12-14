@@ -344,6 +344,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/studio/title/fetch-actors", a.studioFetchTitleActors)
 	mux.HandleFunc("POST /api/studio/actor/portrait", a.studioSaveActorPortrait)
 	mux.HandleFunc("GET /api/studio/title/season-poster", a.studioSeasonPoster)
+	mux.HandleFunc("POST /api/studio/exports/control", a.studioExportControl)
+	mux.HandleFunc("GET /api/studio/metadata/health", a.studioMetadataHealth)
 	mux.HandleFunc("POST /api/studio/hygiene/scan", a.studioHygieneScan)
 	mux.HandleFunc("POST /api/studio/hygiene/apply", a.studioHygieneApply)
 	mux.HandleFunc("POST /api/studio/rename/preview", a.studioRenamePreview)

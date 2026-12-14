@@ -333,14 +333,14 @@ export function ActivityView({
           {(scanningHygiene || applyingHygiene) && (
             <div className="px-4 py-2.5 flex items-center gap-4">
               <div className="w-52 shrink-0 text-xs font-semibold text-ink">
-                {applyingHygiene ? "NFO Hygiene cleanup" : "NFO Hygiene scan"}
+                {applyingHygiene ? "Storage cleanup" : "Storage inspection"}
               </div>
               <div className="flex-1 min-w-0">
                 <ProgressBar
                   label={
                     applyingHygiene
                       ? "Cleaning NFO files, artwork clutter, and consolidating portraits…"
-                      : "Scanning library NFOs, dead thumbs, clutter, and legacy .actors/ folders…"
+                      : "Inspecting storage for leftover files and legacy actor folders…"
                   }
                   indeterminate
                 />

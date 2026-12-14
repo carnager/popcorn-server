@@ -4,7 +4,10 @@ import (
 	"archive/tar"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"html"
 	"net/http"
@@ -16,10 +19,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"popcorn/internal/config"
 )
 
 // StudioHygieneItem describes one detected NFO/folder hygiene issue.
 type StudioHygieneItem struct {
+	Digest  string `json:"digest,omitempty"`
+	ID      string `json:"id,omitempty"`
 	Kind    string `json:"kind"` // "dead_thumbs", "missing_tmdb", "scene_nfo", "artwork_clutter"
 	Title   string `json:"title"`
 	Path    string `json:"path"`
@@ -31,6 +38,8 @@ type StudioHygieneItem struct {
 
 // StudioHygieneReport summarizes all detected hygiene issues across libraries.
 type StudioHygieneReport struct {
+	Fingerprint      string              `json:"fingerprint,omitempty"`
+	Pending          int                 `json:"pending"`
 	ScannedNFOs      int                 `json:"scannedNfos"`
 	DeadThumbNFOs    int                 `json:"deadThumbNfos"`
 	DeadThumbCount   int                 `json:"deadThumbCount"`
@@ -48,11 +57,13 @@ type StudioHygieneReport struct {
 
 // StudioHygieneApplyRequest chooses which cleanup passes to execute.
 type StudioHygieneApplyRequest struct {
-	FixDeadThumbs        bool `json:"fixDeadThumbs"`
-	FillTMDbIDs          bool `json:"fillTmdbIds"`
-	RemoveSceneNFOs      bool `json:"removeSceneNfos"`
-	RemoveArtworkClutter bool `json:"removeArtworkClutter"`
-	ConsolidateActors    bool `json:"consolidateActors"`
+	Fingerprint          string   `json:"fingerprint,omitempty"`
+	IDs                  []string `json:"ids"`
+	FixDeadThumbs        bool     `json:"fixDeadThumbs"`
+	FillTMDbIDs          bool     `json:"fillTmdbIds"`
+	RemoveSceneNFOs      bool     `json:"removeSceneNfos"`
+	RemoveArtworkClutter bool     `json:"removeArtworkClutter"`
+	ConsolidateActors    bool     `json:"consolidateActors"`
 }
 
 // StudioHygieneResult summarizes what was repaired.
@@ -97,7 +108,7 @@ func isLegacyOrBrokenThumb(thumb string) bool {
 	return h == "m.media-amazon.com"
 }
 
-func checkURLAlive(ctx context.Context, raw string) bool {
+func confirmedMissingThumb(ctx context.Context, raw string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, raw, nil)
@@ -110,8 +121,7 @@ func checkURLAlive(ctx context.Context, raw string) bool {
 		return false
 	}
 	_ = resp.Body.Close()
-	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	return resp.StatusCode == http.StatusOK && (strings.Contains(ct, "image") || ct == "")
+	return resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone
 }
 
 type nfoRootProbe struct {
@@ -119,6 +129,7 @@ type nfoRootProbe struct {
 	Title     string   `xml:"title"`
 	TMDbID    string   `xml:"tmdbid"`
 	IMDbID    string   `xml:"imdbid"`
+	TVDbID    string   `xml:"tvdbid"`
 	ID        string   `xml:"id"`
 	UniqueIDs []struct {
 		Type  string `xml:"type,attr"`
@@ -144,6 +155,7 @@ func parseNFOProbe(data []byte) (nfoRootProbe, bool) {
 func probeIDs(p nfoRootProbe) (tmdbID int, imdbID string, tvdbID int) {
 	tmdbID, _ = strconv.Atoi(strings.TrimSpace(p.TMDbID))
 	imdbID = strings.TrimSpace(p.IMDbID)
+	tvdbID, _ = strconv.Atoi(strings.TrimSpace(p.TVDbID))
 	for _, u := range p.UniqueIDs {
 		val := strings.TrimSpace(u.Value)
 		if val == "" {
@@ -170,8 +182,7 @@ func probeIDs(p nfoRootProbe) (tmdbID int, imdbID string, tvdbID int) {
 	return tmdbID, imdbID, tvdbID
 }
 
-// StudioHygieneScan inspects top-level NFOs across configured libraries for
-// legacy/dead actor thumb URLs, missing TMDb IDs, and leftover scene NFOs.
+// StudioHygieneScan is an explicit inspection of physical storage only.
 func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, error) {
 	sharedActors := s.sharedActorsDir()
 	rep := StudioHygieneReport{
@@ -179,10 +190,13 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 		Items:     []StudioHygieneItem{},
 		ScannedAt: time.Now().Format(time.RFC3339),
 	}
-	for _, lib := range s.libs {
+	s.mu.RLock()
+	libs := append([]config.Library(nil), s.libs...)
+	s.mu.RUnlock()
+	for _, lib := range libs {
 		entries, err := os.ReadDir(lib.Path)
 		if err != nil {
-			continue
+			return rep, fmt.Errorf("cannot inspect %s: %w", lib.ID, err)
 		}
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
@@ -194,11 +208,11 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 			dir := filepath.Join(lib.Path, entry.Name())
 			sub, err := os.ReadDir(dir)
 			if err != nil {
-				continue
+				return rep, err
 			}
 			var nfoFiles []string
 			for _, f := range sub {
-				if !f.IsDir() && strings.HasSuffix(strings.ToLower(f.Name()), ".nfo") {
+				if f.Type().IsRegular() && strings.HasSuffix(strings.ToLower(f.Name()), ".nfo") {
 					nfoFiles = append(nfoFiles, filepath.Join(dir, f.Name()))
 				}
 			}
@@ -206,60 +220,34 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 				continue
 			}
 			var validCount int
-			var invalidFiles []string
+			invalidFiles := map[string][32]byte{}
 			for _, p := range nfoFiles {
 				data, err := os.ReadFile(p)
 				if err != nil {
-					continue
+					return rep, err
 				}
-				probe, ok := parseNFOProbe(data)
-				if !ok {
-					invalidFiles = append(invalidFiles, p)
-					continue
-				}
-				validCount++
-				rep.ScannedNFOs++
-				rel, _ := filepath.Rel(lib.Path, p)
-				title := strings.TrimSpace(probe.Title)
-				if title == "" {
-					title = entry.Name()
-				}
-				tmdbID, imdbID, tvdbID := probeIDs(probe)
-				if tmdbID == 0 && (imdbID != "" || tvdbID > 0) {
-					rep.MissingTMDbNFOs++
-					rep.Items = append(rep.Items, StudioHygieneItem{
-						Kind:    "missing_tmdb",
-						Title:   title,
-						Path:    p,
-						RelPath: filepath.ToSlash(rel),
-						Detail:  fmt.Sprintf("Has external ID (%s) but no TMDb ID", firstNonEmpty(imdbID, strconv.Itoa(tvdbID))),
-					})
-				}
-				dead := 0
-				for _, a := range probe.Actors {
-					if isLegacyOrBrokenThumb(strings.TrimSpace(a.Thumb)) {
-						dead++
-					}
-				}
-				if dead > 0 {
-					rep.DeadThumbNFOs++
-					rep.DeadThumbCount += dead
-					rep.Items = append(rep.Items, StudioHygieneItem{
-						Kind:    "dead_thumbs",
-						Title:   title,
-						Path:    p,
-						RelPath: filepath.ToSlash(rel),
-						Detail:  fmt.Sprintf("%d legacy/dead actor thumb URLs", dead),
-						Count:   dead,
-					})
+				if _, ok := parseNFOProbe(data); ok {
+					validCount++
+					rep.ScannedNFOs++
+				} else if text := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff")); text != "" && !strings.HasPrefix(text, "<") && !strings.EqualFold(filepath.Base(p), "movie.nfo") && !strings.EqualFold(filepath.Base(p), "tvshow.nfo") {
+					// Never offer malformed XML or a recognized metadata path for removal.
+					invalidFiles[p] = sha256.Sum256(data)
 				}
 			}
 			if validCount > 0 && len(invalidFiles) > 0 {
-				for _, p := range invalidFiles {
+				for p, digest := range invalidFiles {
+					var indexed bool
+					if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM studio_metadata WHERE path=?) OR EXISTS(SELECT 1 FROM media_items WHERE nfo_path=?)", p, p).Scan(&indexed); err != nil {
+						return rep, err
+					}
+					if indexed {
+						continue
+					}
 					rel, _ := filepath.Rel(lib.Path, p)
 					rep.SceneNFOCount++
 					rep.Items = append(rep.Items, StudioHygieneItem{
 						Kind:    "scene_nfo",
+						Digest:  fmt.Sprintf("%x", digest),
 						Title:   entry.Name(),
 						Path:    p,
 						RelPath: filepath.ToSlash(rel),
@@ -355,8 +343,17 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 		if rep.Items[i].Kind != rep.Items[j].Kind {
 			return rep.Items[i].Kind < rep.Items[j].Kind
 		}
-		return strings.ToLower(rep.Items[i].Title) < strings.ToLower(rep.Items[j].Title)
+		a, b := strings.ToLower(rep.Items[i].Title), strings.ToLower(rep.Items[j].Title)
+		if a == b {
+			return rep.Items[i].Path < rep.Items[j].Path
+		}
+		return a < b
 	})
+	data, err := json.Marshal(rep.Items)
+	if err != nil {
+		return rep, err
+	}
+	rep.Fingerprint = fmt.Sprintf("%x", sha256.Sum256(data))
 	return rep, nil
 }
 
@@ -369,22 +366,22 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func backupFilesTarGz(dest string, files []string) error {
+func backupFilesTarGz(dest string, files []string) (err error) {
 	if len(files) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
 	}
-	f, err := os.Create(dest)
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	gw := gzip.NewWriter(f)
-	defer gw.Close()
+	defer func() { err = errors.Join(err, gw.Close()) }()
 	tw := tar.NewWriter(gw)
-	defer tw.Close()
+	defer func() { err = errors.Join(err, tw.Close()) }()
 	seen := map[string]bool{}
 	for _, p := range files {
 		if seen[p] {
@@ -393,11 +390,11 @@ func backupFilesTarGz(dest string, files []string) error {
 		seen[p] = true
 		data, err := os.ReadFile(p)
 		if err != nil {
-			continue
+			return err
 		}
 		st, err := os.Stat(p)
 		if err != nil {
-			continue
+			return err
 		}
 		hdr := &tar.Header{
 			Name:    strings.TrimPrefix(filepath.ToSlash(p), "/"),
@@ -418,18 +415,38 @@ func backupFilesTarGz(dest string, files []string) error {
 // StudioHygieneApply backs up all affected NFO files and runs the selected
 // cleanup repairs safely.
 func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApplyRequest) (StudioHygieneResult, error) {
-	rep, err := s.StudioHygieneScan(ctx)
-	if err != nil {
-		return StudioHygieneResult{}, err
-	}
 	var res StudioHygieneResult
+	var rep StudioHygieneReport
+	if req.RemoveSceneNFOs || req.RemoveArtworkClutter || req.ConsolidateActors {
+		var err error
+		rep, err = s.StudioHygieneScan(ctx)
+		if err != nil {
+			return res, err
+		}
+		if req.Fingerprint != "" && req.Fingerprint != rep.Fingerprint {
+			return res, errors.New("cleanup candidates changed, inspect storage again")
+		}
+	}
+	if req.FillTMDbIDs || req.FixDeadThumbs {
+		health, err := s.MetadataHealth(ctx)
+		if err != nil {
+			return res, err
+		}
+		selected := map[string]bool{}
+		for _, id := range req.IDs {
+			selected[id] = true
+		}
+		for _, item := range health.Items {
+			if req.IDs == nil || selected[item.ID] {
+				rep.Items = append(rep.Items, item)
+			}
+		}
+	}
 	var toBackup []string
 	hasClutter := false
 	hasLegacyActors := false
 	for _, it := range rep.Items {
-		if (it.Kind == "dead_thumbs" && req.FixDeadThumbs) ||
-			(it.Kind == "missing_tmdb" && req.FillTMDbIDs) ||
-			(it.Kind == "scene_nfo" && req.RemoveSceneNFOs) {
+		if it.Kind == "scene_nfo" && req.RemoveSceneNFOs {
 			toBackup = append(toBackup, it.Path)
 		}
 		if it.Kind == "artwork_clutter" && req.RemoveArtworkClutter {
@@ -439,7 +456,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 			hasLegacyActors = true
 		}
 	}
-	if len(toBackup) == 0 && !hasClutter && !hasLegacyActors {
+	if !req.FixDeadThumbs && !req.FillTMDbIDs && len(toBackup) == 0 && !hasClutter && !hasLegacyActors {
 		return res, nil
 	}
 
@@ -448,7 +465,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
 			backupDir = filepath.Join(home, ".local", "share", "popcorn", "backups")
 		}
-		backupPath := filepath.Join(backupDir, fmt.Sprintf("nfo-hygiene-%s.tar.gz", time.Now().Format("20060102-150405")))
+		backupPath := filepath.Join(backupDir, fmt.Sprintf("nfo-hygiene-%s.tar.gz", time.Now().Format("20060102-150405.000000000")))
 		if err := backupFilesTarGz(backupPath, toBackup); err != nil {
 			return res, fmt.Errorf("backup failed: %w", err)
 		}
@@ -457,6 +474,8 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 
 	changedDirs := map[string]map[string]bool{}
 	markChanged := func(path string) {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
 		for _, lib := range s.libs {
 			if rel, err := filepath.Rel(lib.Path, path); err == nil && !strings.HasPrefix(rel, "..") {
 				if changedDirs[lib.ID] == nil {
@@ -472,6 +491,11 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 	if req.RemoveSceneNFOs {
 		for _, it := range rep.Items {
 			if it.Kind != "scene_nfo" {
+				continue
+			}
+			data, err := os.ReadFile(it.Path)
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != it.Digest {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s changed or became unavailable, skipped", it.RelPath))
 				continue
 			}
 			if err := os.Remove(it.Path); err != nil {
@@ -598,48 +622,33 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 		}
 	}
 
-	// Only the live inspection and backups need disk. Bind each repair to
-	// the indexed document and re-read its revision before the next repair.
-	type repairTarget struct {
-		title   *upkeepTitle
-		episode *episodeRef
-	}
-	targets := map[string]repairTarget{}
-	if req.FillTMDbIDs || req.FixDeadThumbs {
-		titles, err := s.indexedUpkeepTitles(ctx)
+	// Resolve by database ID. Never fall back to reading the disk copy.
+	input := func(it StudioHygieneItem) (*upkeepTitle, StudioTitleDetail, string, error) {
+		t, _, err := s.resolveStudioTitleLite(ctx, it.ID)
 		if err != nil {
-			return res, err
+			return nil, StudioTitleDetail{}, "", err
 		}
-		for _, t := range titles {
-			targets[t.nfo] = repairTarget{title: t}
-			if t.Kind == "movie" && !t.flat {
-				targets[filepath.Join(t.dir, "movie.nfo")] = repairTarget{title: t}
-			}
-			for i := range t.episodes {
-				ep := &t.episodes[i]
-				targets[nfoFor(ep.video)] = repairTarget{t, ep}
-			}
-		}
-	}
-	input := func(path string) (*upkeepTitle, StudioTitleDetail, string, error) {
-		target, ok := targets[path]
-		if !ok {
-			return nil, StudioTitleDetail{}, "", fmt.Errorf("NFO is not indexed: %s", path)
-		}
-		t, d, raw, err := s.maintenanceInput(ctx, target.title, target.episode)
-		if err == nil && (d.NFOPath != path || d.ExportState == "conflict") {
+		d, raw, err := s.savedDetail(ctx, it.ID)
+		if err == nil && (d.Title.LibraryID != t.lib.ID || d.NFOPath != it.Path || filepath.Dir(it.Path) != t.dir || d.ExportState == "conflict") {
 			err = ErrStaleMetadata
 		}
+		t.nfo = it.Path
 		return t, d, raw, err
 	}
 
+	s.mu.RLock()
+	tmdb := s.tmdb
+	s.mu.RUnlock()
 	// 2. Fill missing TMDb IDs via TMDb /3/find
-	if req.FillTMDbIDs && s.tmdb != nil {
+	if req.FillTMDbIDs && tmdb == nil {
+		res.Errors = append(res.Errors, "TMDb is not configured")
+	}
+	if req.FillTMDbIDs && tmdb != nil {
 		for _, it := range rep.Items {
 			if it.Kind != "missing_tmdb" {
 				continue
 			}
-			target, detail, data, err := input(it.Path)
+			target, detail, data, err := input(it)
 			if err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 				continue
@@ -648,7 +657,10 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 			if !ok {
 				continue
 			}
-			_, imdbID, tvdbID := probeIDs(probe)
+			existing, imdbID, tvdbID := probeIDs(probe)
+			if existing > 0 {
+				continue
+			}
 			kind := "movie"
 			if probe.XMLName.Local == "tvshow" {
 				kind = "tv"
@@ -668,7 +680,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 					ID int `json:"id"`
 				} `json:"tv_results"`
 			}
-			if err := s.tmdb.Get(ctx, "/3/find/"+extID, url.Values{"external_source": {source}}, &found); err != nil {
+			if err := tmdb.Get(ctx, "/3/find/"+extID, url.Values{"external_source": {source}}, &found); err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 				continue
 			}
@@ -704,7 +716,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 			if it.Kind != "dead_thumbs" {
 				continue
 			}
-			target, detail, data, err := input(it.Path)
+			target, detail, data, err := input(it)
 			if err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 				continue
@@ -716,7 +728,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 			tmdbID, _, _ := probeIDs(probe)
 			exact := map[string]string{}
 			folded := map[string]string{}
-			if tmdbID > 0 && s.tmdb != nil {
+			if tmdbID > 0 && tmdb != nil {
 				paths := []string{fmt.Sprintf("/3/movie/%d/credits", tmdbID)}
 				if probe.XMLName.Local == "tvshow" {
 					paths = []string{fmt.Sprintf("/3/tv/%d/aggregate_credits", tmdbID), fmt.Sprintf("/3/tv/%d/credits", tmdbID)}
@@ -728,7 +740,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 							Profile string `json:"profile_path"`
 						} `json:"cast"`
 					}
-					if err := s.tmdb.Get(ctx, p, nil, &c); err == nil {
+					if err := tmdb.Get(ctx, p, nil, &c); err == nil {
 						for _, a := range c.Cast {
 							if a.Name == "" || a.Profile == "" {
 								continue
@@ -769,7 +781,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 					res.ThumbsReplaced++
 					return reActorThumb.ReplaceAllString(blk, "${1}"+xmlEscapeText(newURL)+"${3}")
 				}
-				if strings.HasPrefix(thumb, "/config/") || !checkURLAlive(ctx, thumb) {
+				if strings.HasPrefix(thumb, "/config/") || confirmedMissingThumb(ctx, thumb) {
 					changed = true
 					res.ThumbsStripped++
 					return reActorThumb.ReplaceAllString(blk, "")

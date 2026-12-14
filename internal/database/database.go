@@ -112,6 +112,27 @@ CREATE TABLE IF NOT EXISTS studio_metadata (
  message TEXT NOT NULL DEFAULT '', attempts INTEGER NOT NULL DEFAULT 0,
  due INTEGER NOT NULL DEFAULT 0, writing TEXT
 );
+CREATE TABLE IF NOT EXISTS studio_health (
+ title_id TEXT PRIMARY KEY REFERENCES studio_metadata(title_id) ON DELETE CASCADE ON UPDATE CASCADE,
+ findings TEXT, title TEXT, provider_id TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_studio_health_dirty ON studio_health(title_id) WHERE findings IS NULL;
+CREATE TRIGGER IF NOT EXISTS health_added AFTER INSERT ON studio_metadata BEGIN
+ INSERT OR IGNORE INTO studio_health(title_id) VALUES(new.title_id);
+END;
+CREATE TRIGGER IF NOT EXISTS health_changed AFTER UPDATE OF xml ON studio_metadata WHEN new.xml IS NOT old.xml BEGIN
+ UPDATE studio_health SET findings=NULL,title=NULL,provider_id=NULL WHERE title_id=new.title_id;
+END;
+INSERT OR IGNORE INTO studio_health(title_id) SELECT title_id FROM studio_metadata;
+CREATE TABLE IF NOT EXISTS studio_export_settings (
+ id INTEGER PRIMARY KEY CHECK(id=1), rate INTEGER NOT NULL DEFAULT 32,
+ last_success INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO studio_export_settings(id) VALUES(1);
+CREATE TRIGGER IF NOT EXISTS studio_export_success AFTER UPDATE OF state ON studio_metadata
+ WHEN old.state='pending' AND new.state='synced' BEGIN
+ UPDATE studio_export_settings SET last_success=unixepoch() WHERE id=1;
+END;
 CREATE INDEX IF NOT EXISTS idx_studio_paths ON studio_metadata(library_id,media_path);
 CREATE INDEX IF NOT EXISTS idx_studio_exports ON studio_metadata(state,due);
 CREATE TABLE IF NOT EXISTS media_items (

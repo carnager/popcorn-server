@@ -1,3 +1,4 @@
+import { MetadataHealth } from "./MetadataHealth";
 import { useMemo, useState } from "react";
 import {
   AlertTriangle,
@@ -23,7 +24,7 @@ import { Button, EmptyBox, Pill, ProgressBar } from "../components/ui";
 
 const EMPTY_UPKEEP_LIST: UpkeepTitle[] = [];
 
-type HealthTab = "extras" | "hygiene" | "ratings";
+type HealthTab = "metadata" | "extras" | "hygiene" | "ratings";
 
 export interface HygieneApplyOptions {
   fixDeadThumbs: boolean;
@@ -42,6 +43,7 @@ export function HealthView({
   onScanHygiene,
   onApplyHygiene,
   onPostUpkeep,
+  onMetadataChanged,
   onOpenTitle,
   onOpenCookiesSettings,
 }: {
@@ -53,10 +55,11 @@ export function HealthView({
   onScanHygiene: () => Promise<void>;
   onApplyHygiene: (opts: HygieneApplyOptions) => Promise<void>;
   onPostUpkeep: (action: string, body?: unknown) => Promise<void>;
+  onMetadataChanged: () => void;
   onOpenTitle: (id: string) => void;
   onOpenCookiesSettings?: () => void;
 }) {
-  const [tab, setTab] = useState<HealthTab>("extras");
+  const [tab, setTab] = useState<HealthTab>("metadata");
   const [kind, setKind] = useState<string>("");
   const [showUnavail, setShowUnavail] = useState(false);
   const [search, setSearch] = useState("");
@@ -64,9 +67,9 @@ export function HealthView({
   const [dismissedTaskId, setDismissedTaskId] = useState<number | null>(null);
 
   const [hygieneOpts, setHygieneOpts] = useState<HygieneApplyOptions>({
-    fixDeadThumbs: true,
-    fillTmdbIds: true,
-    removeSceneNfos: true,
+    fixDeadThumbs: false,
+    fillTmdbIds: false,
+    removeSceneNfos: false,
     removeArtworkClutter: false,
     consolidateActors: false,
   });
@@ -120,7 +123,11 @@ export function HealthView({
   );
 
   const scanHygiene = () => void onScanHygiene();
-  const applyHygiene = () => void onApplyHygiene(hygieneOpts);
+  const applyHygiene = () => {
+    if (window.confirm("Apply the selected cleanup actions across all libraries, including hidden results? Only removed release NFOs are backed up. Artwork removal and actor consolidation cannot be undone.")) {
+      void onApplyHygiene(hygieneOpts);
+    }
+  };
 
   const fillLabel = selectedKind
     ? `Fill ${titleCountFor(selectedKind as keyof MissingCounts)} (${EXTRA_KINDS.find(([k]) => k === selectedKind)?.[1].toLowerCase()})`
@@ -149,6 +156,7 @@ export function HealthView({
         <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
           {(
             [
+              ["metadata", "Metadata health", undefined, <ShieldCheck key="i" className="h-3.5 w-3.5" />],
               [
                 "extras",
                 "Missing Extras",
@@ -157,7 +165,7 @@ export function HealthView({
               ],
               [
                 "hygiene",
-                "NFO Hygiene",
+                "Storage cleanup",
                 hygiene ? hygieneTotalIssues : undefined,
                 <Wrench key="i" className="h-3.5 w-3.5" />,
               ],
@@ -237,7 +245,7 @@ export function HealthView({
                 onClick={scanHygiene}
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
-                {hygiene ? "Re-scan NFOs" : "Scan NFOs"}
+                {hygiene ? "Inspect again" : "Inspect storage"}
               </Button>
               {hygiene && (hygiene.items?.length || 0) > 0 && (
                 <Button
@@ -248,7 +256,7 @@ export function HealthView({
                   onClick={applyHygiene}
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  Clean up (with backup)
+                  Apply cleanup
                 </Button>
               )}
             </>
@@ -278,6 +286,7 @@ export function HealthView({
         </div>
       </div>
 
+      {tab === "metadata" && <MetadataHealth onOpenTitle={onOpenTitle} onChanged={onMetadataChanged} />}
       {/* Live background task strip */}
       {(running && task) || Boolean(audit?.auditing) || scanningHygiene || applyingHygiene ? (
         <div className="shrink-0 border-b border-accent/30 bg-accent-soft/35 px-4 py-2.5 flex items-center gap-4">
@@ -305,7 +314,7 @@ export function HealthView({
                 label={
                   applyingHygiene
                     ? "Cleaning NFO files, artwork clutter, and consolidating portraits…"
-                    : "Scanning library NFOs, dead actor URLs, unused artwork, and legacy .actors/ folders…"
+                    : "Looking for leftover files and legacy actor folders on storage…"
                 }
                 indeterminate
               />
@@ -579,12 +588,6 @@ export function HealthView({
                   Scanned <strong className="font-semibold text-ink">{hygiene.scannedNfos.toLocaleString()}</strong> NFOs
                 </span>
                 <span className="text-ink-3">
-                  Dead thumbs <strong className={cx("font-semibold", hygiene.deadThumbCount > 0 ? "text-warn" : "text-ink")}>{hygiene.deadThumbCount.toLocaleString()}</strong>
-                </span>
-                <span className="text-ink-3">
-                  Missing TMDb IDs <strong className={cx("font-semibold", hygiene.missingTmdbNfos > 0 ? "text-warn" : "text-ink")}>{hygiene.missingTmdbNfos.toLocaleString()}</strong>
-                </span>
-                <span className="text-ink-3">
                   Scene NFOs <strong className={cx("font-semibold", hygiene.sceneNfoCount > 0 ? "text-warn" : "text-ink")}>{hygiene.sceneNfoCount.toLocaleString()}</strong>
                 </span>
                 <span className="text-ink-3">
@@ -600,24 +603,6 @@ export function HealthView({
 
               {(hygiene.items?.length || 0) > 0 && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-2 border-t border-line text-xs">
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-ink-2">
-                    <input
-                      type="checkbox"
-                      checked={hygieneOpts.fixDeadThumbs}
-                      onChange={(e) => setHygieneOpts((p) => ({ ...p, fixDeadThumbs: e.target.checked }))}
-                      className="accent-accent"
-                    />
-                    Fix dead actor thumbs ({hygiene.deadThumbNfos.toLocaleString()})
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-ink-2">
-                    <input
-                      type="checkbox"
-                      checked={hygieneOpts.fillTmdbIds}
-                      onChange={(e) => setHygieneOpts((p) => ({ ...p, fillTmdbIds: e.target.checked }))}
-                      className="accent-accent"
-                    />
-                    Fill missing TMDb IDs ({hygiene.missingTmdbNfos.toLocaleString()})
-                  </label>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer text-ink-2">
                     <input
                       type="checkbox"
@@ -669,17 +654,14 @@ export function HealthView({
           {hygieneResult && (
             <div className="shrink-0 border-b border-ok/30 bg-ok/8 px-4 py-2 text-xs text-ok flex flex-wrap items-center justify-between gap-2">
               <div>
-                Done: {hygieneResult.filesModified.toLocaleString()} NFOs updated ·{" "}
-                {hygieneResult.thumbsReplaced.toLocaleString()} thumbs fixed ·{" "}
-                {hygieneResult.thumbsStripped.toLocaleString()} dead stripped ·{" "}
-                {hygieneResult.tmdbIdsAdded.toLocaleString()} TMDb IDs added ·{" "}
-                {hygieneResult.sceneNfosRemoved.toLocaleString()} scene NFOs removed
+                Done · {hygieneResult.sceneNfosRemoved.toLocaleString()} scene NFOs removed
                 {hygieneResult.clutterRemoved > 0 &&
                   ` · ${hygieneResult.clutterRemoved.toLocaleString()} unused artwork removed`}
                 {(hygieneResult.actorDirsRemoved || 0) > 0 &&
                   ` · ${hygieneResult.actorsConsolidated.toLocaleString()} portraits consolidated, ${hygieneResult.actorDirsRemoved.toLocaleString()} legacy .actors/ removed`}
                 {hygieneResult.bytesReclaimed > 0 && ` (${formatBytes(hygieneResult.bytesReclaimed)} reclaimed)`}.
               </div>
+              {hygieneResult.errors?.map((e,i) => <p role="alert" key={i} className="text-danger">{e}</p>)}
               {hygieneResult.backupPath && (
                 <span className="font-mono text-[11.5px] text-ink-2">Backup: {hygieneResult.backupPath}</span>
               )}
@@ -703,12 +685,12 @@ export function HealthView({
             {!hygiene ? (
               <EmptyBox
                 icon={<Wrench className="h-7 w-7" />}
-                title="NFO Hygiene not scanned"
-                subtitle="Scan your libraries for dead actor image URLs, missing TMDb IDs, scene .nfo files, unused Kodi/tMM artwork clutter, and legacy per-folder .actors/ directories."
+                title="Storage has not been inspected"
+                subtitle="Reads library folders on disk to find leftover release notes, unused artwork and old actor folders. This may take time on network storage."
                 action={
                   <Button size="sm" variant="primary" loading={scanningHygiene} onClick={scanHygiene}>
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    Scan NFOs
+                    Inspect storage
                   </Button>
                 }
               />

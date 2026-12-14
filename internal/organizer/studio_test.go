@@ -127,11 +127,32 @@ func TestStudioHygieneScanAndApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rep.SceneNFOCount != 1 || rep.DeadThumbNFOs != 1 || rep.MissingTMDbNFOs != 1 {
+	if _, err := h.s.StudioTitleDetail(h.ctx, "m:91"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.checkMetadataBatch(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	health, err := h.s.MetadataHealth(h.ctx)
+	if err != nil || health.DeadThumbNFOs != 1 || health.MissingTMDbNFOs != 1 {
+		t.Fatal(health, err)
+	}
+	if rep.SceneNFOCount != 1 || rep.DeadThumbNFOs != 0 || rep.MissingTMDbNFOs != 0 {
 		t.Fatalf("unexpected hygiene report: %+v", rep)
 	}
 
+	if err := os.WriteFile(sceneNFO, []byte("Updated release notes"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.StudioHygieneApply(h.ctx, StudioHygieneApplyRequest{Fingerprint: rep.Fingerprint, RemoveSceneNFOs: true}); err == nil || !fileExists(sceneNFO) {
+		t.Fatal("removed unreviewed content")
+	}
+	rep, err = h.s.StudioHygieneScan(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	res, err := h.s.StudioHygieneApply(context.Background(), StudioHygieneApplyRequest{
+		Fingerprint:     rep.Fingerprint,
 		FixDeadThumbs:   true,
 		FillTMDbIDs:     true,
 		RemoveSceneNFOs: true,

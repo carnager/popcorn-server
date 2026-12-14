@@ -345,6 +345,19 @@ func (a *App) studioSeasonPoster(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, p)
 }
 
+func (a *App) studioMetadataHealth(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	rep, err := a.organizer.MetadataHealth(r.Context())
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	writeJSON(w, 200, rep)
+}
+
 func (a *App) studioHygieneScan(w http.ResponseWriter, r *http.Request) {
 	if !a.requireInbox(w, r) {
 		return
@@ -565,6 +578,35 @@ func (a *App) studioDeleteTitle(w http.ResponseWriter, r *http.Request) {
 		"trashedTo", res.TrashedTo,
 	)
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (a *App) studioExportControl(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	var in struct {
+		Rate    *int `json:"rate"`
+		SyncNow bool `json:"syncNow"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil || (in.Rate != nil) == in.SyncNow {
+		http.Error(w, "specify rate or syncNow", 400)
+		return
+	}
+	var err error
+	if in.SyncNow {
+		err = a.organizer.SyncNow(r.Context())
+	} else {
+		if *in.Rate < 1 || *in.Rate > 32 {
+			http.Error(w, "choose 1 to 32 files per second", 400)
+			return
+		}
+		err = a.organizer.SetExportRate(r.Context(), *in.Rate)
+	}
+	if err != nil {
+		http.Error(w, "could not update exports", 500)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func (a *App) studioExports(w http.ResponseWriter, r *http.Request) {

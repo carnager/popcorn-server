@@ -448,7 +448,8 @@ export interface UpkeepState {
 }
 
 export interface StudioHygieneItem {
-  kind: "dead_thumbs" | "missing_tmdb" | "scene_nfo" | "artwork_clutter" | "legacy_actors";
+  id?: string;
+  kind: "duplicate" | "unmatched" | "invalid" | "incomplete" | "inconsistent" | "missing" | "dead_thumbs" | "missing_tmdb" | "scene_nfo" | "artwork_clutter" | "legacy_actors";
   title: string;
   path: string;
   relPath: string;
@@ -458,6 +459,8 @@ export interface StudioHygieneItem {
 }
 
 export interface StudioHygieneReport {
+  fingerprint?: string;
+  pending: number;
   scannedNfos: number;
   deadThumbNfos: number;
   deadThumbCount: number;

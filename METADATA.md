@@ -66,9 +66,31 @@ will be checked against the file on disk before publishing. Resolve conflicts
 and drain pending exports before moving a show or deleting managed titles.
 
 This setting covers metadata export. It does not make the entire library
-read-only. New imports can create files. Live hygiene inspections, backups,
+read-only. New imports can create files. Explicit storage inspections, backups,
 artwork, actor downloads and missing-asset checks still access the filesystem.
 Provider rescrapes and ratings refreshes still need their data providers.
+
+## Metadata health and file synchronization
+
+In Studio, open **Maintenance → Metadata health**. popcornd checks saved XML
+in small batches, including after an import or edit. The report counts stored
+documents, including multi-episode files, and shows how many are still pending.
+It cannot discover a file that has never been imported. Reading this report
+works offline. It flags structural problems, missing titles, legacy actor links
+and missing or shared movie and show IDs. Two editions can share an ID.
+
+Filter before confirming repairs. They apply to all matching titles, including
+those beyond the first page. Provider lookups need network access. Saved
+changes enter the same export queue as editor changes. For leftover release
+notes, artwork and old actor folders, use **Storage cleanup**. Inspection
+and cleanup access mounted storage. Only removed release NFOs are archived.
+
+Open **Activity → NFO synchronization** to review retries and conflicts.
+The server stores the global speed limit in SQLite (1–32 files per second,
+default 32). **Sync now** makes pending retries eligible immediately. It
+keeps the speed limit, library pauses and conflict checks. Ordinary mounted
+exports need no extra setup. An [optional SSH helper](packaging/popcorn-watch.md#optional-nfo-publication)
+can publish files directly on the storage host.
 
 ## Restore or rollback
 

@@ -216,6 +216,8 @@ type Service struct {
 	incomingCustom   bool   // true when inbox.incoming is explicitly set in app_settings
 	incomingOverride string // custom path, or "" when explicitly disabled
 	exportMu         sync.Mutex
+	exportWake       chan struct{}
+	lastExport       time.Time
 	revision         atomic.Int64
 	pulseMu   sync.Mutex
 	pulseAt   time.Time
@@ -267,6 +269,7 @@ const recheckWhileViewed = 10 * time.Minute
 // New loads the saved settings.
 func New(ctx context.Context, opts Options) *Service {
 	s := &Service{
+		exportWake:       make(chan struct{}, 1),
 		onMetadataCommit: opts.OnMetadataCommit,
 		db: opts.DB, log: opts.Log, tmdb: opts.TMDb, libs: opts.Libraries,
 		items: opts.Items, itemByID: opts.ItemByID, episodesByDir: opts.EpisodesByDir, showTMDbID: opts.ShowTMDbID, lister: opts.Lister,

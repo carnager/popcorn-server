@@ -58,6 +58,7 @@ func (s *Service) Start(ctx context.Context) {
 	s.wake = make(chan struct{}, 1)
 	go s.worker(ctx)
 	go s.exportWorker(ctx)
+	go s.healthWorker(ctx)
 	if s.itemByID != nil {
 		go s.inventoryWorker(ctx)
 	}
