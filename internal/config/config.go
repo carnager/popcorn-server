@@ -82,6 +82,7 @@ func (c Config) EffectiveActorsDir() string {
 }
 
 type Library struct {
+	PauseNFOExports bool `json:"pauseNfoExports,omitempty" toml:"pauseNfoExports"`
 	ID   string `json:"id" toml:"id"`
 	Name string `json:"name" toml:"name"`
 	Path string `json:"path" toml:"path"`

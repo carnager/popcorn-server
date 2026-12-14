@@ -79,7 +79,7 @@ func (s *Service) overlayEpisodes(ctx context.Context, d *StudioTitleDetail) err
 			if title.String != "" {
 				e.Title = title.String
 			}
-			e.ExportState, e.ExportError = state, msg
+			e.ExportState, e.ExportError = s.visibleExportState(d.Title.LibraryID, state), msg
 			if state == "synced" {
 				e.HasNFO = present
 			}

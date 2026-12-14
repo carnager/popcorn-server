@@ -2,11 +2,13 @@ package organizer
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"popcorn/internal/config"
 	"popcorn/internal/database"
 	"popcorn/internal/media"
 )
@@ -312,5 +314,46 @@ func TestRestorePendingExportAfterLostAcknowledgement(t *testing.T) {
 	got, _, err := restored.savedDetail(h.ctx, "m:1")
 	if err != nil || got.ExportState != "synced" || got.Revision != next.Revision || got.NFO.Title != "Recovered" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestLibraryExportPauseAndResume(t *testing.T) {
+	h := newHarness(t)
+	_, item := h.libraryMovie(t)
+	h.s.exportMu.Lock()
+	defer h.s.exportMu.Unlock()
+	libs := append([]config.Library(nil), h.s.libs...)
+	libs[0].PauseNFOExports = true
+	s := &Service{db: h.s.db, items: h.s.items, libs: libs}
+	d, err := s.StudioTitleDetail(h.ctx, "m:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"First", "Latest"} {
+		d.NFO.Title = title
+		d, err = s.SaveMetadata(h.ctx, "m:7", d.NFO, &d.Revision)
+		if err != nil || d.ExportState != "paused" {
+			t.Fatal(d, err)
+		}
+	}
+	if _, err = s.db.Exec("UPDATE studio_metadata SET due=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.exportOne(h.ctx); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(nfoFor(item.Path)); err != nil || string(raw) != sampleNFO {
+		t.Fatal(string(raw), err)
+	}
+	if state := s.visibleExportState("tv", "pending"); state != "pending" {
+		t.Fatal(state)
+	}
+	libs[0].PauseNFOExports = false
+	s.UpdateConfig(libs, nil, "", "", "", "", "", "")
+	if err = s.exportOne(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if doc, ok := readStudioNFO(nfoFor(item.Path), filepath.Dir(item.Path), nil); !ok || doc.Title != "Latest" {
+		t.Fatal(doc)
 	}
 }

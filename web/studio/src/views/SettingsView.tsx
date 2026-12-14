@@ -266,7 +266,7 @@ function LibrariesPanel({
   }, [settings?.nfoLanguage, settings?.nfoFallbackLanguage]);
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ name: "", path: "", type: "movies" });
+  const [editForm, setEditForm] = useState({ name: "", path: "", type: "movies", pauseNfoExports: false });
 
   // Folder browser
   const [browseTarget, setBrowseTarget] = useState<"new" | "edit" | "actors" | null>(null);
@@ -492,6 +492,11 @@ function LibrariesPanel({
                           Save
                         </Button>
                       </div>
+                      <label className="sm:col-span-12 flex items-center gap-2 text-xs text-ink-2">
+                        <input type="checkbox" checked={editForm.pauseNfoExports}
+                          onChange={e => setEditForm(p => ({ ...p, pauseNfoExports: e.target.checked }))} />
+                        Pause NFO exports. Edits stay in popcornd until you resume. New imports can still create files.
+                      </label>
                     </div>
                   ) : (
                     <div
@@ -500,6 +505,7 @@ function LibrariesPanel({
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-[13px] text-ink">{lib.name}</div>
                         <div className="font-mono text-[11px] text-ink-3 truncate">{lib.id}</div>
+                        {lib.pauseNfoExports && <div className="text-xs text-ink-2">NFO exports paused</div>}
                       </div>
                       <div>
                         <span className="inline-flex rounded border border-line bg-panel px-1.5 py-0.5 text-[11px] font-semibold uppercase text-ink-2">
@@ -540,7 +546,7 @@ function LibrariesPanel({
                               variant="secondary"
                               onClick={() => {
                                 setEditingId(lib.id);
-                                setEditForm({ name: lib.name, path: lib.path, type: lib.type });
+                                setEditForm({ name: lib.name, path: lib.path, type: lib.type, pauseNfoExports: !!lib.pauseNfoExports });
                               }}
                             >
                               Edit

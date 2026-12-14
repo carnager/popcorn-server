@@ -1426,6 +1426,7 @@ export function TitleInspector({
                   </Button>
                 )}
                 {detail.exportState === "conflict" && <Button size="xs" disabled={dirty || saving} onClick={() => void reviewExport()}>Review NFO conflict</Button>}
+                {detail.exportState === "paused" && <span role="status">Saved in popcornd. NFO exports paused.</span>}
                 {detail.exportState === "pending" && <span role="status">{detail.exportError ? "NFO export will retry" : "NFO export pending"}</span>}
                 <Button size="sm" variant="primary" loading={saving} disabled={!dirty && detail.hasNfo} onClick={saveNFO}>
                   <Save className="h-3.5 w-3.5" />
@@ -1681,6 +1682,7 @@ export function TitleInspector({
                               </span>
                               <div className="min-w-0 flex-1">
                                 <div className="truncate text-ink">{ep.title || ep.file}</div>
+                                {ep.exportState === "paused" && <span>NFO exports paused</span>}
                                 {ep.exportState === "pending" && <span role="status">{ep.exportError ? "NFO export will retry" : "NFO export pending"}</span>}
                                 {ep.exportState === "conflict" && <Button size="xs" disabled={dirty || saving} onClick={() => void reviewExport(undefined, ep)}>Review NFO conflict</Button>}
                                 <div className="truncate font-mono text-[11.5px] text-ink-3">{ep.file}</div>

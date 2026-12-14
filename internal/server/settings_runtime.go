@@ -1063,6 +1063,7 @@ func (a *App) adminUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	id := strings.TrimSpace(r.PathValue("id"))
 	var in struct {
+		PauseNFOExports *bool `json:"pauseNfoExports"`
 		Name string `json:"name"`
 		Path string `json:"path"`
 		Type string `json:"type"`
@@ -1075,6 +1076,9 @@ func (a *App) adminUpdateLibrary(w http.ResponseWriter, r *http.Request) {
 	libs := make([]config.Library, len(cfg.Libraries))
 	for i, lib := range cfg.Libraries {
 		if lib.ID == id {
+			if in.PauseNFOExports != nil {
+				lib.PauseNFOExports = *in.PauseNFOExports
+			}
 			if strings.TrimSpace(in.Name) != "" {
 				lib.Name = strings.TrimSpace(in.Name)
 			}

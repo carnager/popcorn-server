@@ -41,6 +41,22 @@ func (s *Service) rememberDetail(ctx context.Context, t *upkeepTitle, d StudioTi
 	return err
 }
 
+// Pausing is a library policy. Preserve the actual queue state and retry
+// history so resuming needs neither a migration nor another scan.
+func (s *Service) visibleExportState(library, state string) string {
+	if state != "pending" {
+		return state
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, lib := range s.libs {
+		if lib.ID == library && !lib.PauseNFOExports {
+			return state
+		}
+	}
+	return "paused"
+}
+
 func (s *Service) savedDetail(ctx context.Context, id string) (StudioTitleDetail, string, error) {
 	var d StudioTitleDetail
 	var b []byte
@@ -53,7 +69,7 @@ func (s *Service) savedDetail(ctx context.Context, id string) (StudioTitleDetail
 	if err = json.Unmarshal(b, &d); err != nil {
 		return d, "", err
 	}
-	d.Revision, d.ExportState, d.ExportError = rev, state, msg
+	d.Revision, d.ExportState, d.ExportError = rev, s.visibleExportState(d.Title.LibraryID, state), msg
 	if rev > 0 && state == "synced" && xml != "" {
 		d.HasNFO = true
 		d.Title.HasNFO = true
@@ -174,7 +190,7 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 		s.onMetadataCommit()
 	}
 	d.Revision++
-	d.ExportState, d.ExportError = "pending", ""
+	d.ExportState, d.ExportError = s.visibleExportState(t.lib.ID, "pending"), ""
 	s.revision.Add(1)
 	if t.Kind != "episode" {
 		s.patchStudioCacheTitle(*row)
@@ -227,7 +243,23 @@ func (s *Service) exportRevision(ctx context.Context, key string, revision int64
 	query := `SELECT title_id,library_id,media_path,path,base_xml,xml,writing,revision,attempts FROM studio_metadata WHERE state='pending' AND `
 	var args []any
 	if key == "" {
-		query += "due<=unixepoch() ORDER BY due LIMIT 1"
+		s.mu.RLock()
+		var enabled []string
+		for _, lib := range s.libs {
+			if !lib.PauseNFOExports {
+				enabled = append(enabled, lib.ID)
+			}
+		}
+		s.mu.RUnlock()
+		if len(enabled) == 0 {
+			return sql.ErrNoRows
+		}
+		ids, err := json.Marshal(enabled)
+		if err != nil {
+			return err
+		}
+		query += "due<=unixepoch() AND library_id IN (SELECT value FROM json_each(?)) ORDER BY due LIMIT 1"
+		args = []any{string(ids)}
 	} else {
 		query += "title_id=? AND revision=?"
 		args = []any{key, revision}
@@ -235,6 +267,9 @@ func (s *Service) exportRevision(ctx context.Context, key string, revision int64
 	err := s.db.QueryRowContext(ctx, query, args...).Scan(&id, &library, &mediaPath, &path, &base, &target, &writing, &rev, &attempts)
 	if err != nil {
 		return err
+	}
+	if s.visibleExportState(library, "pending") == "paused" {
+		return sql.ErrNoRows
 	}
 	publish := func() error {
 		t, _, err := s.resolveDocument(ctx, id)
@@ -336,6 +371,10 @@ func (s *Service) fillDocument(ctx context.Context, t *upkeepTitle, ep *episodeR
 	saved, err := s.commitDocument(ctx, target, d, string(data), nil, true)
 	if err != nil {
 		return err
+	}
+	if saved.ExportState == "paused" {
+		*added++
+		return nil
 	}
 	if err = s.exportRevision(ctx, target.ID, saved.Revision); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err

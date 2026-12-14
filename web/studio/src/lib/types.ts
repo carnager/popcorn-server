@@ -124,7 +124,7 @@ export interface StudioFile {
 }
 
 export interface StudioEpisode {
-  exportState?: "pending" | "synced" | "conflict";
+  exportState?: "pending" | "synced" | "conflict" | "paused";
   exportError?: string;
   id: number;
   season: number;
@@ -190,7 +190,7 @@ export interface StudioRescrapePreviewResult {
 
 export interface StudioTitleDetail {
   revision?: number;
-  exportState?: "pending" | "synced" | "conflict";
+  exportState?: "pending" | "synced" | "conflict" | "paused";
   exportError?: string;
   title: StudioTitle;
   nfoPath: string;
@@ -571,6 +571,7 @@ export interface AdminSettings {
 }
 
 export interface AdminLibrary extends StudioLib {
+  pauseNfoExports?: boolean;
   itemCount: number;
   exists: boolean;
 }

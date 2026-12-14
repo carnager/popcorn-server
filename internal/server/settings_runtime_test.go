@@ -137,6 +137,17 @@ func TestAdminSettingsLiveReloadAndPersistence(t *testing.T) {
 		t.Fatalf("libraries after create = %+v", libs)
 	}
 
+	// Older clients omit the export switch when renaming a library.
+	for _, body := range []string{`{"pauseNfoExports":true}`, `{"name":"Films"}`} {
+		edit := httptest.NewRequest(http.MethodPut, "/api/admin/libraries/movies", bytes.NewBufferString(body))
+		edit.Header.Set("Authorization", "Bearer "+adminTok)
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, edit)
+		if rec.Code != http.StatusOK || !app.CurrentConfig().Libraries[0].PauseNFOExports {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	}
+
 	// Restarting App with same DB reloads persisted settings and libraries.
 	app2 := New(Options{
 		Config: baseCfg,
@@ -146,7 +157,7 @@ func TestAdminSettingsLiveReloadAndPersistence(t *testing.T) {
 	})
 	defer app2.Close()
 	cfg2 := app2.CurrentConfig()
-	if cfg2.LogLevel != "debug" || cfg2.TMDbAPIKey != "my-tmdb-secret-9999" || len(cfg2.Libraries) != 1 {
+	if cfg2.LogLevel != "debug" || cfg2.TMDbAPIKey != "my-tmdb-secret-9999" || len(cfg2.Libraries) != 1 || !cfg2.Libraries[0].PauseNFOExports {
 		t.Fatalf("restarted config did not persist runtime settings: %+v", cfg2)
 	}
 }
