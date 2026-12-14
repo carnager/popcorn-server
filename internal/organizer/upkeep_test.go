@@ -401,12 +401,22 @@ func TestRatingsTaskDryRunThenUpdate(t *testing.T) {
 	if got, _ := os.ReadFile(nfo); string(got) != sampleNFO {
 		t.Fatal("a dry run changed the file")
 	}
+	if err := os.Rename(dir, dir+".offline"); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.s.StartRatings(false); err != nil {
 		t.Fatal(err)
 	}
 	if task := h.taskDone(); task.Changed != 1 || task.Failed != 0 {
 		t.Fatalf("update: %+v", task)
 	}
+	if err := os.Rename(dir+".offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	h.wait("ratings export", func() bool {
+		d, _, err := h.s.savedDetail(h.ctx, "m:7")
+		return err == nil && d.ExportState == "synced" && d.Revision > 0
+	})
 	got, _ := os.ReadFile(nfo)
 	if !strings.Contains(string(got), "<value>8.3</value>\n      <votes>555</votes>") || !strings.Contains(string(got), "<value>6.9</value>") {
 		t.Errorf("not updated:\n%s", got)

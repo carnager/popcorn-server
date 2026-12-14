@@ -37,6 +37,7 @@ func (a *App) startOrganizer() {
 	}
 	cfg := a.config()
 	a.organizer = organizer.New(a.ctx, organizer.Options{
+		OnMetadataCommit: a.invalidateResponseCache,
 		DB:        a.store.DB(),
 		Log:       a.log,
 		TMDb:      tmdb,

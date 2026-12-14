@@ -595,19 +595,19 @@ func (s *Service) upkeepScan(ctx context.Context) ([]*upkeepTitle, error) {
 	return s.upkeepScanWithProgress(ctx, nil)
 }
 
-func (s *Service) upkeepScanWithProgress(ctx context.Context, onProgress func(stage string, done, total int, current string)) ([]*upkeepTitle, error) {
-	if onProgress != nil {
-		onProgress("Loading library…", 0, 0, "")
-	}
+// indexedUpkeepTitles groups SQLite items without opening library paths.
+// Explicit disk audits add their own inspection after grouping.
+func (s *Service) indexedUpkeepTitles(ctx context.Context) ([]*upkeepTitle, error) {
 	items, err := s.items(ctx)
 	if err != nil {
 		return nil, err
 	}
+	s.mu.RLock()
 	libs := map[string]config.Library{}
 	for _, l := range s.libs {
 		libs[l.ID] = l
 	}
-	unavail := s.loadUnavailable(ctx)
+	s.mu.RUnlock()
 	var out []*upkeepTitle
 	shows := map[string]*upkeepTitle{}
 	for _, it := range items {
@@ -668,6 +668,18 @@ func (s *Service) upkeepScanWithProgress(ctx context.Context, onProgress func(st
 			}
 		}
 	}
+	return out, nil
+}
+
+func (s *Service) upkeepScanWithProgress(ctx context.Context, onProgress func(stage string, done, total int, current string)) ([]*upkeepTitle, error) {
+	if onProgress != nil {
+		onProgress("Loading library…", 0, 0, "")
+	}
+	out, err := s.indexedUpkeepTitles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unavail := s.loadUnavailable(ctx)
 	total := len(out)
 	if onProgress != nil {
 		onProgress("Checking library", 0, total, "")
@@ -1660,6 +1672,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 	var warnings []string
 	wantActors := len(kinds) == 0 || kinds["actors"]
 	resolvedID := 0
+	nfosAdded := 0
 	actorsAdded := 0
 	if m.Actors > 0 && !cur.flat {
 		actorsAdded = s.stageActors(ctx, dir, &cur, cur.actors)
@@ -1670,9 +1683,9 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 		if id > 0 || (cur.Kind == "tv" && cur.tvdb > 0) {
 			var err error
 			if cur.Kind == "movie" {
-				err = s.stageMovieArt(ctx, dir, id, &cur, m, wantActors, &warnings)
+				err = s.stageMovieArt(ctx, dir, id, &cur, m, wantActors, &warnings, &nfosAdded)
 			} else {
-				err = s.stageShowArt(ctx, dir, id, &cur, m, wantActors, &warnings)
+				err = s.stageShowArt(ctx, dir, id, &cur, m, wantActors, &warnings, &nfosAdded)
 			}
 			if err != nil && ctx.Err() == nil {
 				s.log.Warn("library upkeep: metadata failed", "title", cur.Title, "error", err)
@@ -1686,7 +1699,7 @@ func (s *Service) fillTitle(ctx context.Context, t *upkeepTitle, worker int, kin
 		}
 	}
 	added, err := linkInto(dir, cur.dir)
-	added += actorsAdded
+	added += actorsAdded + nfosAdded
 	// Record cleanly-checked assets that aren't available online so they don't
 	// stay stuck in the actionable queue after Fill in finishes.
 	if err == nil && len(warnings) == 0 && ctx.Err() == nil {
@@ -1804,7 +1817,7 @@ func (s *Service) stageActors(ctx context.Context, dir string, cur *upkeepTitle,
 	return added
 }
 
-func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string) error {
+func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string, nfosAdded *int) error {
 	if m.NFO+m.Poster+m.Fanart+m.Logo+m.Trailer == 0 {
 		return nil
 	}
@@ -1818,7 +1831,7 @@ func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upke
 			if err != nil {
 				return err
 			}
-			if err := writeNew(filepath.Join(dir, filepath.Base(t.nfo)), nfo); err != nil {
+			if err := s.fillDocument(ctx, t, nil, nfo, nfosAdded); err != nil {
 				return err
 			}
 			if wantActors && !t.flat {
@@ -1852,7 +1865,7 @@ func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upke
 	return nil
 }
 
-func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string) error {
+func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkeepTitle, m MissingCounts, wantActors bool, warnings *[]string, nfosAdded *int) error {
 	var full tmdbShow
 	var err error
 	useTVDb := false
@@ -1893,7 +1906,7 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 		if err != nil {
 			return err
 		}
-		if err := writeNew(filepath.Join(dir, "tvshow.nfo"), nfo); err != nil {
+		if err := s.fillDocument(ctx, t, nil, nfo, nfosAdded); err != nil {
 			return err
 		}
 		if wantActors {
@@ -2025,13 +2038,8 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 			if err != nil {
 				continue
 			}
-			rel, err := filepath.Rel(t.dir, filepath.Dir(ep.video))
-			if err != nil {
-				continue
-			}
-			target := filepath.Join(dir, rel)
-			if os.MkdirAll(target, 0o755) == nil {
-				_ = writeNew(filepath.Join(target, stem(ep.video)+".nfo"), nfo)
+			if err := s.fillDocument(ctx, t, &ep, nfo, nfosAdded); err != nil {
+				return err
 			}
 		}
 	}

@@ -4,13 +4,14 @@ import (
 	"bufio"
 	"compress/gzip"
 	"context"
+	"database/sql"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -164,12 +165,36 @@ func wellFormedXML(s string) bool {
 	}
 }
 
-// replaceFile swaps in new content in one step, keeping the file's mode.
-func replaceFile(path string, data []byte) error {
-	if _, err := os.Stat(path); err != nil {
-		return err
+// maintenanceInput always patches the current saved revision, including
+// edits waiting for storage. Import a legacy title once if still unindexed.
+func (s *Service) maintenanceInput(ctx context.Context, t *upkeepTitle, ep *episodeRef) (*upkeepTitle, StudioTitleDetail, string, error) {
+	if ep != nil {
+		return s.episodeInput(ctx, t, *ep)
 	}
-	return writeAtomicFile(path, data)
+	d, raw, err := s.savedDetail(ctx, t.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err = s.studioTitleDetail(ctx, t.ID, false); err != nil {
+			return t, d, "", err
+		}
+		d, raw, err = s.savedDetail(ctx, t.ID)
+	}
+	if err != nil {
+		return t, d, "", err
+	}
+	if t.lib.ID != d.Title.LibraryID || d.Title.Dir != t.dir || d.ExportState == "conflict" {
+		return t, d, "", ErrStaleMetadata
+	}
+	t.nfo = d.NFOPath
+	if d.Title.TMDbID > 0 {
+		t.tmdb = d.Title.TMDbID
+	}
+	if d.Title.TVDbID > 0 {
+		t.tvdb = d.Title.TVDbID
+	}
+	if d.Title.IMDbID != "" {
+		t.imdb = d.Title.IMDbID
+	}
+	return t, d, raw, nil
 }
 
 // StartRatings refreshes IMDb and TMDb ratings in the NFOs. With dry set it
@@ -191,43 +216,59 @@ func (s *Service) runRatings(ctx context.Context, dry bool) {
 	var runErr error
 	defer func() { s.endTask(ctx, runErr) }()
 	s.bump(func(t *UpkeepTask) { t.Stage = "Reading the library" })
-	titles, err := s.upkeepScanWithProgress(ctx, func(_ string, done, total int, current string) {
-		s.bump(func(t *UpkeepTask) {
-			t.Stage = "Reading the library"
-			t.Done = done
-			t.Total = total
-			t.Current = current
-		})
-	})
+	titles, err := s.indexedUpkeepTitles(ctx)
 	if err != nil {
 		runErr = err
 		return
 	}
 	wanted := map[string]bool{}
-	files := 0
-	for _, t := range titles {
-		paths := []string{t.nfo}
-		for _, ep := range t.episodes {
-			paths = append(paths, nfoFor(ep.video))
+	for i, t := range titles {
+		if ctx.Err() != nil {
+			return
 		}
-		for _, p := range paths {
-			if ctx.Err() != nil {
-				return
+		s.bump(func(k *UpkeepTask) { k.Done = i; k.Total = len(titles); k.Current = t.Title })
+		if t.imdb != "" {
+			wanted[t.imdb] = true
+		}
+		// Load the series identity before provider lookup. Never confuse it
+		// with a representative episode's own external IDs.
+		_, _, raw, err := s.maintenanceInput(ctx, t, nil)
+		if err == nil {
+			if id := docIMDb(raw); id != "" {
+				wanted[id] = true
 			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				continue
-			}
-			files++
-			text := string(data)
-			for _, m := range reIMDbID.FindAllStringSubmatch(text, -1) {
-				for _, v := range m[1:] {
-					if v != "" {
-						wanted[v] = true
-					}
+		}
+	}
+	// A single projection covers all episode IDs, including secondary
+	// documents in multi-episode files, without decoding Studio details.
+	rows, err := s.db.QueryContext(ctx, `SELECT i.imdb_id,CASE WHEN i.imdb_id IS NULL OR i.imdb_id='' OR m.xml LIKE '%</episodedetails>%<episodedetails%' THEN m.xml END
+ FROM media_items i LEFT JOIN studio_metadata m ON m.title_id='e:'||i.id WHERE i.kind='episode'`)
+	if err != nil {
+		runErr = err
+		return
+	}
+	for rows.Next() {
+		var id, raw sql.NullString
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			runErr = err
+			return
+		}
+		if id.String != "" {
+			wanted[id.String] = true
+		}
+		for _, m := range reIMDbID.FindAllStringSubmatch(raw.String, -1) {
+			for _, v := range m[1:] {
+				if v != "" {
+					wanted[v] = true
 				}
 			}
 		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		runErr = err
+		return
 	}
 	s.bump(func(t *UpkeepTask) { t.Stage = "Downloading IMDb ratings" })
 	body, err := s.fetchIMDb(ctx)
@@ -247,11 +288,10 @@ func (s *Service) runRatings(ctx context.Context, dry bool) {
 		if dry {
 			t.Stage = "Checking"
 		}
+		t.Done = 0
 		t.Total = len(titles)
 	})
 	queue := make(chan *upkeepTitle)
-	changed := map[string]map[string]bool{}
-	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for w := 0; w < 4; w++ {
 		wg.Add(1)
@@ -266,14 +306,7 @@ func (s *Service) runRatings(ctx context.Context, dry bool) {
 					k.Unchanged += same
 					k.Failed += failed
 				})
-				if c > 0 && !dry {
-					mu.Lock()
-					if changed[t.lib.ID] == nil {
-						changed[t.lib.ID] = map[string]bool{}
-					}
-					changed[t.lib.ID][t.dir] = true
-					mu.Unlock()
-				}
+
 			}
 		}()
 	}
@@ -287,7 +320,6 @@ send:
 	}
 	close(queue)
 	wg.Wait()
-	s.rescan(changed)
 }
 
 func (s *Service) freshRating(ctx context.Context, kind string, id int) *ratingValue {
@@ -327,15 +359,18 @@ func (s *Service) ratingsForTitle(ctx context.Context, t *upkeepTitle, imdb map[
 		}
 		return nil
 	}
-	update := func(path string, tmdbOf func(doc string) *ratingValue) {
+	update := func(ep *episodeRef, tmdbOf func(doc string) *ratingValue) {
 		if ctx.Err() != nil {
 			return
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
+		target, d, text, err := s.maintenanceInput(ctx, t, ep)
+		if err != nil || d.ExportState == "conflict" {
+			failed++
 			return
 		}
-		text := string(data)
+		if text == "" {
+			return
+		}
 		next, did := rewriteRatings(text, func(doc string) (*ratingValue, *ratingValue) { return imdbOf(doc), tmdbOf(doc) })
 		if !did || next == text {
 			same++
@@ -346,9 +381,9 @@ func (s *Service) ratingsForTitle(ctx context.Context, t *upkeepTitle, imdb map[
 			return
 		}
 		if !dry {
-			if err := replaceFile(path, []byte(next)); err != nil {
+			if _, err := s.commitDocument(ctx, target, d, next, nil, false); err != nil {
 				failed++
-				s.log.Warn("library upkeep: could not update ratings", "file", path, "error", err)
+				s.log.Warn("library upkeep: could not update ratings", "file", target.nfo, "error", err)
 				return
 			}
 		}
@@ -362,14 +397,14 @@ func (s *Service) ratingsForTitle(ctx context.Context, t *upkeepTitle, imdb map[
 	if id > 0 {
 		own = s.freshRating(ctx, kind, id)
 	}
-	update(t.nfo, func(string) *ratingValue { return own })
+	update(nil, func(string) *ratingValue { return own })
 	if t.Kind != "tv" {
 		return changed, same, failed
 	}
 	seasons := map[int]map[int]ratingValue{}
 	for _, ep := range t.episodes {
 		ep := ep
-		update(nfoFor(ep.video), func(doc string) *ratingValue {
+		update(&ep, func(doc string) *ratingValue {
 			if id == 0 {
 				return nil
 			}

@@ -448,6 +448,10 @@ func applyStudioNFOPatch(existing, kind string, in StudioNFO) (string, error) {
 }
 
 func writeAtomicFile(path string, data []byte) error {
+	return writeAtomicDocument(path, data, false)
+}
+
+func writeAtomicDocument(path string, data []byte, exclusive bool) error {
 	mode := os.FileMode(0o644)
 	if st, err := os.Stat(path); err == nil {
 		mode = st.Mode().Perm()
@@ -475,6 +479,10 @@ func writeAtomicFile(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return err
+	}
+	if exclusive {
+		defer os.Remove(tmp)
+		return publishFileExclusive(tmp, path)
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		_ = os.Remove(tmp)

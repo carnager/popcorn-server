@@ -71,14 +71,14 @@ type StudioHygieneResult struct {
 }
 
 var (
-	reActorBlock      = regexp.MustCompile(`(?s)<actor\b[^>]*>.*?</actor>`)
-	reActorName       = regexp.MustCompile(`(?s)<name>(.*?)</name>`)
-	reActorThumb      = regexp.MustCompile(`(?s)([ \t]*<thumb>)(.*?)(</thumb>[ \t]*\r?\n?)`)
-	reNumberedFanart  = regexp.MustCompile(`(?i)(?:^|[-_.])(?:fanart|backdrop)\d+\.(?:jpg|jpeg|png|webp)$`)
-	reAlwaysClutter   = regexp.MustCompile(`(?i)^(?:banner|disc|discart|keyart|thumb)\.(?:jpg|jpeg|png|webp)$`)
-	reRedundantClear  = regexp.MustCompile(`(?i)^clearart\.(?:jpg|jpeg|png|webp)$`)
-	reRedundantLogo   = regexp.MustCompile(`(?i)^logo\.(?:jpg|jpeg|png|webp)$`)
-	reRedundantBack   = regexp.MustCompile(`(?i)^backdrop\.(?:jpg|jpeg|png|webp)$`)
+	reActorBlock     = regexp.MustCompile(`(?s)<actor\b[^>]*>.*?</actor>`)
+	reActorName      = regexp.MustCompile(`(?s)<name>(.*?)</name>`)
+	reActorThumb     = regexp.MustCompile(`(?s)([ \t]*<thumb>)(.*?)(</thumb>[ \t]*\r?\n?)`)
+	reNumberedFanart = regexp.MustCompile(`(?i)(?:^|[-_.])(?:fanart|backdrop)\d+\.(?:jpg|jpeg|png|webp)$`)
+	reAlwaysClutter  = regexp.MustCompile(`(?i)^(?:banner|disc|discart|keyart|thumb)\.(?:jpg|jpeg|png|webp)$`)
+	reRedundantClear = regexp.MustCompile(`(?i)^clearart\.(?:jpg|jpeg|png|webp)$`)
+	reRedundantLogo  = regexp.MustCompile(`(?i)^logo\.(?:jpg|jpeg|png|webp)$`)
+	reRedundantBack  = regexp.MustCompile(`(?i)^backdrop\.(?:jpg|jpeg|png|webp)$`)
 )
 
 func foldName(s string) string {
@@ -598,17 +598,53 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 		}
 	}
 
+	// Only the live inspection and backups need disk. Bind each repair to
+	// the indexed document and re-read its revision before the next repair.
+	type repairTarget struct {
+		title   *upkeepTitle
+		episode *episodeRef
+	}
+	targets := map[string]repairTarget{}
+	if req.FillTMDbIDs || req.FixDeadThumbs {
+		titles, err := s.indexedUpkeepTitles(ctx)
+		if err != nil {
+			return res, err
+		}
+		for _, t := range titles {
+			targets[t.nfo] = repairTarget{title: t}
+			if t.Kind == "movie" && !t.flat {
+				targets[filepath.Join(t.dir, "movie.nfo")] = repairTarget{title: t}
+			}
+			for i := range t.episodes {
+				ep := &t.episodes[i]
+				targets[nfoFor(ep.video)] = repairTarget{t, ep}
+			}
+		}
+	}
+	input := func(path string) (*upkeepTitle, StudioTitleDetail, string, error) {
+		target, ok := targets[path]
+		if !ok {
+			return nil, StudioTitleDetail{}, "", fmt.Errorf("NFO is not indexed: %s", path)
+		}
+		t, d, raw, err := s.maintenanceInput(ctx, target.title, target.episode)
+		if err == nil && (d.NFOPath != path || d.ExportState == "conflict") {
+			err = ErrStaleMetadata
+		}
+		return t, d, raw, err
+	}
+
 	// 2. Fill missing TMDb IDs via TMDb /3/find
 	if req.FillTMDbIDs && s.tmdb != nil {
 		for _, it := range rep.Items {
 			if it.Kind != "missing_tmdb" {
 				continue
 			}
-			data, err := os.ReadFile(it.Path)
+			target, detail, data, err := input(it.Path)
 			if err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 				continue
 			}
-			probe, ok := parseNFOProbe(data)
+			probe, ok := parseNFOProbe([]byte(data))
 			if !ok {
 				continue
 			}
@@ -625,8 +661,12 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 				continue
 			}
 			var found struct {
-				Movies []struct{ ID int `json:"id"` } `json:"movie_results"`
-				Shows  []struct{ ID int `json:"id"` } `json:"tv_results"`
+				Movies []struct {
+					ID int `json:"id"`
+				} `json:"movie_results"`
+				Shows []struct {
+					ID int `json:"id"`
+				} `json:"tv_results"`
 			}
 			if err := s.tmdb.Get(ctx, "/3/find/"+extID, url.Values{"external_source": {source}}, &found); err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
@@ -649,13 +689,12 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: patched XML invalid", it.Title))
 				continue
 			}
-			if err := writeAtomicFile(it.Path, []byte(doc)); err != nil {
+			if _, err := s.commitDocument(ctx, target, detail, doc, nil, false); err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 				continue
 			}
 			res.TMDbIDsAdded++
 			res.FilesModified++
-			markChanged(it.Path)
 		}
 	}
 
@@ -665,11 +704,12 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 			if it.Kind != "dead_thumbs" {
 				continue
 			}
-			data, err := os.ReadFile(it.Path)
+			target, detail, data, err := input(it.Path)
 			if err != nil {
+				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 				continue
 			}
-			probe, ok := parseNFOProbe(data)
+			probe, ok := parseNFOProbe([]byte(data))
 			if !ok {
 				continue
 			}
@@ -743,17 +783,18 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: patched XML invalid", it.Title))
 				continue
 			}
-			if err := writeAtomicFile(it.Path, []byte(updated)); err != nil {
+			if _, err := s.commitDocument(ctx, target, detail, updated, nil, true); err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 				continue
 			}
 			res.FilesModified++
-			markChanged(it.Path)
 		}
 	}
 
-	if len(changedDirs) > 0 {
+	if res.FilesModified > 0 {
 		s.clearUnavailable(ctx, "", "actors")
+	}
+	if len(changedDirs) > 0 {
 		s.rescan(changedDirs)
 	}
 	return res, nil

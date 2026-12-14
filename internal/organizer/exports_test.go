@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"popcorn/internal/database"
 	"popcorn/internal/media"
 )
 
@@ -208,4 +209,108 @@ func TestIndexedEpisodeExportAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wait("episode export", func() bool { b, _ := os.ReadFile(nfoFor(video)); return string(b) == next })
+}
+
+func TestExclusiveExportPreservesNewFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "movie.nfo")
+	if err := os.WriteFile(path, []byte("external"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomicDocument(path, []byte("queued"), true); !errors.Is(err, os.ErrExist) {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "external" {
+		t.Fatal(string(b), err)
+	}
+}
+
+func TestFillDoesNotReplacePendingMetadata(t *testing.T) {
+	h := newHarness(t)
+	_, item := h.libraryMovie(t)
+	title, _, err := h.s.resolveStudioTitleLite(h.ctx, "m:7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(nfoFor(item.Path)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := h.s.StudioTitleDetail(h.ctx, title.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.NFO.Title = "My edit"
+	if _, err = h.s.SaveMetadata(h.ctx, title.ID, d.NFO, &d.Revision); err != nil {
+		t.Fatal(err)
+	}
+	added := 0
+	if err = h.s.fillDocument(h.ctx, title, nil, []byte("<movie><title>Provider</title></movie>"), &added); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := h.s.savedDetail(h.ctx, title.ID)
+	if err != nil || added != 0 || saved.NFO.Title != "My edit" {
+		t.Fatal(added, saved, err)
+	}
+}
+
+func TestRestorePendingExportAfterLostAcknowledgement(t *testing.T) {
+	h := newHarness(t)
+	_, item := h.libraryMovie(t)
+	store := media.NewStore(h.s.db)
+	if err := store.UpsertItem(h.ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the original server from acknowledging the simulated interrupted write.
+	h.s.exportMu.Lock()
+	defer h.s.exportMu.Unlock()
+	source := &Service{db: h.s.db, libs: h.s.libs, itemByID: store.GetItem}
+	d, err := source.StudioTitleDetail(h.ctx, "m:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.NFO.Title = "Recovered"
+	next, err := source.SaveMetadata(h.ctx, "m:1", d.NFO, &d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, raw, err := source.savedDetail(h.ctx, "m:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.db.Exec("UPDATE studio_metadata SET writing=xml,due=0 WHERE title_id='m:1'"); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "restore.db")
+	if _, err := source.db.Exec("VACUUM INTO ?", backup); err != nil {
+		t.Fatal(err)
+	}
+	// File replacement succeeded after the snapshot. Recovery must acknowledge
+	// it without replacing the file again or losing the saved revision.
+	if err := writeAtomicFile(next.NFOPath, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(next.NFOPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.Open(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var check string
+	if err := db.QueryRow("PRAGMA quick_check").Scan(&check); err != nil || check != "ok" {
+		t.Fatal(check, err)
+	}
+	restored := &Service{db: db, libs: h.s.libs, itemByID: media.NewStore(db).GetItem}
+	if err := restored.exportOne(h.ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(next.NFOPath)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("already exported file replaced", err)
+	}
+	got, _, err := restored.savedDetail(h.ctx, "m:1")
+	if err != nil || got.ExportState != "synced" || got.Revision != next.Revision || got.NFO.Title != "Recovered" {
+		t.Fatal(got, err)
+	}
 }

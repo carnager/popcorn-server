@@ -114,6 +114,7 @@ type State struct {
 
 // Options wires the service to the server.
 type Options struct {
+	OnMetadataCommit func()
 	DB        *sql.DB
 	Log       *slog.Logger
 	TMDb      TMDb // nil when no key is configured
@@ -158,6 +159,7 @@ type Options struct {
 
 // Service keeps the current view of the download folders.
 type Service struct {
+	onMetadataCommit func()
 	db      *sql.DB
 	log     *slog.Logger
 	tmdb    TMDb
@@ -213,6 +215,7 @@ type Service struct {
 	incoming         string // active incoming folder, "" when disabled or none
 	incomingCustom   bool   // true when inbox.incoming is explicitly set in app_settings
 	incomingOverride string // custom path, or "" when explicitly disabled
+	exportMu         sync.Mutex
 	revision         atomic.Int64
 	pulseMu   sync.Mutex
 	pulseAt   time.Time
@@ -264,6 +267,7 @@ const recheckWhileViewed = 10 * time.Minute
 // New loads the saved settings.
 func New(ctx context.Context, opts Options) *Service {
 	s := &Service{
+		onMetadataCommit: opts.OnMetadataCommit,
 		db: opts.DB, log: opts.Log, tmdb: opts.TMDb, libs: opts.Libraries,
 		items: opts.Items, itemByID: opts.ItemByID, episodesByDir: opts.EpisodesByDir, showTMDbID: opts.ShowTMDbID, lister: opts.Lister,
 		entries:   map[string]*entry{},

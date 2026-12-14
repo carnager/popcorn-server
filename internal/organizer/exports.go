@@ -170,6 +170,9 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 	if err = tx.Commit(); err != nil {
 		return d, err
 	}
+	if s.onMetadataCommit != nil {
+		s.onMetadataCommit()
+	}
 	d.Revision++
 	d.ExportState, d.ExportError = "pending", ""
 	s.revision.Add(1)
@@ -209,12 +212,27 @@ func (s *Service) exportWorker(ctx context.Context) {
 var errExternalEdit = errors.New("NFO changed outside Studio")
 
 func (s *Service) exportOne(ctx context.Context) error {
+	return s.exportRevision(ctx, "", 0)
+}
+
+// Background fill publishes its committed revision before checking the
+// resulting assets. Both workers share serialization, validation and retries.
+func (s *Service) exportRevision(ctx context.Context, key string, revision int64) error {
+	s.exportMu.Lock()
+	defer s.exportMu.Unlock()
 	var id, library, mediaPath, path, base, target string
 	var writing sql.NullString
 	var rev int64
 	var attempts int
-	err := s.db.QueryRowContext(ctx, `SELECT title_id,library_id,media_path,path,base_xml,xml,writing,revision,attempts
- FROM studio_metadata WHERE state='pending' AND due<=unixepoch() ORDER BY due LIMIT 1`).Scan(&id, &library, &mediaPath, &path, &base, &target, &writing, &rev, &attempts)
+	query := `SELECT title_id,library_id,media_path,path,base_xml,xml,writing,revision,attempts FROM studio_metadata WHERE state='pending' AND `
+	var args []any
+	if key == "" {
+		query += "due<=unixepoch() ORDER BY due LIMIT 1"
+	} else {
+		query += "title_id=? AND revision=?"
+		args = []any{key, revision}
+	}
+	err := s.db.QueryRowContext(ctx, query, args...).Scan(&id, &library, &mediaPath, &path, &base, &target, &writing, &rev, &attempts)
 	if err != nil {
 		return err
 	}
@@ -237,6 +255,7 @@ func (s *Service) exportOne(ctx context.Context) error {
 			return err
 		}
 		b, err := os.ReadFile(path)
+		missing := errors.Is(err, os.ErrNotExist)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -253,7 +272,11 @@ func (s *Service) exportOne(ctx context.Context) error {
 		if count, _ := res.RowsAffected(); count != 1 {
 			return ErrStaleMetadata
 		}
-		return writeAtomicFile(path, []byte(target))
+		err = writeAtomicDocument(path, []byte(target), missing)
+		if errors.Is(err, os.ErrExist) {
+			return errExternalEdit
+		}
+		return err
 	}
 	if err = publish(); err != nil {
 		state := "pending"
@@ -295,4 +318,35 @@ func (s *Service) dropSyncedSnapshot(ctx context.Context, id string) error {
 		return errors.New("resolve the pending metadata export before moving or deleting this title")
 	}
 	return tx.Commit()
+}
+
+// Fill only creates missing documents. A saved edit, even one whose export
+// is still pending, takes precedence over freshly fetched provider data.
+func (s *Service) fillDocument(ctx context.Context, t *upkeepTitle, ep *episodeRef, data []byte, added *int) error {
+	target, d, current, err := s.maintenanceInput(ctx, t, ep)
+	if err != nil {
+		return err
+	}
+	if current != "" || d.ExportState != "synced" {
+		return nil
+	}
+	if !wellFormedXML(string(data)) {
+		return errors.New("invalid generated metadata")
+	}
+	saved, err := s.commitDocument(ctx, target, d, string(data), nil, true)
+	if err != nil {
+		return err
+	}
+	if err = s.exportRevision(ctx, target.ID, saved.Revision); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	latest, _, err := s.savedDetail(ctx, target.ID)
+	if err != nil {
+		return err
+	}
+	if latest.ExportState != "synced" {
+		return fmt.Errorf("metadata saved, export %s: %s", latest.ExportState, latest.ExportError)
+	}
+	*added++
+	return nil
 }

@@ -145,6 +145,10 @@ func TestStudioHygieneScanAndApply(t *testing.T) {
 	if fileExists(sceneNFO) {
 		t.Errorf("scene NFO should have been removed")
 	}
+	h.wait("hygiene export", func() bool {
+		d, _, err := h.s.savedDetail(h.ctx, "m:91")
+		return err == nil && d.ExportState == "synced" && d.Revision > 0
+	})
 	after, _ := os.ReadFile(nfo)
 	if strings.Contains(string(after), "/config/metadata/") {
 		t.Errorf("legacy /config thumb still present:\n%s", after)

@@ -95,7 +95,6 @@ func (a *App) studioSaveNFO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	a.invalidateResponseCache()
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -139,7 +138,6 @@ func (a *App) studioRescrape(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	a.invalidateResponseCache()
 	writeJSON(w, http.StatusOK, detail)
 }
 
@@ -598,6 +596,5 @@ func (a *App) studioExportReview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 409)
 		return
 	}
-	a.invalidateResponseCache()
 	writeJSON(w, 200, d)
 }
