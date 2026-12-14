@@ -574,3 +574,43 @@ func TestStudioCatalogFastYearlessShowAndCachePatch(t *testing.T) {
 		t.Fatalf("expected patched title in warm cache, got %+v", warm.Titles)
 	}
 }
+
+func TestMultiEpisodeStudioRescrape(t *testing.T) {
+	h := newHarness(t)
+	h.s.mu.Lock()
+	h.s.tmdb = episodeFallbackTMDb{}
+	h.s.mu.Unlock()
+	dir := filepath.Join(h.shows, "The Head (2020)")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	video := filepath.Join(dir, "The Head S02E01E02.mkv")
+	if err := os.WriteFile(video, []byte("vid"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	raw := `<episodedetails><season>2</season><episode>1</episode><title>Old</title><watched>true</watched></episodedetails>
+<!--keep-->
+<episodedetails><season>2</season><episode>2</episode><title>Old two</title><watched>false</watched></episodedetails>`
+	if err := os.WriteFile(nfoFor(video), []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tvshow.nfo"), []byte("<tvshow><title>The Head</title></tvshow>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	h.items = []media.Item{{ID: 301, LibraryID: "tv", Kind: "episode", ShowTitle: "The Head", SeasonNumber: 2, EpisodeNumber: 1, Path: video}}
+	preview, err := h.s.StudioRescrapePreview(h.ctx, "s:"+dir, 20, []string{"episodes"})
+	if err != nil || len(preview.EpisodeChanges) != 2 || preview.EpisodeChanges[1].Episode != 2 {
+		t.Fatal(preview, err)
+	}
+	if _, err := h.s.StudioRescrape(h.ctx, "s:"+dir, 20, []string{"episodes"}); err != nil {
+		t.Fatal(err)
+	}
+	_, updated, err := h.s.savedDetail(h.ctx, "e:301")
+	parts := strings.Split(updated, "<!--keep-->")
+	if err != nil || len(parts) != 2 || !strings.Contains(parts[0], "<title>Episode VII</title>") || !strings.Contains(parts[1], "<title>Episode VIII</title>") || !strings.Contains(parts[0], "<watched>true</watched>") || !strings.Contains(parts[1], "<watched>false</watched>") {
+		t.Fatal(updated, err)
+	}
+	if _, err := episodeParts("<episodedetails/><episodedetails/>", episodeRef{}); err == nil {
+		t.Fatal("ambiguous multi-episode accepted")
+	}
+}

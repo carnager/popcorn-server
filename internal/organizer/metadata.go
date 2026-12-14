@@ -486,7 +486,7 @@ type nfoEpisode struct {
 func renderNFO(docs ...any) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n")
-	b.WriteString("<!--created by Cinnamon-->\n")
+	b.WriteString("<!--created by popcornd-->\n")
 	for _, doc := range docs {
 		data, err := xml.MarshalIndent(doc, "", "  ")
 		if err != nil {

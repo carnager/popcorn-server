@@ -3,7 +3,9 @@ package organizer
 import (
 	"context"
 	"database/sql"
+	"encoding/xml"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -86,4 +88,110 @@ func (s *Service) overlayEpisodes(ctx context.Context, d *StudioTitleDetail) err
 		}
 	}
 	return rows.Err()
+}
+
+// A multi-episode file has consecutive XML roots. Keep offsets so comments,
+// unknown attributes and any unrecognized episodes survive the edit.
+type episodePart struct{ number, start, end int }
+
+func episodeParts(raw string, ep episodeRef) ([]episodePart, error) {
+	if strings.TrimSpace(raw) == "" {
+		end := ep.episode
+		if season, first, last, _, ok := ParseEpisode(filepath.Base(ep.video)); ok && season == ep.season && first == ep.episode && last > first {
+			end = last
+		}
+		var parts []episodePart
+		for i := ep.episode; i <= end; i++ {
+			parts = append(parts, episodePart{number: i})
+		}
+		return parts, nil
+	}
+	dec := xml.NewDecoder(strings.NewReader(raw))
+	var parts []episodePart
+	for {
+		start := int(dec.InputOffset())
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if text, ok := tok.(xml.CharData); ok && strings.TrimSpace(string(text)) != "" {
+			return nil, errors.New("unexpected text outside episode XML")
+		}
+		elem, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if elem.Name.Local != "episodedetails" {
+			return nil, errors.New("unexpected episode document")
+		}
+		var identity struct {
+			Season *int `xml:"season"`
+			Number *int `xml:"episode"`
+		}
+		if err := dec.DecodeElement(&identity, &elem); err != nil {
+			return nil, err
+		}
+		if identity.Season != nil && *identity.Season != ep.season {
+			return nil, errors.New("episode season differs from index")
+		}
+		number := -1
+		if identity.Number != nil {
+			number = *identity.Number
+		}
+		parts = append(parts, episodePart{number, start, int(dec.InputOffset())})
+	}
+	if len(parts) == 0 {
+		return nil, errors.New("missing episode document")
+	}
+	if len(parts) == 1 && parts[0].number < 0 {
+		parts[0].number = ep.episode
+	}
+	seen := map[int]bool{}
+	for _, p := range parts {
+		if p.number < 0 || seen[p.number] {
+			return nil, errors.New("ambiguous multi-episode NFO")
+		}
+		seen[p.number] = true
+	}
+	return parts, nil
+}
+
+func patchEpisode(doc string, epData tmdbEpisode, showTitle string) string {
+	if strings.TrimSpace(epData.Name) != "" {
+		doc = patchXMLSingleTag(doc, "episodedetails", "title", epData.Name)
+	}
+	if showTitle != "" {
+		doc = patchXMLSingleTag(doc, "episodedetails", "showtitle", showTitle)
+	}
+	if strings.TrimSpace(epData.Overview) != "" {
+		doc = patchXMLSingleTag(doc, "episodedetails", "plot", epData.Overview)
+	}
+	if epData.AirDate != "" {
+		doc = patchXMLSingleTag(doc, "episodedetails", "aired", epData.AirDate)
+		doc = patchXMLSingleTag(doc, "episodedetails", "premiered", epData.AirDate)
+	}
+	if epData.Runtime > 0 {
+		doc = patchXMLSingleTag(doc, "episodedetails", "runtime", strconv.Itoa(epData.Runtime))
+	}
+	directors, writers := crewNames(epData.Crew)
+	if len(directors) > 0 {
+		doc = patchXMLListTag(doc, "episodedetails", "director", directors)
+	}
+	if len(writers) > 0 {
+		doc = patchXMLListTag(doc, "episodedetails", "credits", writers)
+	}
+	if epData.ID > 0 {
+		doc = patchXMLSingleTag(doc, "episodedetails", "tmdbid", strconv.Itoa(epData.ID))
+		doc = patchXMLUniqueID(doc, "episodedetails", "tmdb", strconv.Itoa(epData.ID))
+	}
+	if epData.TVDbID > 0 {
+		doc = patchXMLUniqueID(doc, "episodedetails", "tvdb", strconv.Itoa(epData.TVDbID))
+	}
+	if epData.VoteCount > 0 {
+		doc, _ = setRating(doc, reTMDbBlock, "themoviedb", &ratingValue{Value: epData.VoteAverage, Votes: epData.VoteCount})
+	}
+	return doc
 }

@@ -1806,10 +1806,6 @@ func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdb
 		seasonData[ep.season] = eps
 	}
 	for _, ep := range t.episodes {
-		epData, ok := seasonData[ep.season][ep.episode]
-		if !ok {
-			continue
-		}
 		target, detail, raw, err := s.episodeInput(ctx, t, ep)
 		if err != nil {
 			return err
@@ -1817,56 +1813,41 @@ func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdb
 		if detail.ExportState == "conflict" {
 			return ErrStaleMetadata
 		}
-		extFor := func() tmdbExternal {
-			if preferTVDb || tmdbID <= 0 || s.tmdb == nil {
-				return tmdbExternal{TVDb: epData.TVDbID}
-			}
-			return s.episodeExternal(ctx, tmdbID, ep.season, ep.episode)
+		parts, err := episodeParts(raw, ep)
+		if err != nil {
+			return fmt.Errorf("%s: %w", target.nfo, err)
 		}
-		doc := raw
-		if strings.TrimSpace(raw) == "" {
-			data, err := renderNFO(episodeDoc(showTitle, epData, ep.season, ep.episode, extFor(), filepath.Base(ep.video)))
+		var out strings.Builder
+		var generated []any
+		offset := 0
+		for _, part := range parts {
+			epData, ok := seasonData[ep.season][part.number]
+			if !ok {
+				continue
+			}
+			if part.end == 0 {
+				ext := tmdbExternal{TVDb: epData.TVDbID}
+				if !preferTVDb && tmdbID > 0 && s.tmdb != nil {
+					ext = s.episodeExternal(ctx, tmdbID, ep.season, part.number)
+				}
+				generated = append(generated, episodeDoc(showTitle, epData, ep.season, part.number, ext, filepath.Base(ep.video)))
+				continue
+			}
+			out.WriteString(raw[offset:part.start])
+			out.WriteString(patchEpisode(raw[part.start:part.end], epData, showTitle))
+			offset = part.end
+		}
+		out.WriteString(raw[offset:])
+		doc := out.String()
+		if len(generated) > 0 {
+			if len(generated) != len(parts) {
+				continue
+			}
+			data, err := renderNFO(generated...)
 			if err != nil {
 				return err
 			}
 			doc = string(data)
-		} else {
-			if !wellFormedXML(raw) || len(reNFODoc.FindAllStringIndex(raw, 2)) != 1 {
-				return fmt.Errorf("cannot safely rescrape malformed or multi-episode file %s", target.nfo)
-			}
-			if strings.TrimSpace(epData.Name) != "" {
-				doc = patchXMLSingleTag(doc, "episodedetails", "title", epData.Name)
-			}
-			if showTitle != "" {
-				doc = patchXMLSingleTag(doc, "episodedetails", "showtitle", showTitle)
-			}
-			if strings.TrimSpace(epData.Overview) != "" {
-				doc = patchXMLSingleTag(doc, "episodedetails", "plot", epData.Overview)
-			}
-			if epData.AirDate != "" {
-				doc = patchXMLSingleTag(doc, "episodedetails", "aired", epData.AirDate)
-				doc = patchXMLSingleTag(doc, "episodedetails", "premiered", epData.AirDate)
-			}
-			if epData.Runtime > 0 {
-				doc = patchXMLSingleTag(doc, "episodedetails", "runtime", strconv.Itoa(epData.Runtime))
-			}
-			directors, writers := crewNames(epData.Crew)
-			if len(directors) > 0 {
-				doc = patchXMLListTag(doc, "episodedetails", "director", directors)
-			}
-			if len(writers) > 0 {
-				doc = patchXMLListTag(doc, "episodedetails", "credits", writers)
-			}
-			if epData.ID > 0 {
-				doc = patchXMLSingleTag(doc, "episodedetails", "tmdbid", strconv.Itoa(epData.ID))
-				doc = patchXMLUniqueID(doc, "episodedetails", "tmdb", strconv.Itoa(epData.ID))
-			}
-			if epData.TVDbID > 0 {
-				doc = patchXMLUniqueID(doc, "episodedetails", "tvdb", strconv.Itoa(epData.TVDbID))
-			}
-			if epData.VoteCount > 0 {
-				doc, _ = setRating(doc, reTMDbBlock, "themoviedb", &ratingValue{Value: epData.VoteAverage, Votes: epData.VoteCount})
-			}
 		}
 		if doc != raw {
 			if !wellFormedXML(doc) {

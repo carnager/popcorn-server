@@ -390,70 +390,76 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 						seasonData[ep.season] = eps
 					}
 				}
-				epData, ok := seasonData[ep.season][ep.episode]
-				if !ok {
-					res.UnchangedEpisodes++
-					continue
-				}
 				_, _, raw, err := s.episodeInput(ctx, t, ep)
 				if err != nil {
 					return res, err
 				}
-				curEp, existsNFO := parseEpisodeNFOFields([]byte(raw))
-				if !existsNFO {
-					changes := []StudioRescrapeFieldDiff{
-						{Field: "Title", After: epData.Name, Action: "create"},
+				parts, err := episodeParts(raw, ep)
+				if err != nil {
+					return res, err
+				}
+				for _, part := range parts {
+					epData, ok := seasonData[ep.season][part.number]
+					if !ok {
+						res.UnchangedEpisodes++
+						continue
 					}
-					if strings.TrimSpace(epData.Overview) != "" {
-						changes = append(changes, StudioRescrapeFieldDiff{Field: "Plot", After: epData.Overview, Action: "create"})
+					curEp, existsNFO := parseEpisodeNFOFields([]byte(raw[part.start:part.end]))
+					if !existsNFO {
+						changes := []StudioRescrapeFieldDiff{
+							{Field: "Title", After: epData.Name, Action: "create"},
+						}
+						if strings.TrimSpace(epData.Overview) != "" {
+							changes = append(changes, StudioRescrapeFieldDiff{Field: "Plot", After: epData.Overview, Action: "create"})
+						}
+						if epData.AirDate != "" {
+							changes = append(changes, StudioRescrapeFieldDiff{Field: "Aired", After: epData.AirDate, Action: "create"})
+						}
+						res.EpisodeChanges = append(res.EpisodeChanges, StudioRescrapeEpisodeDiff{
+							Season:  ep.season,
+							Episode: part.number,
+							File:    filepath.Base(ep.video),
+							NewNFO:  true,
+							Changes: changes,
+						})
+						continue
 					}
-					if epData.AirDate != "" {
-						changes = append(changes, StudioRescrapeFieldDiff{Field: "Aired", After: epData.AirDate, Action: "create"})
+					var epChanges []StudioRescrapeFieldDiff
+					var epUnchanged int
+					addFieldDiff(&epChanges, &epUnchanged, "Title", curEp.Title, epData.Name)
+					addFieldDiff(&epChanges, &epUnchanged, "Show", curEp.ShowTitle, showTitle)
+					addFieldDiff(&epChanges, &epUnchanged, "Plot", curEp.Plot, epData.Overview)
+					addFieldDiff(&epChanges, &epUnchanged, "Aired", curEp.Aired, epData.AirDate)
+					if epData.Runtime > 0 {
+						curR := ""
+						if curEp.Runtime > 0 {
+							curR = fmt.Sprintf("%d min", curEp.Runtime)
+						}
+						addFieldDiff(&epChanges, &epUnchanged, "Runtime", curR, fmt.Sprintf("%d min", epData.Runtime))
 					}
-					res.EpisodeChanges = append(res.EpisodeChanges, StudioRescrapeEpisodeDiff{
-						Season:  ep.season,
-						Episode: ep.episode,
-						File:    filepath.Base(ep.video),
-						NewNFO:  true,
-						Changes: changes,
-					})
-					continue
-				}
-				var epChanges []StudioRescrapeFieldDiff
-				var epUnchanged int
-				addFieldDiff(&epChanges, &epUnchanged, "Title", curEp.Title, epData.Name)
-				addFieldDiff(&epChanges, &epUnchanged, "Show", curEp.ShowTitle, showTitle)
-				addFieldDiff(&epChanges, &epUnchanged, "Plot", curEp.Plot, epData.Overview)
-				addFieldDiff(&epChanges, &epUnchanged, "Aired", curEp.Aired, epData.AirDate)
-				if epData.Runtime > 0 {
-					curR := ""
-					if curEp.Runtime > 0 {
-						curR = fmt.Sprintf("%d min", curEp.Runtime)
+					directors, writers := crewNames(epData.Crew)
+					if len(directors) > 0 {
+						addFieldDiff(&epChanges, &epUnchanged, "Directors", normDiffList(curEp.Directors), normDiffList(directors))
 					}
-					addFieldDiff(&epChanges, &epUnchanged, "Runtime", curR, fmt.Sprintf("%d min", epData.Runtime))
-				}
-				directors, writers := crewNames(epData.Crew)
-				if len(directors) > 0 {
-					addFieldDiff(&epChanges, &epUnchanged, "Directors", normDiffList(curEp.Directors), normDiffList(directors))
-				}
-				if len(writers) > 0 {
-					addFieldDiff(&epChanges, &epUnchanged, "Writers", normDiffList(curEp.Writers), normDiffList(writers))
-				}
-				if epData.ID > 0 {
-					addFieldDiff(&epChanges, &epUnchanged, "TMDb ID", curEp.TMDbID, strconv.Itoa(epData.ID))
-				}
-				if epData.VoteCount > 0 {
-					addFieldDiff(&epChanges, &epUnchanged, "TMDb Rating", formatTMDbRatingStr(curEp.TMDbRate, curEp.TMDbVotes), formatTMDbRatingStr(epData.VoteAverage, epData.VoteCount))
-				}
-				if len(epChanges) > 0 {
-					res.EpisodeChanges = append(res.EpisodeChanges, StudioRescrapeEpisodeDiff{
-						Season:  ep.season,
-						Episode: ep.episode,
-						File:    filepath.Base(ep.video),
-						Changes: epChanges,
-					})
-				} else {
-					res.UnchangedEpisodes++
+					if len(writers) > 0 {
+						addFieldDiff(&epChanges, &epUnchanged, "Writers", normDiffList(curEp.Writers), normDiffList(writers))
+					}
+					if epData.ID > 0 {
+						addFieldDiff(&epChanges, &epUnchanged, "TMDb ID", curEp.TMDbID, strconv.Itoa(epData.ID))
+					}
+					if epData.VoteCount > 0 {
+						addFieldDiff(&epChanges, &epUnchanged, "TMDb Rating", formatTMDbRatingStr(curEp.TMDbRate, curEp.TMDbVotes), formatTMDbRatingStr(epData.VoteAverage, epData.VoteCount))
+					}
+					if len(epChanges) > 0 {
+						res.EpisodeChanges = append(res.EpisodeChanges, StudioRescrapeEpisodeDiff{
+							Season:  ep.season,
+							Episode: part.number,
+							File:    filepath.Base(ep.video),
+							Changes: epChanges,
+						})
+					} else {
+						res.UnchangedEpisodes++
+					}
 				}
 			}
 		}
