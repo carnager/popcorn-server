@@ -5,7 +5,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -205,8 +204,8 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 	}
 
 	if t.Kind == "movie" {
-		var m tmdbMovie
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/movie/%d", tmdbID), url.Values{"language": {"de-DE"}, "append_to_response": {"credits,release_dates,external_ids"}}, &m); err != nil {
+		m, err := s.fetchMovieMeta(ctx, tmdbID)
+		if err != nil {
 			return StudioRescrapePreviewResult{}, err
 		}
 		res.MatchedTitle = m.Title
@@ -219,17 +218,7 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 			})
 		} else {
 			if sec["metadata"] {
-				cert := ""
-				for _, r := range m.ReleaseDates.Results {
-					if r.Country == "DE" {
-						for _, d := range r.Dates {
-							if c := strings.TrimSpace(d.Certification); c != "" {
-								cert = c
-								break
-							}
-						}
-					}
-				}
+				cert := pickMovieCert(m, s.nfoCertCountries()...)
 				_, directors, writers := people(m.Credits)
 				addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "Title", curNFO.Title, m.Title)
 				addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "Original title", curNFO.OriginalTitle, m.OriginalTitle)
@@ -295,8 +284,8 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 			}
 		}
 	} else {
-		var m tmdbShow
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d", tmdbID), url.Values{"language": {"de-DE"}, "append_to_response": {"credits,content_ratings,external_ids"}}, &m); err != nil {
+		m, err := s.fetchShowMeta(ctx, tmdbID)
+		if err != nil {
 			return StudioRescrapePreviewResult{}, err
 		}
 		res.MatchedTitle = m.Name
@@ -309,12 +298,7 @@ func (s *Service) StudioRescrapePreview(ctx context.Context, id string, override
 			})
 		} else {
 			if sec["metadata"] {
-				cert := ""
-				for _, r := range m.ContentRating.Results {
-					if r.Country == "DE" {
-						cert = r.Rating
-					}
-				}
+				cert := pickShowCert(m, s.nfoCertCountries()...)
 				addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "Title", curNFO.Title, m.Name)
 				addFieldDiff(&res.ShowChanges, &res.UnchangedFields, "Original title", curNFO.OriginalTitle, m.OriginalName)
 				if y := yearOf(m.FirstAir); y > 0 {

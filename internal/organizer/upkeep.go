@@ -1571,7 +1571,7 @@ func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upke
 			return err
 		}
 		if m.NFO > 0 {
-			nfo, err := movieNFO(full, filepath.Base(t.item.Path))
+			nfo, err := movieNFO(full, filepath.Base(t.item.Path), s.nfoCertCountries()...)
 			if err != nil {
 				return err
 			}
@@ -1615,7 +1615,7 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 		return err
 	}
 	if m.NFO > 0 && t.missingShowNFO {
-		nfo, err := showNFO(full)
+		nfo, err := showNFO(full, s.nfoCertCountries()...)
 		if err != nil {
 			return err
 		}

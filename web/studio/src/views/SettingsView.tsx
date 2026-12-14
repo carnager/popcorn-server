@@ -79,6 +79,21 @@ function TestResultChip({ result }: { result?: { ok: boolean; detail: string } }
 
 const EMPTY_LIBS: AdminLibrary[] = [];
 
+const NFO_LANGUAGE_OPTIONS: ReadonlyArray<{ code: string; label: string }> = [
+  { code: "de-DE", label: "German (de-DE)" },
+  { code: "en-US", label: "English — US (en-US)" },
+  { code: "en-GB", label: "English — UK (en-GB)" },
+  { code: "fr-FR", label: "French (fr-FR)" },
+  { code: "es-ES", label: "Spanish (es-ES)" },
+  { code: "it-IT", label: "Italian (it-IT)" },
+  { code: "pt-BR", label: "Portuguese — Brazil (pt-BR)" },
+  { code: "nl-NL", label: "Dutch (nl-NL)" },
+  { code: "pl-PL", label: "Polish (pl-PL)" },
+  { code: "ja-JP", label: "Japanese (ja-JP)" },
+  { code: "ko-KR", label: "Korean (ko-KR)" },
+  { code: "tr-TR", label: "Turkish (tr-TR)" },
+];
+
 export function SettingsView({
   me,
   initialSection,
@@ -240,6 +255,16 @@ function LibrariesPanel({
     setActorsDir(settings?.actorsDir || "");
   }, [settings?.actorsDir]);
 
+  const [nfoLanguage, setNfoLanguage] = useState(settings?.nfoLanguage || "de-DE");
+  const [nfoFallbackLanguage, setNfoFallbackLanguage] = useState(settings?.nfoFallbackLanguage ?? "en-US");
+  const [savingNfoLang, setSavingNfoLang] = useState(false);
+  useEffect(() => {
+    if (settings) {
+      setNfoLanguage(settings.nfoLanguage || "de-DE");
+      setNfoFallbackLanguage(settings.nfoFallbackLanguage ?? "");
+    }
+  }, [settings?.nfoLanguage, settings?.nfoFallbackLanguage]);
+
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ name: "", path: "", type: "movies" });
 
@@ -275,6 +300,28 @@ function LibrariesPanel({
       toast((e as Error).message, "error");
     } finally {
       setSavingActorsDir(false);
+    }
+  };
+
+  const saveNfoLanguages = async () => {
+    setSavingNfoLang(true);
+    try {
+      const fallback = nfoFallbackLanguage === nfoLanguage ? "" : nfoFallbackLanguage;
+      const next = await api<AdminSettings>("/api/admin/settings", {
+        method: "PUT",
+        body: { nfoLanguage, nfoFallbackLanguage: fallback },
+      });
+      onSettingsUpdated(next);
+      toast(
+        next.nfoFallbackLanguage
+          ? `NFO language saved (${next.nfoLanguage}, fallback ${next.nfoFallbackLanguage})`
+          : `NFO language saved (${next.nfoLanguage}, no fallback)`,
+        "ok",
+      );
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSavingNfoLang(false);
     }
   };
 
@@ -617,6 +664,86 @@ function LibrariesPanel({
                 <Save className="h-3.5 w-3.5" />
                 Save
               </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NFO & Metadata Language */}
+      {settings && (
+        <div className="rounded-lg border border-line bg-surface overflow-hidden">
+          <div className="border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+            NFO &amp; Metadata Language
+            <EnvLockBadge locked={settings.lockedByEnv?.nfoLanguage || settings.lockedByEnv?.nfoFallbackLanguage} />
+          </div>
+          <div className="p-4 flex flex-col gap-3">
+            <p className="text-[12.5px] text-ink-3">
+              Language used when creating or re-scraping movie, TV show, and episode{" "}
+              <span className="font-mono">.nfo</span> files (titles, synopses, taglines, certifications, and trailers).
+              Missing fields automatically fall back to the fallback language.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+              <label className="sm:col-span-5 flex flex-col gap-1">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                  Primary Language
+                  <EnvLockBadge locked={settings.lockedByEnv?.nfoLanguage} />
+                </span>
+                <select
+                  disabled={settings.lockedByEnv?.nfoLanguage}
+                  value={nfoLanguage}
+                  onChange={(e) => {
+                    const nextPrimary = e.target.value;
+                    setNfoLanguage(nextPrimary);
+                    if (nfoFallbackLanguage === nextPrimary) {
+                      setNfoFallbackLanguage("");
+                    }
+                  }}
+                  className={inputCls}
+                >
+                  {!NFO_LANGUAGE_OPTIONS.some((o) => o.code === nfoLanguage) && nfoLanguage && (
+                    <option value={nfoLanguage}>{nfoLanguage}</option>
+                  )}
+                  {NFO_LANGUAGE_OPTIONS.map((o) => (
+                    <option key={o.code} value={o.code}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="sm:col-span-5 flex flex-col gap-1">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 flex items-center gap-1.5">
+                  Fallback Language
+                  <EnvLockBadge locked={settings.lockedByEnv?.nfoFallbackLanguage} />
+                </span>
+                <select
+                  disabled={settings.lockedByEnv?.nfoFallbackLanguage}
+                  value={nfoFallbackLanguage}
+                  onChange={(e) => setNfoFallbackLanguage(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">None (primary only)</option>
+                  {!NFO_LANGUAGE_OPTIONS.some((o) => o.code === nfoFallbackLanguage) && nfoFallbackLanguage && (
+                    <option value={nfoFallbackLanguage}>{nfoFallbackLanguage}</option>
+                  )}
+                  {NFO_LANGUAGE_OPTIONS.filter((o) => o.code !== nfoLanguage).map((o) => (
+                    <option key={o.code} value={o.code}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="sm:col-span-2 flex justify-end">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={settings.lockedByEnv?.nfoLanguage && settings.lockedByEnv?.nfoFallbackLanguage}
+                  loading={savingNfoLang}
+                  onClick={() => void saveNfoLanguages()}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  Save
+                </Button>
+              </div>
             </div>
           </div>
         </div>

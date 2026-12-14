@@ -567,7 +567,7 @@ func (s *Service) saveArtwork(ctx context.Context, dir, name, path string, warni
 
 func (s *Service) writeMovieExtras(ctx context.Context, m tmdbMovie, f stagedFile, staging, folder string) ([]string, error) {
 	var warnings []string
-	nfo, err := movieNFO(m, filepath.Base(f.plan.Source))
+	nfo, err := movieNFO(m, filepath.Base(f.plan.Source), s.nfoCertCountries()...)
 	if err != nil {
 		return nil, err
 	}
@@ -633,7 +633,7 @@ func (s *Service) writeShowExtras(ctx context.Context, m tmdbShow, seasons map[i
 	}
 	// A new show gets its own NFO and artwork; an existing one is left alone.
 	dir := filepath.Join(staging, plan.Folder)
-	nfo, err := showNFO(m)
+	nfo, err := showNFO(m, s.nfoCertCountries()...)
 	if err != nil {
 		return warnings, err
 	}

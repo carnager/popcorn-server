@@ -52,9 +52,11 @@ func (a *App) startOrganizer() {
 		FFprobe:      cfg.FFprobePath,
 		YtDlp:            cfg.YtDlpPath,
 		YtDlpCookies:     cfg.YtDlpCookiesPath,
-		DownloadTrailers: &cfg.DownloadTrailers,
-		DownloadThemes:   &cfg.DownloadThemes,
-		ActorsDir:        cfg.EffectiveActorsDir(),
+		DownloadTrailers:    &cfg.DownloadTrailers,
+		DownloadThemes:      &cfg.DownloadThemes,
+		NFOLanguage:         cfg.NFOLanguage,
+		NFOFallbackLanguage: &cfg.NFOFallbackLanguage,
+		ActorsDir:           cfg.EffectiveActorsDir(),
 		ScanPaths: func(lib config.Library, paths []string) { a.enqueueScopedScan(lib, paths) },
 		Indexed: func(ctx context.Context, paths []string) bool {
 			items, err := a.store.ItemsByPaths(ctx, paths)

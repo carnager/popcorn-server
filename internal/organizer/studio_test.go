@@ -351,3 +351,102 @@ func TestStudioRenameTVShowUsesNFOYear(t *testing.T) {
 		t.Fatalf("expected non-nil Files slice on StudioTitleDetail, got nil")
 	}
 }
+
+type nfoLangFallbackTMDb struct {
+	fakeTMDb
+}
+
+func (f nfoLangFallbackTMDb) Get(ctx context.Context, path string, values url.Values, dest any) error {
+	if path == "/3/movie/99" {
+		lang := ""
+		if values != nil {
+			lang = values.Get("language")
+		}
+		switch lang {
+		case "fr-FR":
+			return json.Unmarshal([]byte(`{
+				"id": 99,
+				"title": "Titre Français",
+				"original_title": "Original Title",
+				"overview": "",
+				"tagline": "",
+				"release_date": "2024-05-01",
+				"runtime": 110,
+				"genres": [{"name": "Science-Fiction"}],
+				"release_dates": {
+					"results": [
+						{"iso_3166_1": "US", "release_dates": [{"certification": "PG-13"}]},
+						{"iso_3166_1": "DE", "release_dates": [{"certification": "12"}]}
+					]
+				}
+			}`), dest)
+		case "en-US":
+			return json.Unmarshal([]byte(`{
+				"id": 99,
+				"title": "English Title",
+				"original_title": "Original Title",
+				"overview": "English fallback plot.",
+				"tagline": "English tagline.",
+				"release_date": "2024-05-01",
+				"runtime": 110,
+				"genres": [{"name": "Sci-Fi"}]
+			}`), dest)
+		}
+	}
+	return f.fakeTMDb.Get(ctx, path, values, dest)
+}
+
+func TestNFOLanguageAndFallback(t *testing.T) {
+	h := newHarness(t)
+	h.s.mu.Lock()
+	h.s.tmdb = nfoLangFallbackTMDb{}
+	h.s.mu.Unlock()
+
+	movieDir := filepath.Join(h.movies, "Test Movie (2024)")
+	if err := os.MkdirAll(movieDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vid := filepath.Join(movieDir, "Test Movie (2024).mkv")
+	nfoPath := filepath.Join(movieDir, "Test Movie (2024).nfo")
+	_ = os.WriteFile(vid, []byte("vid"), 0o644)
+	h.items = []media.Item{
+		{ID: 501, LibraryID: "movies", Kind: "movie", Title: "Test Movie", Year: 2024, Path: vid},
+	}
+
+	// 1. Primary fr-FR + fallback en-US: keeps French title, fills missing plot/tagline from English, uses US cert fallback.
+	h.s.SetNFOLanguages("fr-FR", "en-US")
+	if _, err := h.s.StudioRescrape(context.Background(), "m:501", 99, []string{"metadata", "ids"}); err != nil {
+		t.Fatalf("StudioRescrape fr-FR/en-US: %v", err)
+	}
+	raw, err := os.ReadFile(nfoPath)
+	if err != nil {
+		t.Fatalf("read nfo: %v", err)
+	}
+	doc := string(raw)
+	if !strings.Contains(doc, "<title>Titre Français</title>") {
+		t.Errorf("expected French title, got:\n%s", doc)
+	}
+	if !strings.Contains(doc, "<plot>English fallback plot.</plot>") {
+		t.Errorf("expected English fallback plot, got:\n%s", doc)
+	}
+	if !strings.Contains(doc, "<tagline>English tagline.</tagline>") {
+		t.Errorf("expected English fallback tagline, got:\n%s", doc)
+	}
+	if !strings.Contains(doc, "<certification>PG-13</certification>") {
+		t.Errorf("expected US fallback certification PG-13, got:\n%s", doc)
+	}
+
+	// 2. Primary fr-FR with NO fallback (""): plot stays empty and no English fallback is applied.
+	_ = os.Remove(nfoPath)
+	h.s.SetNFOLanguages("fr-FR", "")
+	if _, err := h.s.StudioRescrape(context.Background(), "m:501", 99, []string{"metadata", "ids"}); err != nil {
+		t.Fatalf("StudioRescrape fr-FR only: %v", err)
+	}
+	raw2, err := os.ReadFile(nfoPath)
+	if err != nil {
+		t.Fatalf("read nfo 2: %v", err)
+	}
+	if strings.Contains(string(raw2), "English fallback plot") {
+		t.Errorf("expected no fallback plot when fallback is disabled, got:\n%s", string(raw2))
+	}
+}

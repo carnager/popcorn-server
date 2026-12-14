@@ -123,41 +123,149 @@ type tmdbImages struct {
 	Logos     []tmdbImage `json:"logos"`
 }
 
+func langCountry(tag string) string {
+	parts := strings.Split(strings.TrimSpace(tag), "-")
+	if len(parts) >= 2 && len(parts[1]) == 2 {
+		return strings.ToUpper(parts[1])
+	}
+	return ""
+}
+
+func pickMovieCert(m tmdbMovie, countries ...string) string {
+	for _, want := range countries {
+		if want == "" {
+			continue
+		}
+		for _, r := range m.ReleaseDates.Results {
+			if !strings.EqualFold(r.Country, want) {
+				continue
+			}
+			for _, d := range r.Dates {
+				if c := strings.TrimSpace(d.Certification); c != "" {
+					return c
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func pickShowCert(m tmdbShow, countries ...string) string {
+	for _, want := range countries {
+		if want == "" {
+			continue
+		}
+		for _, r := range m.ContentRating.Results {
+			if strings.EqualFold(r.Country, want) {
+				if c := strings.TrimSpace(r.Rating); c != "" {
+					return c
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// fetchMovieMeta fetches movie metadata in the configured primary NFO language
+// and fills any missing localized fields (title, overview, tagline, genres)
+// from the configured fallback language.
+func (s *Service) fetchMovieMeta(ctx context.Context, id int) (tmdbMovie, error) {
+	primary, fallback := s.nfoLanguages()
+	var m tmdbMovie
+	if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/movie/%d", id), url.Values{"language": {primary}, "append_to_response": {"credits,release_dates,external_ids"}}, &m); err != nil {
+		return tmdbMovie{}, err
+	}
+	needFallback := strings.TrimSpace(m.Title) == "" ||
+		strings.TrimSpace(m.Overview) == "" ||
+		strings.TrimSpace(m.Tagline) == "" ||
+		len(m.Genres) == 0
+	if fallback != "" && needFallback {
+		var fb tmdbMovie
+		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/movie/%d", id), url.Values{"language": {fallback}}, &fb); err == nil {
+			if strings.TrimSpace(m.Title) == "" {
+				m.Title = fb.Title
+			}
+			if strings.TrimSpace(m.Overview) == "" {
+				m.Overview = fb.Overview
+			}
+			if strings.TrimSpace(m.Tagline) == "" {
+				m.Tagline = fb.Tagline
+			}
+			if len(m.Genres) == 0 && len(fb.Genres) > 0 {
+				m.Genres = fb.Genres
+			}
+		}
+	}
+	return m, nil
+}
+
+// fetchShowMeta fetches TV show metadata in the configured primary NFO language
+// and fills any missing localized fields (name, overview, tagline, genres) from
+// the configured fallback language.
+func (s *Service) fetchShowMeta(ctx context.Context, id int) (tmdbShow, error) {
+	primary, fallback := s.nfoLanguages()
+	var m tmdbShow
+	if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d", id), url.Values{"language": {primary}, "append_to_response": {"credits,content_ratings,external_ids"}}, &m); err != nil {
+		return tmdbShow{}, err
+	}
+	needFallback := strings.TrimSpace(m.Name) == "" ||
+		strings.TrimSpace(m.Overview) == "" ||
+		strings.TrimSpace(m.Tagline) == "" ||
+		len(m.Genres) == 0
+	if fallback != "" && needFallback {
+		var fb tmdbShow
+		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d", id), url.Values{"language": {fallback}}, &fb); err == nil {
+			if strings.TrimSpace(m.Name) == "" {
+				m.Name = fb.Name
+			}
+			if strings.TrimSpace(m.Overview) == "" {
+				m.Overview = fb.Overview
+			}
+			if strings.TrimSpace(m.Tagline) == "" {
+				m.Tagline = fb.Tagline
+			}
+			if len(m.Genres) == 0 && len(fb.Genres) > 0 {
+				m.Genres = fb.Genres
+			}
+		}
+	}
+	return m, nil
+}
+
 func (s *Service) movieFull(ctx context.Context, id int) (tmdbMovie, error) {
+	primary, fallback := s.nfoLanguages()
 	var out tmdbMovie
-	err := s.cached(ctx, fmt.Sprintf("full:movie:%d", id), &out, func() (any, error) {
-		var m tmdbMovie
-		err := s.tmdb.Get(ctx, fmt.Sprintf("/3/movie/%d", id), url.Values{"language": {"de-DE"}, "append_to_response": {"credits,release_dates,external_ids"}}, &m)
-		return m, err
+	err := s.cached(ctx, fmt.Sprintf("full:movie:%s:%s:%d", primary, fallback, id), &out, func() (any, error) {
+		return s.fetchMovieMeta(ctx, id)
 	})
 	return out, err
 }
 
 func (s *Service) showFull(ctx context.Context, id int) (tmdbShow, error) {
+	primary, fallback := s.nfoLanguages()
 	var out tmdbShow
-	err := s.cached(ctx, fmt.Sprintf("full:tv:%d", id), &out, func() (any, error) {
-		var m tmdbShow
-		err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d", id), url.Values{"language": {"de-DE"}, "append_to_response": {"credits,content_ratings,external_ids"}}, &m)
-		return m, err
+	err := s.cached(ctx, fmt.Sprintf("full:tv:%s:%s:%d", primary, fallback, id), &out, func() (any, error) {
+		return s.fetchShowMeta(ctx, id)
 	})
 	return out, err
 }
 
-var reGenericEpisodeName = regexp.MustCompile(`(?i)^(?:episode|folge)\s*0*\d+$`)
+var reGenericEpisodeName = regexp.MustCompile(`(?i)^(?:episode|folge|épisode|episodio|episódio|aflevering|odcinek)\s*0*\d+$`)
 
 func isGenericEpisodeName(name string) bool {
 	s := strings.TrimSpace(name)
 	return s == "" || reGenericEpisodeName.MatchString(s)
 }
 
-// fetchSeasonEpisodes loads a TV season from TMDb in German, falling back to
-// English per episode when a title is empty/generic ("Episode 1"/"Folge 1") or
-// the plot overview is empty.
+// fetchSeasonEpisodes loads a TV season from TMDb in the configured primary NFO
+// language, falling back to the configured fallback language per episode when a
+// title is empty/generic ("Episode 1"/"Folge 1") or the plot overview is empty.
 func (s *Service) fetchSeasonEpisodes(ctx context.Context, showID, season int) (map[int]tmdbEpisode, error) {
+	primary, fallback := s.nfoLanguages()
 	var res struct {
 		Episodes []tmdbEpisode `json:"episodes"`
 	}
-	if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {"de-DE"}}, &res); err != nil {
+	if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {primary}}, &res); err != nil {
 		return nil, err
 	}
 	m := make(map[int]tmdbEpisode, len(res.Episodes))
@@ -168,30 +276,30 @@ func (s *Service) fetchSeasonEpisodes(ctx context.Context, showID, season int) (
 			needFallback = true
 		}
 	}
-	if needFallback {
-		var enRes struct {
+	if fallback != "" && needFallback {
+		var fbRes struct {
 			Episodes []tmdbEpisode `json:"episodes"`
 		}
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {"en-US"}}, &enRes); err == nil {
-			for _, en := range enRes.Episodes {
-				cur, ok := m[en.Number]
+		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d/season/%d", showID, season), url.Values{"language": {fallback}}, &fbRes); err == nil {
+			for _, fb := range fbRes.Episodes {
+				cur, ok := m[fb.Number]
 				if !ok {
-					m[en.Number] = en
+					m[fb.Number] = fb
 					continue
 				}
-				if strings.TrimSpace(cur.Name) == "" || (isGenericEpisodeName(cur.Name) && !isGenericEpisodeName(en.Name)) {
-					cur.Name = en.Name
+				if strings.TrimSpace(cur.Name) == "" || (isGenericEpisodeName(cur.Name) && !isGenericEpisodeName(fb.Name)) {
+					cur.Name = fb.Name
 				}
-				if strings.TrimSpace(cur.Overview) == "" && strings.TrimSpace(en.Overview) != "" {
-					cur.Overview = en.Overview
+				if strings.TrimSpace(cur.Overview) == "" && strings.TrimSpace(fb.Overview) != "" {
+					cur.Overview = fb.Overview
 				}
 				if cur.Still == "" {
-					cur.Still = en.Still
+					cur.Still = fb.Still
 				}
 				if cur.AirDate == "" {
-					cur.AirDate = en.AirDate
+					cur.AirDate = fb.AirDate
 				}
-				m[en.Number] = cur
+				m[fb.Number] = cur
 			}
 		}
 	}
@@ -199,8 +307,9 @@ func (s *Service) fetchSeasonEpisodes(ctx context.Context, showID, season int) (
 }
 
 func (s *Service) seasonFull(ctx context.Context, showID, season int) (map[int]tmdbEpisode, error) {
+	primary, fallback := s.nfoLanguages()
 	out := map[int]tmdbEpisode{}
-	err := s.cached(ctx, fmt.Sprintf("full:season:v2:%d:%d", showID, season), &out, func() (any, error) {
+	err := s.cached(ctx, fmt.Sprintf("full:season:v3:%s:%s:%d:%d", primary, fallback, showID, season), &out, func() (any, error) {
 		return s.fetchSeasonEpisodes(ctx, showID, season)
 	})
 	return out, err
@@ -460,19 +569,11 @@ func tmdbRating(value float64, votes int) []nfoRatingValue {
 	return []nfoRatingValue{{Default: true, Max: 10, Name: "themoviedb", Value: value, Votes: votes}}
 }
 
-func movieNFO(m tmdbMovie, originalFile string) ([]byte, error) {
-	cert := ""
-	for _, r := range m.ReleaseDates.Results {
-		if r.Country != "DE" {
-			continue
-		}
-		for _, d := range r.Dates {
-			if c := strings.TrimSpace(d.Certification); c != "" {
-				cert = c
-				break
-			}
-		}
+func movieNFO(m tmdbMovie, originalFile string, certCountries ...string) ([]byte, error) {
+	if len(certCountries) == 0 {
+		certCountries = []string{"DE", "US"}
 	}
+	cert := pickMovieCert(m, certCountries...)
 	imdb := m.IMDb
 	if imdb == "" {
 		imdb = m.External.IMDb
@@ -492,13 +593,11 @@ func movieNFO(m tmdbMovie, originalFile string) ([]byte, error) {
 	}})
 }
 
-func showNFO(m tmdbShow) ([]byte, error) {
-	cert := ""
-	for _, r := range m.ContentRating.Results {
-		if r.Country == "DE" {
-			cert = r.Rating
-		}
+func showNFO(m tmdbShow, certCountries ...string) ([]byte, error) {
+	if len(certCountries) == 0 {
+		certCountries = []string{"DE", "US"}
 	}
+	cert := pickShowCert(m, certCountries...)
 	ids := []nfoUniqueID{{Type: "tmdb", Default: true, Value: strconv.Itoa(m.ID)}}
 	if m.External.TVDb > 0 {
 		ids = append(ids, nfoUniqueID{Type: "tvdb", Value: strconv.Itoa(m.External.TVDb)})

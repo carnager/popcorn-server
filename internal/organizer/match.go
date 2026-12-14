@@ -309,10 +309,11 @@ ON CONFLICT(key) DO UPDATE SET payload = excluded.payload, fetched_at = CURRENT_
 }
 
 func (s *Service) searchOnce(ctx context.Context, kind, query string, year int) ([]Candidate, error) {
-	key := fmt.Sprintf("search2:%s:%d:%s", kind, year, strings.ToLower(query))
+	primary, _ := s.nfoLanguages()
+	key := fmt.Sprintf("search2:%s:%s:%d:%s", primary, kind, year, strings.ToLower(query))
 	var out []Candidate
 	err := s.cached(ctx, key, &out, func() (any, error) {
-		values := url.Values{"query": {query}, "language": {"de-DE"}, "include_adult": {"false"}}
+		values := url.Values{"query": {query}, "language": {primary}, "include_adult": {"false"}}
 		if year > 0 {
 			if kind == "movie" {
 				values.Set("primary_release_year", strconv.Itoa(year))
@@ -446,9 +447,10 @@ func (s *Service) Details(ctx context.Context, kind string, id int) (Candidate, 
 	if s.tmdb == nil {
 		return out, fmt.Errorf("TMDb is not configured")
 	}
-	err := s.cached(ctx, fmt.Sprintf("details:%s:%d", kind, id), &out, func() (any, error) {
+	primary, _ := s.nfoLanguages()
+	err := s.cached(ctx, fmt.Sprintf("details:%s:%s:%d", primary, kind, id), &out, func() (any, error) {
 		var r tmdbResult
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/%s/%d", kind, id), url.Values{"language": {"de-DE"}}, &r); err != nil {
+		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/%s/%d", kind, id), url.Values{"language": {primary}}, &r); err != nil {
 			return nil, err
 		}
 		return r.candidate(kind), nil
@@ -461,8 +463,9 @@ func (s *Service) SeasonTitles(ctx context.Context, showID, season int) (map[int
 	if s.tmdb == nil {
 		return nil, fmt.Errorf("TMDb is not configured")
 	}
+	primary, fallback := s.nfoLanguages()
 	out := map[int]string{}
-	err := s.cached(ctx, fmt.Sprintf("season:v2:%d:%d", showID, season), &out, func() (any, error) {
+	err := s.cached(ctx, fmt.Sprintf("season:v3:%s:%s:%d:%d", primary, fallback, showID, season), &out, func() (any, error) {
 		eps, err := s.fetchSeasonEpisodes(ctx, showID, season)
 		if err != nil {
 			return nil, err

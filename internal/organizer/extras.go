@@ -410,22 +410,31 @@ func pickTrailerKey(videos []tmdbVideo, prefLang string) string {
 }
 
 // lookupMovieTrailer resolves a movie's official YouTube trailer URL via TMDb
-// /3/movie/{id}/videos (preferring German, falling back to English).
+// /3/movie/{id}/videos (preferring the configured NFO primary language, then fallback).
 func (s *Service) lookupMovieTrailer(ctx context.Context, tmdb int) (string, error) {
 	if s.tmdb == nil || tmdb <= 0 {
 		return "", nil
 	}
+	primary, fallback := s.nfoLanguages()
+	langs := []string{primary}
+	if fallback != "" && !strings.EqualFold(fallback, primary) {
+		langs = append(langs, fallback)
+	}
 	var entry themerrEntry
-	key := fmt.Sprintf("trailer:movie:%d", tmdb)
+	key := fmt.Sprintf("trailer:movie:%s:%s:%d", primary, fallback, tmdb)
 	err := s.cachedFor(ctx, key, 14, &entry, func() (any, error) {
-		for _, lang := range []string{"de-DE", "en-US"} {
+		for _, lang := range langs {
 			var res struct {
 				Results []tmdbVideo `json:"results"`
 			}
 			if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/movie/%d/videos", tmdb), url.Values{"language": {lang}}, &res); err != nil {
 				return nil, err
 			}
-			if k := pickTrailerKey(res.Results, lang[:2]); k != "" {
+			iso := lang
+			if len(iso) > 2 {
+				iso = iso[:2]
+			}
+			if k := pickTrailerKey(res.Results, iso); k != "" {
 				return themerrEntry{URL: "https://www.youtube.com/watch?v=" + k}, nil
 			}
 		}

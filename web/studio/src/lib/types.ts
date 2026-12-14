@@ -523,6 +523,8 @@ export interface AdminSettings {
   databasePath: string;
   actorsDir: string;
   effectiveActorsDir: string;
+  nfoLanguage: string;
+  nfoFallbackLanguage: string;
   logLevel: string;
   transcode: {
     ffmpegPath: string;

@@ -15,12 +15,14 @@ import (
 )
 
 type Config struct {
-	ConfigPath        string          `json:"-" toml:"-"`
-	Listen            string          `json:"listen" toml:"listen"`
-	LogLevel          string          `json:"logLevel" toml:"logLevel"`
-	DatabasePath      string          `json:"databasePath" toml:"databasePath"`
-	ActorsDir         string          `json:"actorsDir" toml:"actorsDir"`
-	Libraries         []Library       `json:"libraries" toml:"libraries"`
+	ConfigPath          string          `json:"-" toml:"-"`
+	Listen              string          `json:"listen" toml:"listen"`
+	LogLevel            string          `json:"logLevel" toml:"logLevel"`
+	DatabasePath        string          `json:"databasePath" toml:"databasePath"`
+	ActorsDir           string          `json:"actorsDir" toml:"actorsDir"`
+	NFOLanguage         string          `json:"nfoLanguage" toml:"nfoLanguage"`
+	NFOFallbackLanguage string          `json:"nfoFallbackLanguage" toml:"nfoFallbackLanguage"`
+	Libraries           []Library       `json:"libraries" toml:"libraries"`
 	FFmpegPath        string          `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath       string          `json:"ffprobePath" toml:"ffprobePath"`
 	YtDlpPath         string          `json:"ytDlpPath" toml:"ytDlpPath"`
@@ -97,10 +99,12 @@ type AppUpdate struct {
 }
 
 type serverSection struct {
-	Listen       string `json:"listen" toml:"listen"`
-	LogLevel     string `json:"logLevel" toml:"logLevel"`
-	DatabasePath string `json:"databasePath" toml:"databasePath"`
-	ActorsDir    string `json:"actorsDir" toml:"actorsDir"`
+	Listen              string  `json:"listen" toml:"listen"`
+	LogLevel            string  `json:"logLevel" toml:"logLevel"`
+	DatabasePath        string  `json:"databasePath" toml:"databasePath"`
+	ActorsDir           string  `json:"actorsDir" toml:"actorsDir"`
+	NFOLanguage         string  `json:"nfoLanguage" toml:"nfoLanguage"`
+	NFOFallbackLanguage *string `json:"nfoFallbackLanguage" toml:"nfoFallbackLanguage"`
 }
 
 type transcodeSection struct {
@@ -140,11 +144,13 @@ type diskConfig struct {
 	Integrations integrationsSection `json:"integrations" toml:"integrations"`
 
 	// Legacy flat format (kept for full backwards compatibility)
-	Listen            string    `json:"listen" toml:"listen"`
-	LogLevel          string    `json:"logLevel" toml:"logLevel"`
-	DatabasePath      string    `json:"databasePath" toml:"databasePath"`
-	ActorsDir         string    `json:"actorsDir" toml:"actorsDir"`
-	Libraries         []Library `json:"libraries" toml:"libraries"`
+	Listen              string    `json:"listen" toml:"listen"`
+	LogLevel            string    `json:"logLevel" toml:"logLevel"`
+	DatabasePath        string    `json:"databasePath" toml:"databasePath"`
+	ActorsDir           string    `json:"actorsDir" toml:"actorsDir"`
+	NFOLanguage         string    `json:"nfoLanguage" toml:"nfoLanguage"`
+	NFOFallbackLanguage *string   `json:"nfoFallbackLanguage" toml:"nfoFallbackLanguage"`
+	Libraries           []Library `json:"libraries" toml:"libraries"`
 	FFmpegPath        string    `json:"ffmpegPath" toml:"ffmpegPath"`
 	FFprobePath       string    `json:"ffprobePath" toml:"ffprobePath"`
 	YtDlpPath         string    `json:"ytDlpPath" toml:"ytDlpPath"`
@@ -226,10 +232,12 @@ func defaults() Config {
 		dataDir = "."
 	}
 	return Config{
-		Listen:            ":8097",
-		LogLevel:          "info",
-		DatabasePath:      filepath.Join(dataDir, "popcorn", "popcorn.db"),
-		DownloadTrailers:  true,
+		Listen:              ":8097",
+		LogLevel:            "info",
+		DatabasePath:        filepath.Join(dataDir, "popcorn", "popcorn.db"),
+		NFOLanguage:         "de-DE",
+		NFOFallbackLanguage: "en-US",
+		DownloadTrailers:    true,
 		DownloadThemes:    true,
 		FFmpegPath:        "ffmpeg",
 		FFprobePath:       "ffprobe",
@@ -271,6 +279,18 @@ func merge(cfg *Config, raw diskConfig) error {
 	}
 	if raw.Server.ActorsDir != "" {
 		cfg.ActorsDir = raw.Server.ActorsDir
+	}
+	if raw.NFOLanguage != "" {
+		cfg.NFOLanguage = raw.NFOLanguage
+	}
+	if raw.Server.NFOLanguage != "" {
+		cfg.NFOLanguage = raw.Server.NFOLanguage
+	}
+	if raw.NFOFallbackLanguage != nil {
+		cfg.NFOFallbackLanguage = *raw.NFOFallbackLanguage
+	}
+	if raw.Server.NFOFallbackLanguage != nil {
+		cfg.NFOFallbackLanguage = *raw.Server.NFOFallbackLanguage
 	}
 	if raw.Libraries != nil {
 		cfg.Libraries = raw.Libraries
@@ -586,6 +606,14 @@ func applyEnv(cfg *Config) error {
 	if v := os.Getenv("POPCORN_COMPANION_RELEASE_NOTES"); v != "" {
 		cfg.AppUpdate.CompanionReleaseNotes = v
 	}
+	if v := os.Getenv("POPCORN_NFO_LANGUAGE"); v != "" {
+		cfg.NFOLanguage = v
+		mark("nfoLanguage")
+	}
+	if v, ok := os.LookupEnv("POPCORN_NFO_FALLBACK_LANGUAGE"); ok {
+		cfg.NFOFallbackLanguage = v
+		mark("nfoFallbackLanguage")
+	}
 	if v := os.Getenv("POPCORN_LIBRARY"); v != "" {
 		libraryType := os.Getenv("POPCORN_LIBRARY_TYPE")
 		if libraryType == "" {
@@ -595,6 +623,50 @@ func applyEnv(cfg *Config) error {
 		mark("libraries")
 	}
 	return nil
+}
+
+// NormalizeLanguageTag normalizes a BCP-47 language tag (e.g. "de" -> "de-DE",
+// "en-us" -> "en-US"). Returns "" for empty or "none".
+func NormalizeLanguageTag(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.EqualFold(s, "none") {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "_", "-")
+	parts := strings.Split(s, "-")
+	if len(parts) == 1 && len(parts[0]) == 2 {
+		switch strings.ToLower(parts[0]) {
+		case "de":
+			return "de-DE"
+		case "en":
+			return "en-US"
+		case "fr":
+			return "fr-FR"
+		case "es":
+			return "es-ES"
+		case "it":
+			return "it-IT"
+		case "pt":
+			return "pt-BR"
+		case "nl":
+			return "nl-NL"
+		case "pl":
+			return "pl-PL"
+		case "ja":
+			return "ja-JP"
+		case "ko":
+			return "ko-KR"
+		case "tr":
+			return "tr-TR"
+		default:
+			l := strings.ToLower(parts[0])
+			return l + "-" + strings.ToUpper(l)
+		}
+	}
+	if len(parts) == 2 && len(parts[0]) == 2 && len(parts[1]) == 2 {
+		return strings.ToLower(parts[0]) + "-" + strings.ToUpper(parts[1])
+	}
+	return s
 }
 
 // Normalize trims and cleans path and identifier fields in place.
@@ -607,6 +679,14 @@ func Normalize(cfg *Config) {
 	cfg.YtDlpPath = strings.TrimSpace(cfg.YtDlpPath)
 	cfg.YtDlpCookiesPath = strings.TrimSpace(cfg.YtDlpCookiesPath)
 	cfg.ActorsDir = strings.TrimSpace(cfg.ActorsDir)
+	cfg.NFOLanguage = NormalizeLanguageTag(cfg.NFOLanguage)
+	if cfg.NFOLanguage == "" {
+		cfg.NFOLanguage = "de-DE"
+	}
+	cfg.NFOFallbackLanguage = NormalizeLanguageTag(cfg.NFOFallbackLanguage)
+	if strings.EqualFold(cfg.NFOFallbackLanguage, cfg.NFOLanguage) {
+		cfg.NFOFallbackLanguage = ""
+	}
 	cfg.TraktClientID = strings.TrimSpace(cfg.TraktClientID)
 	cfg.TraktClientSecret = strings.TrimSpace(cfg.TraktClientSecret)
 	cfg.TraktAPIURL = strings.TrimSpace(cfg.TraktAPIURL)

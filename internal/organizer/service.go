@@ -136,8 +136,10 @@ type Options struct {
 	FFprobe          string
 	YtDlp            string
 	YtDlpCookies     string
-	DownloadTrailers *bool
-	DownloadThemes   *bool
+	DownloadTrailers    *bool
+	DownloadThemes      *bool
+	NFOLanguage         string
+	NFOFallbackLanguage *string
 	// ActorsDir is the optional shared directory for actor portraits.
 	// When empty, portraits fall back to per-title .actors/ folders.
 	ActorsDir string
@@ -175,6 +177,8 @@ type Service struct {
 	actorsDir        string
 	downloadTrailers bool
 	downloadThemes   bool
+	nfoLang          string
+	nfoFallback      string
 	themeMu     sync.Mutex
 	lastThemeAt time.Time
 	info        infoCache
@@ -250,6 +254,18 @@ func New(ctx context.Context, opts Options) *Service {
 	s.actorsDir = strings.TrimSpace(opts.ActorsDir)
 	s.downloadTrailers = opts.DownloadTrailers == nil || *opts.DownloadTrailers
 	s.downloadThemes = opts.DownloadThemes == nil || *opts.DownloadThemes
+	s.nfoLang = config.NormalizeLanguageTag(opts.NFOLanguage)
+	if s.nfoLang == "" {
+		s.nfoLang = "de-DE"
+	}
+	if opts.NFOFallbackLanguage != nil {
+		s.nfoFallback = config.NormalizeLanguageTag(*opts.NFOFallbackLanguage)
+	} else {
+		s.nfoFallback = "en-US"
+	}
+	if strings.EqualFold(s.nfoFallback, s.nfoLang) {
+		s.nfoFallback = ""
+	}
 	if s.probe == nil {
 		s.probe = func(ctx context.Context, path string) (time.Duration, error) {
 			s.mu.RLock()
@@ -347,6 +363,48 @@ func (s *Service) themesEnabled() bool {
 	v := s.downloadThemes
 	s.mu.RUnlock()
 	return v
+}
+
+// SetNFOLanguages updates the primary and fallback BCP-47 language tags used
+// when fetching TMDb metadata for NFOs, rescrapes, episode titles, and trailers.
+func (s *Service) SetNFOLanguages(primary, fallback string) {
+	p := config.NormalizeLanguageTag(primary)
+	if p == "" {
+		p = "de-DE"
+	}
+	f := config.NormalizeLanguageTag(fallback)
+	if strings.EqualFold(f, p) {
+		f = ""
+	}
+	s.mu.Lock()
+	s.nfoLang = p
+	s.nfoFallback = f
+	s.mu.Unlock()
+}
+
+func (s *Service) nfoLanguages() (primary, fallback string) {
+	s.mu.RLock()
+	primary, fallback = s.nfoLang, s.nfoFallback
+	s.mu.RUnlock()
+	if primary == "" {
+		primary = "de-DE"
+	}
+	if strings.EqualFold(fallback, primary) {
+		fallback = ""
+	}
+	return primary, fallback
+}
+
+func (s *Service) nfoCertCountries() []string {
+	primary, fallback := s.nfoLanguages()
+	var out []string
+	if c := langCountry(primary); c != "" {
+		out = append(out, c)
+	}
+	if c := langCountry(fallback); c != "" && !contains(out, c) {
+		out = append(out, c)
+	}
+	return out
 }
 
 func (s *Service) actorSearchDirs(titleDir string) []string {

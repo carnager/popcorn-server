@@ -1189,12 +1189,12 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 	}
 
 	if t.Kind == "movie" {
-		var m tmdbMovie
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/movie/%d", tmdbID), url.Values{"language": {"de-DE"}, "append_to_response": {"credits,release_dates,external_ids"}}, &m); err != nil {
+		m, err := s.fetchMovieMeta(ctx, tmdbID)
+		if err != nil {
 			return StudioTitleDetail{}, err
 		}
 		if strings.TrimSpace(existing) == "" {
-			data, err := movieNFO(m, filepath.Base(t.item.Path))
+			data, err := movieNFO(m, filepath.Base(t.item.Path), s.nfoCertCountries()...)
 			if err != nil {
 				return StudioTitleDetail{}, err
 			}
@@ -1204,17 +1204,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 		} else {
 			doc := existing
 			if sec["metadata"] {
-				cert := ""
-				for _, r := range m.ReleaseDates.Results {
-					if r.Country == "DE" {
-						for _, d := range r.Dates {
-							if c := strings.TrimSpace(d.Certification); c != "" {
-								cert = c
-								break
-							}
-						}
-					}
-				}
+				cert := pickMovieCert(m, s.nfoCertCountries()...)
 				_, directors, writers := people(m.Credits)
 				doc = patchXMLSingleTag(doc, rootTag, "title", m.Title)
 				doc = patchXMLSingleTag(doc, rootTag, "originaltitle", m.OriginalTitle)
@@ -1267,12 +1257,12 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			s.saveActors(ctx, t.dir, m.Credits, &w)
 		}
 	} else {
-		var m tmdbShow
-		if err := s.tmdb.Get(ctx, fmt.Sprintf("/3/tv/%d", tmdbID), url.Values{"language": {"de-DE"}, "append_to_response": {"credits,content_ratings,external_ids"}}, &m); err != nil {
+		m, err := s.fetchShowMeta(ctx, tmdbID)
+		if err != nil {
 			return StudioTitleDetail{}, err
 		}
 		if strings.TrimSpace(existing) == "" {
-			data, err := showNFO(m)
+			data, err := showNFO(m, s.nfoCertCountries()...)
 			if err != nil {
 				return StudioTitleDetail{}, err
 			}
@@ -1282,12 +1272,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 		} else if sec["metadata"] || sec["ids"] || sec["ratings"] || sec["cast"] {
 			doc := existing
 			if sec["metadata"] {
-				cert := ""
-				for _, r := range m.ContentRating.Results {
-					if r.Country == "DE" {
-						cert = r.Rating
-					}
-				}
+				cert := pickShowCert(m, s.nfoCertCountries()...)
 				doc = patchXMLSingleTag(doc, rootTag, "title", m.Name)
 				doc = patchXMLSingleTag(doc, rootTag, "originaltitle", m.OriginalName)
 				if y := yearOf(m.FirstAir); y > 0 {
