@@ -33,6 +33,7 @@ type Options struct {
 }
 
 type App struct {
+	thumbLocks        [32]sync.Mutex
 	wantedRefresh     atomic.Bool
 	cfgMu             sync.RWMutex
 	baseCfg           config.Config
@@ -876,15 +877,16 @@ func (a *App) image(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := item.PosterPath
+	var version int64
 	switch r.PathValue("kind") {
 	case "poster":
-		if item.Kind == "episode" {
-			if poster, _ := media.TVShowArtworkPaths(a.libraryRoot(item.LibraryID), item.Path); poster != "" {
-				path = poster
-			}
+		version = item.PosterMTimeUnix
+		if path == "" && item.Kind == "episode" {
+			path, _ = media.TVShowArtworkPaths(a.libraryRoot(item.LibraryID), item.Path)
 		}
 	case "backdrop":
 		path = item.BackdropPath
+		version = item.BackdropMTimeUnix
 	case "season":
 		path = seasonImage(item)
 	case "clearlogo":
@@ -894,15 +896,17 @@ func (a *App) image(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if width := normalizeThumbWidth(r.URL.Query().Get("w")); width > 0 {
+		if thumb := a.thumbnail(r.Context(), path, width, version); thumb != "" {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			http.ServeFile(w, r, thumb)
+			return
+		}
+	}
 	path = media.ResolveExistingPath(path)
 	if path == "" {
 		http.NotFound(w, r)
 		return
-	}
-	if width := normalizeThumbWidth(r.URL.Query().Get("w")); width > 0 {
-		if thumb := a.thumbnail(r.Context(), path, width); thumb != "" {
-			path = thumb
-		}
 	}
 	// Clients version these URLs with a ?v= param derived from the artwork
 	// mtime, so a changed poster changes the URL and immutable is safe.

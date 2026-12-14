@@ -119,7 +119,9 @@ func TestImageWidthServesGeneratedThumbnail(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(cfg.DatabasePath), 0o755); err != nil {
 		t.Fatalf("make data dir: %v", err)
 	}
-	app, item := newThumbTestApp(t, cfg, thumbTestItem(dir))
+	input := thumbTestItem(dir)
+	input.PosterMTimeUnix = 123
+	app, item := newThumbTestApp(t, cfg, input)
 	id := strconv.FormatInt(item.ID, 10)
 
 	rec := httptest.NewRecorder()
@@ -136,6 +138,9 @@ func TestImageWidthServesGeneratedThumbnail(t *testing.T) {
 
 	// A second request must come from the cache: removing the fake ffmpeg
 	// makes regeneration impossible, so only a cache hit can return THUMB.
+	if err := os.Remove(input.PosterPath); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(ffmpeg); err != nil {
 		t.Fatalf("remove fake ffmpeg: %v", err)
 	}

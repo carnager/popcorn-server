@@ -59,16 +59,28 @@ func (a *App) thumbCacheDir() string {
 // thumbnail returns a cached reduced copy of src at the given width,
 // generating it with ffmpeg on first use. It returns "" whenever the original
 // should be served instead (no cache dir, ffmpeg failure, source vanished).
-func (a *App) thumbnail(ctx context.Context, src string, width int) string {
+func (a *App) thumbnail(ctx context.Context, src string, width int, version int64) string {
 	dir := a.thumbCacheDir()
 	if dir == "" {
 		return ""
 	}
-	info, err := os.Stat(src)
-	if err != nil {
-		return ""
+	// Prefer the scanned version so a warm hit never needs the media mount.
+	var size int64
+	if version == 0 {
+		info, err := os.Stat(src)
+		if err != nil {
+			return ""
+		}
+		version, size = info.ModTime().Unix(), info.Size()
 	}
-	dst := filepath.Join(dir, thumbCacheName(src, info, width))
+	name := thumbCacheName(src, version, size, width)
+	dst := filepath.Join(dir, name)
+	if _, err := os.Stat(dst); err == nil {
+		return dst
+	}
+	lock := &a.thumbLocks[int(name[0])%len(a.thumbLocks)]
+	lock.Lock()
+	defer lock.Unlock()
 	if _, err := os.Stat(dst); err == nil {
 		return dst
 	}
@@ -105,8 +117,8 @@ func (a *App) thumbnail(ctx context.Context, src string, width int) string {
 // thumbCacheName keys on path, mtime, size and width so a replaced poster
 // gets a fresh thumbnail. PNG stays PNG to keep transparency; everything
 // else becomes JPEG.
-func thumbCacheName(src string, info os.FileInfo, width int) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%d|%d|%d", src, info.ModTime().Unix(), info.Size(), width))
+func thumbCacheName(src string, version, size int64, width int) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s|%d|%d|%d", src, version, size, width))
 	ext := ".jpg"
 	if strings.EqualFold(filepath.Ext(src), ".png") {
 		ext = ".png"
