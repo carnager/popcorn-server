@@ -381,6 +381,8 @@ func (s *Service) ratingsForTitle(ctx context.Context, t *upkeepTitle, imdb map[
 			return
 		}
 		if !dry {
+			// Bulk work must not copy and sort the full grid per changed title.
+			s.InvalidateStudioCatalog()
 			if _, err := s.commitDocument(ctx, target, d, next, nil, false); err != nil {
 				failed++
 				s.log.Warn("library upkeep: could not update ratings", "file", target.nfo, "error", err)

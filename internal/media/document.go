@@ -10,14 +10,22 @@ import (
 	"strings"
 )
 
-// UpdateDocumentTx indexes the ratings and cast from a staged XML document
-// in the same transaction as the editable fields. It performs no file I/O.
-func UpdateDocumentTx(ctx context.Context, tx *sql.Tx, item Item, raw string, cast bool) error {
+// Document decodes scanner fields before the SQLite writer lock is held.
+type Document struct{ nfoMovie }
+
+func ParseDocument(raw string) (Document, error) {
 	var doc nfoMovie
 	if err := xml.Unmarshal([]byte(raw), &doc); err != nil {
-		return err
+		return Document{}, err
 	}
-	rating := bestRating(doc.Rating, doc.Ratings)
+	doc.Rating = bestRating(doc.Rating, doc.Ratings)
+	return Document{doc}, nil
+}
+
+// IndexTitleTx indexes ratings and cast from a movie or series document.
+// A series is identified by its representative episode.
+func (doc Document) IndexTitleTx(ctx context.Context, tx *sql.Tx, item Item, cast bool) error {
+	rating := doc.Rating
 	if item.Kind == "episode" {
 		if _, err := tx.ExecContext(ctx, "UPDATE media_shows SET rating=? WHERE library_id=? AND show_title=?", nullableFloat(rating), item.LibraryID, item.ShowTitle); err != nil {
 			return err
@@ -57,18 +65,14 @@ func RememberEpisodeTx(ctx context.Context, tx *sql.Tx, id int64, library, video
 	return err
 }
 
-// UpdateEpisodeTx indexes the first document of a multi-episode file just as the scanner does.
-func UpdateEpisodeTx(ctx context.Context, tx *sql.Tx, it Item, raw string) error {
-	var doc nfoMovie
-	if err := xml.Unmarshal([]byte(raw), &doc); err != nil {
-		return err
-	}
+// IndexEpisodeTx indexes the first document of a multi-episode file just as the scanner does.
+func (doc Document) IndexEpisodeTx(ctx context.Context, tx *sql.Tx, it Item) error {
 	ratings, err := json.Marshal(doc.sourceRatings())
 	if err != nil {
 		return err
 	}
 	title := firstNonEmpty(doc.Title, it.EpisodeTitle, it.Title)
 	_, err = tx.ExecContext(ctx, `UPDATE media_items SET title=?,episode_title=?,sort_title=?,overview=?,premiered=?,directors=?,writers=?,imdb_id=?,tmdb_id=?,tvdb_id=?,rating=?,source_ratings=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND library_id=? AND path=? AND kind='episode'`,
-		title, title, sortKey(title), firstNonEmpty(doc.Plot, doc.Outline), firstNonEmpty(doc.Premiered, doc.Released), strings.Join(cleanNFOText(doc.Directors), ", "), strings.Join(cleanNFOText(doc.Credits), ", "), doc.imdbID(), doc.tmdbID(), doc.tvdbID(), nullableFloat(bestRating(doc.Rating, doc.Ratings)), string(ratings), it.ID, it.LibraryID, it.Path)
+		title, title, sortKey(title), firstNonEmpty(doc.Plot, doc.Outline), firstNonEmpty(doc.Premiered, doc.Released), strings.Join(cleanNFOText(doc.Directors), ", "), strings.Join(cleanNFOText(doc.Credits), ", "), doc.imdbID(), doc.tmdbID(), doc.tvdbID(), nullableFloat(doc.Rating), string(ratings), it.ID, it.LibraryID, it.Path)
 	return err
 }

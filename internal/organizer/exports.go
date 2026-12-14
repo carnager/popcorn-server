@@ -120,8 +120,13 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 	if !replaceCast {
 		n.Actors = d.NFO.Actors
 	}
+	doc, err := media.ParseDocument(updated)
+	if err != nil {
+		return d, err
+	}
 	d.NFO = n
 	row := &d.Title
+	row.Rating = doc.Rating
 	if n.Title != "" {
 		row.Title = n.Title
 	}
@@ -159,7 +164,7 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 	}
 	join := func(l []string) string { return strings.Join(l, ", ") }
 	if t.Kind == "episode" {
-		err = media.UpdateEpisodeTx(ctx, tx, t.item, updated)
+		err = doc.IndexEpisodeTx(ctx, tx, t.item)
 	} else if t.Kind == "movie" {
 		_, err = tx.ExecContext(ctx, `UPDATE media_items SET title=?,sort_title=?,original_title=?,year=?,overview=?,tagline=?,official_rating=?,genres=?,studios=?,countries=?,directors=?,writers=?,premiered=?,imdb_id=?,tmdb_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND library_id=? AND path=?`, row.Title, strings.ToLower(sortTitle), n.OriginalTitle, n.Year, n.Plot, n.Tagline, n.OfficialRating, join(n.Genres), join(n.Studios), join(n.Countries), join(n.Directors), join(n.Writers), n.Premiered, n.IMDbID, n.TMDbID, t.item.ID, t.lib.ID, t.item.Path)
 	} else {
@@ -179,7 +184,7 @@ func (s *Service) commitDocument(ctx context.Context, t *upkeepTitle, d StudioTi
 		item.ShowTitle = row.Title
 	}
 	if t.Kind != "episode" {
-		if err = media.UpdateDocumentTx(ctx, tx, item, updated, replaceCast); err != nil {
+		if err = doc.IndexTitleTx(ctx, tx, item, replaceCast); err != nil {
 			return d, err
 		}
 	}

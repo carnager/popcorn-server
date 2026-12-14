@@ -248,9 +248,9 @@ func (s *Service) patchStudioCacheTitle(row StudioTitle) {
 			cloned := make([]StudioTitle, len(s.studioCache.Titles))
 			copy(cloned, s.studioCache.Titles)
 			cloned[i] = row
-			sort.Slice(cloned, func(a, b int) bool {
-				return strings.ToLower(cloned[a].Title) < strings.ToLower(cloned[b].Title)
-			})
+			if row.Title != s.studioCache.Titles[i].Title {
+				sortStudioTitles(cloned)
+			}
 			next := *s.studioCache
 			next.Titles = cloned
 			s.studioCache = &next

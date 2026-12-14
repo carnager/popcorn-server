@@ -410,6 +410,10 @@ func TestRatingsTaskDryRunThenUpdate(t *testing.T) {
 	if task := h.taskDone(); task.Changed != 1 || task.Failed != 0 {
 		t.Fatalf("update: %+v", task)
 	}
+	d, err := h.s.StudioTitleDetail(h.ctx, "m:7")
+	if err != nil || d.Title.Rating != 8.3 {
+		t.Fatal(d.Title.Rating, err)
+	}
 	if err := os.Rename(dir+".offline", dir); err != nil {
 		t.Fatal(err)
 	}
