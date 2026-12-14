@@ -112,21 +112,32 @@ function releaseTypeLabel(rt?: string): string {
   }
 }
 
+// Module-level stale-while-revalidate caches so switching Studio tabs
+// renders Requests instantaneously without blank loading spinners.
+let cachedRequests: MediaRequest[] | null = null;
+let cachedMonitored: MonitoredShow[] | null = null;
+let cachedCalendar: ClientCalendarResponse | null = null;
+const cachedUpcomingByKind: Record<string, TraktLiveList> = {};
+
 export function RequestsView({
   catalog,
+  onNeedCatalog,
+  onPendingCountChange,
   onRequestsChanged,
   onOpenAcquisitionSettings,
 }: {
   catalog: StudioCatalog | null;
+  onNeedCatalog?: () => void;
+  onPendingCountChange?: (count: number) => void;
   onRequestsChanged: () => void;
   onOpenAcquisitionSettings: () => void;
 }) {
   const { toast } = useToast();
   const [subTab, setSubTab] = useState<RequestsSubTab>("queue");
 
-  // Queue state
-  const [requests, setRequests] = useState<MediaRequest[]>([]);
-  const [loadingReqs, setLoadingReqs] = useState(true);
+  // Queue state (hydrated from module cache for instant tab switches)
+  const [requests, setRequests] = useState<MediaRequest[]>(() => cachedRequests || []);
+  const [loadingReqs, setLoadingReqs] = useState(() => cachedRequests === null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
   const [queueSearch, setQueueSearch] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -141,65 +152,86 @@ export function RequestsView({
 
   // Upcoming recommendations & calendar state
   const [upcomingKind, setUpcomingKind] = useState<"all" | "movies" | "shows">("all");
-  const [upcomingRecs, setUpcomingRecs] = useState<TraktLiveList | null>(null);
+  const [upcomingRecs, setUpcomingRecs] = useState<TraktLiveList | null>(
+    () => cachedUpcomingByKind["all"] || null,
+  );
   const [upcomingLoading, setUpcomingLoading] = useState(false);
   const [upcomingError, setUpcomingError] = useState("");
-  const [calendar, setCalendar] = useState<ClientCalendarResponse | null>(null);
+  const [calendar, setCalendar] = useState<ClientCalendarResponse | null>(() => cachedCalendar);
 
   // Monitored shows state
-  const [monitored, setMonitored] = useState<MonitoredShow[]>([]);
+  const [monitored, setMonitored] = useState<MonitoredShow[]>(() => cachedMonitored || []);
   const [monitoredSearch, setMonitoredSearch] = useState("");
   const [monitoredOnly, setMonitoredOnly] = useState(false);
   const [togglingTmdb, setTogglingTmdb] = useState<number | null>(null);
 
-  const loadRequests = useCallback(async (silent = false) => {
-    if (!silent) setLoadingReqs(true);
-    try {
-      const list = await api<MediaRequest[]>("/api/requests");
-      setRequests(Array.isArray(list) ? list : []);
-    } catch (e) {
-      if (!silent) toast(`Could not load requests: ${(e as Error).message}`, "error");
-    } finally {
-      if (!silent) setLoadingReqs(false);
-    }
-  }, [toast]);
+  const loadRequests = useCallback(
+    async (silent = false) => {
+      if (!silent && cachedRequests === null) setLoadingReqs(true);
+      try {
+        const list = await api<MediaRequest[]>("/api/requests");
+        const next = Array.isArray(list) ? list : [];
+        cachedRequests = next;
+        setRequests(next);
+        onPendingCountChange?.(next.filter((r) => r.status === "pending").length);
+      } catch (e) {
+        if (!silent) toast(`Could not load requests: ${(e as Error).message}`, "error");
+      } finally {
+        if (!silent) setLoadingReqs(false);
+      }
+    },
+    [toast, onPendingCountChange],
+  );
 
   const loadMonitored = useCallback(async () => {
     try {
       const list = await api<MonitoredShow[]>("/api/requests/monitored");
-      setMonitored(Array.isArray(list) ? list : []);
+      const next = Array.isArray(list) ? list : [];
+      cachedMonitored = next;
+      setMonitored(next);
     } catch {
       /* ignore transient */
     }
   }, []);
 
-  const loadUpcoming = useCallback(
+  const loadCalendar = useCallback(async (refresh = false) => {
+    try {
+      const cal = await api<ClientCalendarResponse>(
+        q("/api/calendar", { days: 21, refresh: refresh ? 1 : undefined }),
+      );
+      if (cal) {
+        cachedCalendar = cal;
+        setCalendar(cal);
+      }
+    } catch {
+      /* ignore transient */
+    }
+  }, []);
+
+  const loadUpcomingRecs = useCallback(
     async (refresh = false) => {
+      const cached = !refresh ? cachedUpcomingByKind[upcomingKind] : undefined;
+      if (cached) setUpcomingRecs(cached);
       setUpcomingLoading(true);
       setUpcomingError("");
       try {
-        const [recs, cal] = await Promise.all([
-          api<TraktLiveList>(
-            q("/api/trakt/live/upcoming-recommendations", {
-              kind: upcomingKind,
-              days: 45,
-              refresh: refresh ? 1 : undefined,
-            }),
-          ).catch((e) => {
-            if (e instanceof ApiError && e.status === 409) {
-              setUpcomingError("Link your Trakt account in Popcorn to get personalized upcoming recommendations.");
-              return null;
-            }
-            throw e;
+        const recs = await api<TraktLiveList>(
+          q("/api/trakt/live/upcoming-recommendations", {
+            kind: upcomingKind,
+            days: 45,
+            refresh: refresh ? 1 : undefined,
           }),
-          api<ClientCalendarResponse>(
-            q("/api/calendar", { days: 21, refresh: refresh ? 1 : undefined }),
-          ).catch(() => null),
-        ]);
-        if (recs) setUpcomingRecs(recs);
-        if (cal) setCalendar(cal);
+        );
+        if (recs) {
+          cachedUpcomingByKind[upcomingKind] = recs;
+          setUpcomingRecs(recs);
+        }
       } catch (e) {
-        setUpcomingError((e as Error).message);
+        if (e instanceof ApiError && e.status === 409) {
+          setUpcomingError("Link your Trakt account in Popcorn to get personalized upcoming recommendations.");
+        } else {
+          setUpcomingError((e as Error).message);
+        }
       } finally {
         setUpcomingLoading(false);
       }
@@ -207,8 +239,15 @@ export function RequestsView({
     [upcomingKind],
   );
 
+  const loadUpcoming = useCallback(
+    async (refresh = false) => {
+      await Promise.all([loadCalendar(refresh), loadUpcomingRecs(refresh)]);
+    },
+    [loadCalendar, loadUpcomingRecs],
+  );
+
   useEffect(() => {
-    void loadRequests(false);
+    void loadRequests(cachedRequests !== null);
     void loadMonitored();
   }, [loadRequests, loadMonitored]);
 
@@ -252,9 +291,21 @@ export function RequestsView({
 
   useEffect(() => {
     if (subTab === "upcoming") {
-      void loadUpcoming(false);
+      void loadCalendar(false);
     }
-  }, [subTab, loadUpcoming]);
+  }, [subTab, loadCalendar]);
+
+  useEffect(() => {
+    if (subTab === "upcoming") {
+      void loadUpcomingRecs(false);
+    }
+  }, [subTab, loadUpcomingRecs]);
+
+  useEffect(() => {
+    if (subTab === "monitored" && !catalog) {
+      onNeedCatalog?.();
+    }
+  }, [subTab, catalog, onNeedCatalog]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -387,7 +438,11 @@ export function RequestsView({
     setBusyId(id);
     try {
       await api(`/api/requests/${id}`, { method: "DELETE" });
-      setRequests((prev) => prev.filter((r) => r.id !== id));
+      setRequests((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        cachedRequests = next;
+        return next;
+      });
       onRequestsChanged();
     } catch (e) {
       toast((e as Error).message, "error");

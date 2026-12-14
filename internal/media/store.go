@@ -3163,6 +3163,114 @@ ON CONFLICT(kind, tmdb_id, lang) DO UPDATE SET
 		kind, tmdbID, lang, tr.Title, tr.Overview, tr.Genres)
 	return err
 }
+// OwnershipMovie is a slim movie projection used to check whether a title is
+// already in the library without loading full media_items rows.
+type OwnershipMovie struct {
+	ID            int64
+	Title         string
+	OriginalTitle string
+	Year          int
+	TMDbID        string
+	IMDbID        string
+}
+
+// OwnershipShowSeason is a slim (show, season) projection from episodes.
+type OwnershipShowSeason struct {
+	ShowTitle     string
+	OriginalTitle string
+	SeasonNumber  int
+	TMDbID        string
+}
+
+// OwnershipShow is a slim show projection from media_shows.
+type OwnershipShow struct {
+	ShowTitle     string
+	OriginalTitle string
+}
+
+// LibraryOwnership holds lightweight DB projections for fast ownership checks
+// (e.g. request reconciliation and TMDb search annotation).
+type LibraryOwnership struct {
+	Movies      []OwnershipMovie
+	ShowSeasons []OwnershipShowSeason
+	Shows       []OwnershipShow
+}
+
+// ItemsStamp returns a fast (count, maxID) fingerprint over media_items so
+// in-memory ownership caches can detect any DB insertion or deletion in <0.1ms.
+func (s *Store) ItemsStamp(ctx context.Context) (count int64, maxID int64, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(id), 0) FROM media_items`).Scan(&count, &maxID)
+	return count, maxID, err
+}
+
+// LibraryOwnership loads slim movie and show/season projections directly from
+// SQLite without scanning full media_items metadata or sorting.
+func (s *Store) LibraryOwnership(ctx context.Context) (LibraryOwnership, error) {
+	var out LibraryOwnership
+
+	mRows, err := s.db.QueryContext(ctx, `
+		SELECT id, COALESCE(title, ''), COALESCE(original_title, ''), COALESCE(year, 0),
+		       COALESCE(tmdb_id, ''), COALESCE(imdb_id, '')
+		FROM media_items
+		WHERE kind = 'movie'`)
+	if err != nil {
+		return out, err
+	}
+	for mRows.Next() {
+		var m OwnershipMovie
+		if err := mRows.Scan(&m.ID, &m.Title, &m.OriginalTitle, &m.Year, &m.TMDbID, &m.IMDbID); err != nil {
+			mRows.Close()
+			return out, err
+		}
+		out.Movies = append(out.Movies, m)
+	}
+	if err := mRows.Err(); err != nil {
+		mRows.Close()
+		return out, err
+	}
+	mRows.Close()
+
+	eRows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(show_title, ''), COALESCE(original_title, ''), COALESCE(season_number, 0), COALESCE(tmdb_id, '')
+		FROM media_items
+		WHERE kind = 'episode'
+		GROUP BY show_title, season_number`)
+	if err != nil {
+		return out, err
+	}
+	for eRows.Next() {
+		var ss OwnershipShowSeason
+		if err := eRows.Scan(&ss.ShowTitle, &ss.OriginalTitle, &ss.SeasonNumber, &ss.TMDbID); err != nil {
+			eRows.Close()
+			return out, err
+		}
+		out.ShowSeasons = append(out.ShowSeasons, ss)
+	}
+	if err := eRows.Err(); err != nil {
+		eRows.Close()
+		return out, err
+	}
+	eRows.Close()
+
+	sRows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(show_title, ''), COALESCE(original_title, '')
+		FROM media_shows`)
+	if err != nil {
+		return out, err
+	}
+	for sRows.Next() {
+		var sh OwnershipShow
+		if err := sRows.Scan(&sh.ShowTitle, &sh.OriginalTitle); err != nil {
+			sRows.Close()
+			return out, err
+		}
+		out.Shows = append(out.Shows, sh)
+	}
+	err = sRows.Err()
+	sRows.Close()
+	return out, err
+}
+
 // and, where the NFO has one, the original title. A German library files Fringe
 // as "Fringe - Grenzfälle des FBI", so a source that says "Fringe" has to match
 // on more than string equality.

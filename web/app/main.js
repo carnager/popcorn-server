@@ -51,7 +51,16 @@ setRoutes([
     prefetch: ({ itemId }) => prefetchDetail(itemId),
   },
   { name: "search", match: (p) => (p[0] === "search" ? {} : null), view: (_, loc) => html`<${SearchView} query=${loc.query} />` },
-  { name: "discover", match: (p) => (p[0] === "discover" || p[0] === "requests" ? {} : null), view: (_, loc, user) => html`<${DiscoverView} query=${loc.query} user=${user} />` },
+  {
+    name: "discover",
+    match: (p) => (p[0] === "discover" || p[0] === "requests" ? {} : null),
+    view: (_, loc, user) => html`<${DiscoverView} query=${loc.query} user=${user} />`,
+    prefetch: () => {
+      prefetch(R.requests(false));
+      prefetch(R.calendar(21));
+      prefetch(R.upcomingRecs("all", 45));
+    },
+  },
   { name: "watchlist", match: (p) => (p[0] === "watchlist" ? {} : null), view: () => html`<${WatchlistView} />` },
   { name: "history", match: (p) => (p[0] === "history" ? {} : null), view: () => html`<${HistoryView} />` },
   {

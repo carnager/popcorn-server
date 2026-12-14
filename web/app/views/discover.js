@@ -2,6 +2,8 @@
 // recommendations, TMDb search-to-request, and live request status tracking.
 import { html, useState, useEffect, useCallback, cx } from "../lib/html.js";
 import { api, q } from "../lib/api.js";
+import { peek, fetchNow, seed, setData } from "../lib/cache.js";
+import { R } from "../lib/resources.js";
 import { Link, replaceQuery } from "../lib/router.js";
 import { paths } from "../lib/paths.js";
 import { toast } from "../lib/toast.js";
@@ -107,9 +109,9 @@ export function DiscoverView({ query, user }) {
   const [tab, setTab] = useState(initialTab);
   const [kind, setKind] = useState("all");
 
-  // Upcoming state
-  const [calendar, setCalendar] = useState(null);
-  const [recs, setRecs] = useState(null);
+  // Upcoming state (hydrated from client cache for instant navigation)
+  const [calendar, setCalendar] = useState(() => peek(R.calendar(21).key) || null);
+  const [recs, setRecs] = useState(() => peek(R.upcomingRecs("all", 45).key) || null);
   const [recsError, setRecsError] = useState("");
   const [loadingUpcoming, setLoadingUpcoming] = useState(false);
 
@@ -121,13 +123,19 @@ export function DiscoverView({ query, user }) {
   const [searchedOnce, setSearchedOnce] = useState(false);
   const [busyKey, setBusyKey] = useState("");
 
-  // Requests queue state
-  const [requests, setRequests] = useState([]);
-  const [loadingReqs, setLoadingReqs] = useState(true);
-  const [loadedReqsOnce, setLoadedReqsOnce] = useState(false);
+  // Requests queue state (hydrated from client cache for instant navigation)
+  const initialCachedReqs = peek(R.requests(false).key);
+  const [requests, setRequests] = useState(() => (Array.isArray(initialCachedReqs) ? initialCachedReqs : []));
+  const [loadingReqs, setLoadingReqs] = useState(() => !Array.isArray(initialCachedReqs));
+  const [loadedReqsOnce, setLoadedReqsOnce] = useState(() => Array.isArray(initialCachedReqs));
   const [reqFilter, setReqFilter] = useState("active");
   const [mineOnly, setMineOnly] = useState(false);
   const [cancellingId, setCancellingId] = useState(0);
+
+  const cachePut = (key, value) => {
+    seed(key, value);
+    setData(key, value);
+  };
 
   // Detail preview modal
   const [selected, setSelected] = useState(null);
@@ -146,34 +154,61 @@ export function DiscoverView({ query, user }) {
     replaceQuery({ tab: next === "upcoming" ? "" : next });
   };
 
-  const loadUpcoming = useCallback(async (refresh = false) => {
+  const loadCalendar = useCallback(async (refresh = false) => {
+    try {
+      const res = R.calendar(21);
+      const calRes = refresh
+        ? await api(q("/api/calendar", { days: 21, refresh: 1 }))
+        : await fetchNow(res);
+      if (calRes) {
+        cachePut(res.key, calRes);
+        setCalendar(calRes);
+      }
+    } catch {
+      /* ignore transient calendar errors */
+    }
+  }, []);
+
+  const loadRecs = useCallback(async (refresh = false) => {
+    const res = R.upcomingRecs(kind, 45);
+    const cached = !refresh ? peek(res.key) : null;
+    if (cached) {
+      setRecs(cached);
+    }
     setLoadingUpcoming(true);
     setRecsError("");
     try {
-      const [calRes, recRes] = await Promise.all([
-        api(q("/api/calendar", { days: 21, refresh: refresh ? 1 : undefined })).catch(() => null),
-        api(q("/api/trakt/live/upcoming-recommendations", { kind, days: 45, refresh: refresh ? 1 : undefined })).catch((e) => {
-          if (e.status === 409) {
-            setRecsError("Link your Trakt account in Settings to unlock personalized upcoming recommendations.");
-            return null;
-          }
-          throw e;
-        }),
-      ]);
-      if (calRes) setCalendar(calRes);
-      if (recRes) setRecs(recRes);
+      const recRes = refresh
+        ? await api(q("/api/trakt/live/upcoming-recommendations", { kind, days: 45, refresh: 1 }))
+        : await fetchNow(res);
+      if (recRes) {
+        cachePut(res.key, recRes);
+        setRecs(recRes);
+      }
     } catch (e) {
-      setRecsError(e.message || "Could not load upcoming recommendations.");
+      if (e.status === 409) {
+        setRecsError("Link your Trakt account in Settings to unlock personalized upcoming recommendations.");
+      } else {
+        setRecsError(e.message || "Could not load upcoming recommendations.");
+      }
     } finally {
       setLoadingUpcoming(false);
     }
   }, [kind]);
 
+  const loadUpcoming = useCallback(async (refresh = false) => {
+    await Promise.all([loadCalendar(refresh), loadRecs(refresh)]);
+  }, [loadCalendar, loadRecs]);
+
   const loadRequests = useCallback(async (silent = false) => {
-    if (!silent) setLoadingReqs(true);
+    const res = R.requests(mineOnly);
+    const cached = peek(res.key);
+    if (!silent && !Array.isArray(cached)) setLoadingReqs(true);
     try {
       const list = await api(q("/api/requests", { mine: mineOnly ? 1 : undefined }));
-      setRequests(Array.isArray(list) ? list : []);
+      const next = Array.isArray(list) ? list : [];
+      cachePut(res.key, next);
+      setRequests(next);
       setLoadedReqsOnce(true);
     } catch (e) {
       if (!silent) toast(e.message || "Could not load requests");
@@ -244,8 +279,12 @@ export function DiscoverView({ query, user }) {
   }, [tab, loadRequests]);
 
   useEffect(() => {
-    if (tab === "upcoming") void loadUpcoming(false);
-  }, [tab, loadUpcoming]);
+    if (tab === "upcoming") void loadCalendar(false);
+  }, [tab, loadCalendar]);
+
+  useEffect(() => {
+    if (tab === "upcoming") void loadRecs(false);
+  }, [tab, loadRecs]);
 
   useEffect(() => {
     if (tab === "request" && query.get("q")) {
@@ -303,7 +342,11 @@ export function DiscoverView({ query, user }) {
     setCancellingId(id);
     try {
       await api(`/api/requests/${id}`, { method: "DELETE" });
-      setRequests((prev) => prev.filter((r) => r.id !== id));
+      setRequests((prev) => {
+        const next = prev.filter((r) => r.id !== id);
+        cachePut(R.requests(mineOnly).key, next);
+        return next;
+      });
       toast("Request cancelled");
     } catch (e) {
       toast(e.message || "Could not cancel request");

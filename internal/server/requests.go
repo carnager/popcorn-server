@@ -383,41 +383,10 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 	if !hasActive {
 		return
 	}
-	items, err := a.store.AllItems(ctx)
-	if err != nil {
-		return
-	}
-	// Use DB-only scope here so GET /api/requests never blocks on a cold NFS StudioCatalog scan.
-	scope := a.buildTraktLiveScopeDBOnly(ctx, items)
-	showSeasonsByTitle := map[string]map[int]bool{}
-	showSeasonsByTMDb := map[int]map[int]bool{}
-	for _, it := range items {
-		if it.Kind != "episode" {
-			continue
-		}
-		if key := strings.ToLower(strings.TrimSpace(it.ShowTitle)); key != "" {
-			if showSeasonsByTitle[key] == nil {
-				showSeasonsByTitle[key] = map[int]bool{}
-			}
-			showSeasonsByTitle[key][it.SeasonNumber] = true
-		}
-		if tid, err := strconv.Atoi(strings.TrimSpace(it.TMDbID)); err == nil && tid > 0 {
-			if showSeasonsByTMDb[tid] == nil {
-				showSeasonsByTMDb[tid] = map[int]bool{}
-			}
-			showSeasonsByTMDb[tid][it.SeasonNumber] = true
-		}
-	}
-	for tid, title := range scope.showTitleByTMDb {
-		if seasons := showSeasonsByTitle[strings.ToLower(strings.TrimSpace(title))]; len(seasons) > 0 {
-			if showSeasonsByTMDb[tid] == nil {
-				showSeasonsByTMDb[tid] = map[int]bool{}
-			}
-			for s := range seasons {
-				showSeasonsByTMDb[tid][s] = true
-			}
-		}
-	}
+	own := a.fastOwnershipScope(ctx)
+	scope := own.scope
+	showSeasonsByTitle := own.showSeasonsByTitle
+	showSeasonsByTMDb := own.showSeasonsByTMDb
 
 	for _, r := range reqs {
 		if !isActiveRequestStatus(r.Status) {
@@ -695,22 +664,9 @@ func (a *App) requestsSearch(w http.ResponseWriter, r *http.Request) {
 		kind = "all"
 	}
 
-	items, _ := a.store.AllItems(r.Context())
-	scope := a.buildTraktLiveScope(r.Context(), items)
-	showSeasonsByTitle := map[string]map[int]bool{}
-	for _, it := range items {
-		if it.Kind != "episode" {
-			continue
-		}
-		k := strings.ToLower(strings.TrimSpace(it.ShowTitle))
-		if k == "" {
-			continue
-		}
-		if showSeasonsByTitle[k] == nil {
-			showSeasonsByTitle[k] = map[int]bool{}
-		}
-		showSeasonsByTitle[k][it.SeasonNumber] = true
-	}
+	own := a.fastOwnershipScope(r.Context())
+	scope := own.scope
+	showSeasonsByTitle := own.showSeasonsByTitle
 	reqIdx := a.currentRequestIndex(r.Context())
 
 	var raw struct {

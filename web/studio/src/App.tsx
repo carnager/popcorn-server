@@ -251,9 +251,14 @@ function StudioShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [renameModalIds]);
 
+  const catalogRef = useRef<StudioCatalog | null>(null);
+  catalogRef.current = catalog;
+  const tabRef = useRef<StudioTab>(tab);
+  tabRef.current = tab;
+
   const switchTab = (next: StudioTab) => {
     setTab(next);
-    if (next === "library") {
+    if (next === "library" && !catalogRef.current) {
       void loadCatalog();
     } else if (next === "activity") {
       void loadScans();
@@ -288,6 +293,10 @@ function StudioShell() {
       setCatalogLoading(false);
     }
   }, [toast]);
+
+  const ensureCatalog = useCallback(() => {
+    if (!catalogRef.current) void loadCatalog();
+  }, [loadCatalog]);
 
   const loadInbox = useCallback(async () => {
     try {
@@ -370,14 +379,20 @@ function StudioShell() {
     setupStatus && (setupStatus.needsSetup || (setupStatus.inProgress && user?.isAdmin)),
   );
 
-  // Initial data load once admin verified and not inside setup wizard
+  // Initial data load once admin verified and not inside setup wizard.
+  // Only fetch the full library catalog eagerly when landing on the library tab;
+  // non-library tabs (e.g. /studio/requests, /studio/inbox) load it on demand.
   useEffect(() => {
     if (!user?.isAdmin || showSetup) return;
-    void loadCatalog();
+    if (tabRef.current === "library") {
+      void loadCatalog();
+    }
     void loadInbox();
     void loadUpkeep();
     void loadScans();
-    void loadPendingRequests();
+    if (tabRef.current !== "requests") {
+      void loadPendingRequests();
+    }
   }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep, loadScans, loadPendingRequests]);
 
   const postUpkeep = useCallback(
@@ -484,7 +499,7 @@ function StudioShell() {
       if (pulseRev.current !== null && revision !== pulseRev.current) {
         void loadInbox();
         void loadUpkeep();
-        void loadCatalog();
+        if (catalogRef.current) void loadCatalog();
       }
       pulseRev.current = revision;
     } catch {
@@ -785,6 +800,8 @@ function StudioShell() {
         {tab === "requests" && (
           <RequestsView
             catalog={catalog}
+            onNeedCatalog={ensureCatalog}
+            onPendingCountChange={setPendingRequests}
             onRequestsChanged={() => void loadPendingRequests()}
             onOpenAcquisitionSettings={() => {
               setSettingsSection("acquisition");

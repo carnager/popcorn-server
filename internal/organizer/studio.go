@@ -204,7 +204,7 @@ func statExactFile(dir, name string) StudioAssetStatus {
 	return StudioAssetStatus{}
 }
 
-const studioCatalogTTL = 60 * time.Second
+const studioCatalogTTL = 5 * time.Minute
 
 // probeDirAssets checks a single title folder for NFO, logo, trailer, and theme
 // files with ONE os.ReadDir call instead of 25-30 sequential os.Stat calls.
@@ -266,6 +266,18 @@ func probeDirAssets(dir, videoPath string, isTV bool) (hasNFO, hasLogo, hasTrail
 // StudioCatalog returns a cached snapshot of every movie and TV show in Popcorn.
 func (s *Service) StudioCatalog(ctx context.Context) (StudioCatalog, error) {
 	return s.StudioCatalogFresh(ctx, false)
+}
+
+// StudioCatalogCached returns the in-memory StudioCatalog snapshot if already
+// built and up-to-date, without performing any DB or filesystem I/O.
+func (s *Service) StudioCatalogCached() (StudioCatalog, int64, bool) {
+	rev := s.revision.Load()
+	s.studioCacheMu.Lock()
+	defer s.studioCacheMu.Unlock()
+	if s.studioCache != nil && s.studioCacheRev == rev {
+		return *s.studioCache, rev, true
+	}
+	return StudioCatalog{}, rev, false
 }
 
 // StudioCatalogFresh returns a snapshot of every movie and TV show in Popcorn,

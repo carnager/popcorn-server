@@ -74,6 +74,9 @@ type App struct {
 	backfillMu      sync.Mutex
 	backfillPending map[string]bool
 	backfillRunning bool
+
+	ownershipMu    sync.Mutex
+	ownershipCache *cachedOwnershipScope
 }
 
 type responseCache struct {
@@ -338,7 +341,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/studio/rename/templates", a.studioGetRenameTemplates)
 	mux.HandleFunc("PUT /api/studio/rename/templates", a.studioSaveRenameTemplates)
 	mux.Handle("/", webClient())
-	return logging(a.log, a.authGate(mux))
+	return logging(a.log, withGzip(a.authGate(mux)))
 }
 
 func (a *App) authGate(next http.Handler) http.Handler {

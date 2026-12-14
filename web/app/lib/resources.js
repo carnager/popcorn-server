@@ -61,6 +61,22 @@ export const R = {
   homeCatalog: () => ({ key: "settings:home:catalog", fetch: () => api("/api/home/catalog"), maxAge: 300_000 }),
   homeLayout: () => ({ key: "settings:home:layout", fetch: () => api("/api/home/layout"), maxAge: 5_000 }),
 
+  requests: (mine = false) => ({
+    key: mine ? "requests:mine" : "requests:all",
+    fetch: () => api(q("/api/requests", { mine: mine ? 1 : undefined })),
+    maxAge: 10_000,
+  }),
+  calendar: (days = 21) => ({
+    key: `calendar:${days}`,
+    fetch: () => api(q("/api/calendar", { days })),
+    maxAge: 60_000,
+  }),
+  upcomingRecs: (kind = "all", days = 45) => ({
+    key: `upcoming-recs:${kind}:${days}`,
+    fetch: () => api(q("/api/trakt/live/upcoming-recommendations", { kind, days })),
+    maxAge: 300_000,
+  }),
+
   // scope: "" (both) | "movies" | "tv". fields: comma list, "" means titles.
   search: (term, scope = "", fields = "title") => ({
     key: `search:${term}:${scope}:${fields}`,

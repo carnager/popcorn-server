@@ -95,6 +95,216 @@ type traktLiveScope struct {
 	showTMDbByTitle map[string]map[int]bool
 }
 
+type cachedOwnershipScope struct {
+	cacheGen           uint64
+	itemCount          int64
+	maxItemID          int64
+	studioRev          int64
+	hasStudio          bool
+	scope              traktLiveScope
+	showSeasonsByTitle map[string]map[int]bool
+	showSeasonsByTMDb  map[int]map[int]bool
+}
+
+// fastOwnershipScope returns an in-memory ownership index built purely from
+// slim SQLite projections (no full media_items hydration, no episode NFO reads,
+// no cold NFS StudioCatalog scan). Cache validity is checked against cacheGen,
+// a <0.1ms ItemsStamp query, and the current StudioCatalog revision.
+func (a *App) fastOwnershipScope(ctx context.Context) *cachedOwnershipScope {
+	if a.store == nil {
+		return &cachedOwnershipScope{
+			scope: traktLiveScope{
+				index:           newTraktImportIndex(nil),
+				shows:           map[string]bool{},
+				showTMDb:        map[int]bool{},
+				showIMDb:        map[string]bool{},
+				showTVDb:        map[int]bool{},
+				movieTMDb:       map[int]int64{},
+				movieIMDb:       map[string]int64{},
+				showTitleByTMDb: map[int]string{},
+				showTMDbByTitle: map[string]map[int]bool{},
+			},
+			showSeasonsByTitle: map[string]map[int]bool{},
+			showSeasonsByTMDb:  map[int]map[int]bool{},
+		}
+	}
+
+	gen := a.cacheGen.Load()
+	count, maxID, stampErr := a.store.ItemsStamp(ctx)
+	var studioRev int64
+	var hasStudio bool
+	if a.organizer != nil {
+		_, studioRev, hasStudio = a.organizer.StudioCatalogCached()
+	}
+
+	if stampErr == nil {
+		a.ownershipMu.Lock()
+		if c := a.ownershipCache; c != nil &&
+			c.cacheGen == gen &&
+			c.itemCount == count &&
+			c.maxItemID == maxID &&
+			c.studioRev == studioRev &&
+			c.hasStudio == hasStudio {
+			a.ownershipMu.Unlock()
+			return c
+		}
+		a.ownershipMu.Unlock()
+	}
+
+	own, err := a.store.LibraryOwnership(ctx)
+	if err != nil {
+		return &cachedOwnershipScope{
+			scope: traktLiveScope{
+				index:           newTraktImportIndex(nil),
+				shows:           map[string]bool{},
+				showTMDb:        map[int]bool{},
+				showIMDb:        map[string]bool{},
+				showTVDb:        map[int]bool{},
+				movieTMDb:       map[int]int64{},
+				movieIMDb:       map[string]int64{},
+				showTitleByTMDb: map[int]string{},
+				showTMDbByTitle: map[string]map[int]bool{},
+			},
+			showSeasonsByTitle: map[string]map[int]bool{},
+			showSeasonsByTMDb:  map[int]map[int]bool{},
+		}
+	}
+
+	movieItems := make([]media.Item, 0, len(own.Movies))
+	scope := traktLiveScope{
+		shows:           map[string]bool{},
+		showTMDb:        map[int]bool{},
+		showIMDb:        map[string]bool{},
+		showTVDb:        map[int]bool{},
+		movieTMDb:       map[int]int64{},
+		movieIMDb:       map[string]int64{},
+		showTitleByTMDb: map[int]string{},
+		showTMDbByTitle: map[string]map[int]bool{},
+	}
+	for _, m := range own.Movies {
+		movieItems = append(movieItems, media.Item{
+			ID:            m.ID,
+			Kind:          "movie",
+			Title:         m.Title,
+			OriginalTitle: m.OriginalTitle,
+			Year:          m.Year,
+			TMDbID:        m.TMDbID,
+			IMDbID:        m.IMDbID,
+		})
+		if tid, err := strconv.Atoi(strings.TrimSpace(m.TMDbID)); err == nil && tid > 0 {
+			scope.movieTMDb[tid] = m.ID
+		}
+		if imdb := strings.ToLower(strings.TrimSpace(m.IMDbID)); imdb != "" {
+			scope.movieIMDb[imdb] = m.ID
+		}
+	}
+	scope.index = newTraktImportIndex(movieItems)
+
+	showSeasonsByTitle := map[string]map[int]bool{}
+	showSeasonsByTMDb := map[int]map[int]bool{}
+	for _, ss := range own.ShowSeasons {
+		if k := strings.ToLower(strings.TrimSpace(ss.ShowTitle)); k != "" {
+			scope.shows[k] = true
+			if showSeasonsByTitle[k] == nil {
+				showSeasonsByTitle[k] = map[int]bool{}
+			}
+			showSeasonsByTitle[k][ss.SeasonNumber] = true
+		}
+		if orig := strings.ToLower(strings.TrimSpace(ss.OriginalTitle)); orig != "" {
+			scope.shows[orig] = true
+		}
+		if tid, err := strconv.Atoi(strings.TrimSpace(ss.TMDbID)); err == nil && tid > 0 {
+			if showSeasonsByTMDb[tid] == nil {
+				showSeasonsByTMDb[tid] = map[int]bool{}
+			}
+			showSeasonsByTMDb[tid][ss.SeasonNumber] = true
+		}
+	}
+	for _, sh := range own.Shows {
+		if k := strings.ToLower(strings.TrimSpace(sh.ShowTitle)); k != "" {
+			scope.shows[k] = true
+		}
+		if orig := strings.ToLower(strings.TrimSpace(sh.OriginalTitle)); orig != "" {
+			scope.shows[orig] = true
+		}
+	}
+
+	if a.organizer != nil {
+		if cat, rev, ok := a.organizer.StudioCatalogCached(); ok {
+			studioRev = rev
+			hasStudio = true
+			for _, t := range cat.Titles {
+				if t.Kind == "tv" {
+					if t.TMDbID > 0 {
+						scope.showTMDb[t.TMDbID] = true
+						if scope.showTitleByTMDb[t.TMDbID] == "" {
+							scope.showTitleByTMDb[t.TMDbID] = t.Title
+						}
+					}
+					if imdb := strings.ToLower(strings.TrimSpace(t.IMDbID)); imdb != "" {
+						scope.showIMDb[imdb] = true
+					}
+					if t.TVDbID > 0 {
+						scope.showTVDb[t.TVDbID] = true
+					}
+					if k := strings.ToLower(strings.TrimSpace(t.Title)); k != "" {
+						scope.shows[k] = true
+						if t.TMDbID > 0 {
+							if scope.showTMDbByTitle[k] == nil {
+								scope.showTMDbByTitle[k] = map[int]bool{}
+							}
+							scope.showTMDbByTitle[k][t.TMDbID] = true
+						}
+					}
+					if k := strings.ToLower(strings.TrimSpace(t.OriginalTitle)); k != "" {
+						scope.shows[k] = true
+						if t.TMDbID > 0 {
+							if scope.showTMDbByTitle[k] == nil {
+								scope.showTMDbByTitle[k] = map[int]bool{}
+							}
+							scope.showTMDbByTitle[k][t.TMDbID] = true
+						}
+					}
+				} else if t.Kind == "movie" {
+					if t.TMDbID > 0 {
+						scope.movieTMDb[t.TMDbID] = t.ItemID
+					}
+					if imdb := strings.ToLower(strings.TrimSpace(t.IMDbID)); imdb != "" {
+						scope.movieIMDb[imdb] = t.ItemID
+					}
+				}
+			}
+			for tid, title := range scope.showTitleByTMDb {
+				if seasons := showSeasonsByTitle[strings.ToLower(strings.TrimSpace(title))]; len(seasons) > 0 {
+					if showSeasonsByTMDb[tid] == nil {
+						showSeasonsByTMDb[tid] = map[int]bool{}
+					}
+					for s := range seasons {
+						showSeasonsByTMDb[tid][s] = true
+					}
+				}
+			}
+		}
+	}
+
+	built := &cachedOwnershipScope{
+		cacheGen:           gen,
+		itemCount:          count,
+		maxItemID:          maxID,
+		studioRev:          studioRev,
+		hasStudio:          hasStudio,
+		scope:              scope,
+		showSeasonsByTitle: showSeasonsByTitle,
+		showSeasonsByTMDb:  showSeasonsByTMDb,
+	}
+	if stampErr == nil {
+		a.ownershipMu.Lock()
+		a.ownershipCache = built
+		a.ownershipMu.Unlock()
+	}
+	return built
+}
+
 // buildTraktLiveScopeDBOnly builds an ownership scope purely from SQLite
 // (zero NFS/disk NFO scans) so hot endpoints like GET /api/requests stay <5ms.
 func (a *App) buildTraktLiveScopeDBOnly(ctx context.Context, items []media.Item) traktLiveScope {
@@ -613,17 +823,88 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 		var anyOK bool
 		var lastErr error
 
+		type dvdRow struct {
+			Released string `json:"released"`
+			Movie    struct {
+				Title string          `json:"title"`
+				Year  int             `json:"year"`
+				IDs   traktIDsPayload `json:"ids"`
+			} `json:"movie"`
+		}
+		type antMovieRow struct {
+			ListCount int `json:"list_count"`
+			Movie     struct {
+				Title    string          `json:"title"`
+				Year     int             `json:"year"`
+				Released string          `json:"released"`
+				IDs      traktIDsPayload `json:"ids"`
+			} `json:"movie"`
+		}
+		type showCalRow struct {
+			FirstAired string `json:"first_aired"`
+			Show       struct {
+				Title string          `json:"title"`
+				Year  int             `json:"year"`
+				IDs   traktIDsPayload `json:"ids"`
+			} `json:"show"`
+		}
+		type antShowRow struct {
+			ListCount int `json:"list_count"`
+			Show      struct {
+				Title      string          `json:"title"`
+				Year       int             `json:"year"`
+				FirstAired string          `json:"first_aired"`
+				IDs        traktIDsPayload `json:"ids"`
+			} `json:"show"`
+		}
+
+		var (
+			dvdRows   []dvdRow
+			dvdErr    error
+			antMovies []antMovieRow
+			antMovErr error
+			showCal   []showCalRow
+			showCalEr error
+			antShows  []antShowRow
+			antShwErr error
+			wl        traktWatchlistSource
+			wlErr     error
+		)
+
+		// Fetch all Trakt sources in parallel so cold builds finish in one RTT instead of five.
+		var wg sync.WaitGroup
+		if kind == "all" || kind == "movies" {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				dvdErr = a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/dvd/%s/%d", start, calDays), &dvdRows)
+			}()
+			go func() {
+				defer wg.Done()
+				antMovErr = a.traktGetInto(ctx, bearer, "/movies/anticipated?limit=40&extended=full", &antMovies)
+			}()
+		}
+		if kind == "all" || kind == "shows" {
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				showCalEr = a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/shows/new/%s/%d", start, calDays), &showCal)
+			}()
+			go func() {
+				defer wg.Done()
+				antShwErr = a.traktGetInto(ctx, bearer, "/shows/anticipated?limit=40&extended=full", &antShows)
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			wl, wlErr = a.traktWatchlist(ctx, bearer)
+		}()
+		wg.Wait()
+
 		// 1. Upcoming Digital / Blu-ray movie drops + Anticipated movies.
 		if kind == "all" || kind == "movies" {
-			var dvdRows []struct {
-				Released string `json:"released"`
-				Movie    struct {
-					Title string          `json:"title"`
-					Year  int             `json:"year"`
-					IDs   traktIDsPayload `json:"ids"`
-				} `json:"movie"`
-			}
-			if err := a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/dvd/%s/%d", start, calDays), &dvdRows); err == nil {
+			if dvdErr == nil {
 				anyOK = true
 				for _, row := range dvdRows {
 					// Skip catalog/4K steelbook re-releases of older movies.
@@ -641,19 +922,10 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 					upsert(e, 0, false, true)
 				}
 			} else {
-				lastErr = err
+				lastErr = dvdErr
 			}
 
-			var antMovies []struct {
-				ListCount int `json:"list_count"`
-				Movie     struct {
-					Title    string          `json:"title"`
-					Year     int             `json:"year"`
-					Released string          `json:"released"`
-					IDs      traktIDsPayload `json:"ids"`
-				} `json:"movie"`
-			}
-			if err := a.traktGetInto(ctx, bearer, "/movies/anticipated?limit=40&extended=full", &antMovies); err == nil {
+			if antMovErr == nil {
 				anyOK = true
 				for _, row := range antMovies {
 					if row.Movie.Year > 0 && row.Movie.Year < curYear {
@@ -674,21 +946,13 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 					upsert(e, row.ListCount, false, false)
 				}
 			} else {
-				lastErr = err
+				lastErr = antMovErr
 			}
 		}
 
 		// 2. Upcoming new TV series & Anticipated shows.
 		if kind == "all" || kind == "shows" {
-			var showCal []struct {
-				FirstAired string `json:"first_aired"`
-				Show       struct {
-					Title string          `json:"title"`
-					Year  int             `json:"year"`
-					IDs   traktIDsPayload `json:"ids"`
-				} `json:"show"`
-			}
-			if err := a.traktGetInto(ctx, bearer, fmt.Sprintf("/calendars/all/shows/new/%s/%d", start, calDays), &showCal); err == nil {
+			if showCalEr == nil {
 				anyOK = true
 				for _, row := range showCal {
 					if row.Show.Year > 0 && row.Show.Year < curYear-1 {
@@ -709,19 +973,10 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 					upsert(e, 0, false, true)
 				}
 			} else {
-				lastErr = err
+				lastErr = showCalEr
 			}
 
-			var antShows []struct {
-				ListCount int `json:"list_count"`
-				Show      struct {
-					Title      string          `json:"title"`
-					Year       int             `json:"year"`
-					FirstAired string          `json:"first_aired"`
-					IDs        traktIDsPayload `json:"ids"`
-				} `json:"show"`
-			}
-			if err := a.traktGetInto(ctx, bearer, "/shows/anticipated?limit=40&extended=full", &antShows); err == nil {
+			if antShwErr == nil {
 				anyOK = true
 				for _, row := range antShows {
 					if row.Show.Year > 0 && row.Show.Year < curYear {
@@ -742,14 +997,14 @@ func (a *App) traktLiveUpcomingRecommendations(w http.ResponseWriter, r *http.Re
 					upsert(e, row.ListCount, false, false)
 				}
 			} else {
-				lastErr = err
+				lastErr = antShwErr
 			}
 		}
 
 		// 3. User's Trakt watchlist: ONLY boost existing upcoming candidates or
 		// include genuinely upcoming titles (year >= currentYear). Never pull
 		// already-released back-catalog titles (like 2013 movies) into Upcoming.
-		if wl, err := a.traktWatchlist(ctx, bearer); err == nil {
+		if wlErr == nil {
 			anyOK = true
 			if kind == "all" || kind == "movies" {
 				for _, row := range wl.Movies {
