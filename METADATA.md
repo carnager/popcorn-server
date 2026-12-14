@@ -1,7 +1,7 @@
 # Upgrading and recovering popcornd
 
 SQLite holds the current Studio metadata, watch history, account data and
-pending movie and show NFO exports. Keep it on reliable local storage.
+pending movie, show and episode NFO exports. Keep it on reliable local storage.
 Cinnamon can be closed while the server writes the files. A separate NAS
 helper is optional.
 
@@ -47,9 +47,28 @@ FROM studio_metadata WHERE state <> 'synced';
 
 A successful Studio save commits the edit locally. Pending exports retry
 after storage reconnects. For conflicts, open the title in Studio and compare
-both versions before choosing one. Check moved or missing paths first. An
-export of a movie or show does not cover every episode, actor or artwork
-operation. Those may still need a working mount.
+both versions before choosing one. Episode conflicts appear beside the episode
+in Files & Episodes. Check moved or missing paths first. A show rescrape
+commits each document independently. If a later episode fails, earlier changes
+remain saved. Review the error and preview again before retrying.
+
+## Pausing exports for one library
+
+In Cinnamon Studio, edit the library under Settings and select **Pause NFO
+exports**. For a file-configured library set `pauseNfoExports = true` in its
+TOML entry. Libraries saved through Studio take precedence over file settings.
+The default is off. A write already in progress may finish.
+
+While paused, edited documents remain in SQLite. The queries above count
+them as pending. The API reports `paused` and the worker skips the library.
+Resume by clearing the switch. The latest saved version for each document
+will be checked against the file on disk before publishing. Resolve conflicts
+and drain pending exports before moving a show or deleting managed titles.
+
+This setting covers metadata export. It does not make the entire library
+read-only. New imports can create files. Live hygiene inspections, backups,
+artwork, actor downloads and missing-asset checks still access the filesystem.
+Provider rescrapes and ratings refreshes still need their data providers.
 
 ## Restore or rollback
 

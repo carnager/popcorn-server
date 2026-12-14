@@ -44,7 +44,9 @@ Use a normal session for Studio. Fetch `/api/v1/studio/title?id=m:7`, edit
 the returned `nfo` object and send the full object to
 `PUT /api/v1/studio/title/nfo?id=m:7&revision=0` using the returned revision.
 On HTTP 409, fetch the new version and reconcile the edits. A successful save
-commits locally. Check `exportState` for pending, synced or conflict. When
+commits locally. Check `exportState` for `pending`, `paused`, `synced` or `conflict`.
+Each changed episode in `seasons[].episodes[]` can report its own
+`exportState` and `exportError`. A show and its episodes export independently. When
 a file changes externally, compare it against the Studio version before
 reconciling. Retain both copies until the desired result is clear.
 
@@ -71,6 +73,14 @@ the same URL with the returned `revision`, `fingerprint` and a `choice` of
 `disk` to import the file or `saved` to publish the database copy. A stale
 decision returns HTTP 409. Fetch both copies again before asking for a new
 decision. This explicit review needs access to storage.
+For an episode use `id=e:301` with its numeric media item ID. The review
+decision returns the episode document. Reload the parent show to refresh
+the episode list. Direct metadata PUT is restricted to movies and shows.
+
+The existing admin library endpoint accepts a partial update such as
+`PUT /api/admin/libraries/movies` with `{"pauseNfoExports":true}`.
+Send `false` to resume queued exports. Omitting the field preserves the
+current policy. See [the upgrade guide](METADATA.md) for its scope.
 
 ## Optional acquisition webhook signatures
 

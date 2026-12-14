@@ -10,7 +10,7 @@ A partially completed item stays open.
 | Area | Implemented | Remaining work |
 | --- | --- | --- |
 | Local metadata | Indexed source ratings and series IDs, background Studio snapshots, cached Trakt matching and asynchronous provider refresh | Finish first-use coverage, verify season and episode fields and test real migration interruptions |
-| Editing | Revision-checked movie and show saves and rescrapes, durable export, retry and conflict review | Convert remaining episode and maintenance writers, add independent per-library export controls and test crash and rename scenarios |
+| Editing | Movie, show and episode exports, ratings and hygiene edits, missing NFO creation, conflict review and per-library pause | Test concurrent renames and unmounts on a real library and verify external editor reconciliation |
 | Artwork | Local versioned hits, 400 px poster and 1280 px backdrop preparation during hashing, hourly 2 GiB and age sweep | Existing hashed artwork warms on demand. Missing sizes and originals can still require storage |
 | API | Offline v1 explorer, scoped tokens, example player, SQLite library and metadata event replay, initial Cinnamon web adoption | Extend schemas, job and acquisition coverage, native clients, import and playback events and compatibility testing |
 | Acquisition | Indexed monitored episodes, cached translations, isolated schedules, durable arrival retries and receipts, optional signed notifications | Exercise real transfers and manual review under failure, measure whole HTTP requests and reconciliation costs |
@@ -20,6 +20,10 @@ Automated coverage includes SQLite-backed restart with storage disconnected,
 offline edits and reconnect, stale inventory and conflict decisions, scoped
 event replay, rollback, access revocation, artwork without its source,
 delivery retries and matching a series independently of its episode IDs.
+A temporary SQLite backup test restores a pending export after a simulated
+lost acknowledgement and verifies the already published file keeps its inode.
+Other fixtures cover offline episode rescrapes and ratings, multi-episode
+XML preservation, exclusive creation and the persistent library pause switch.
 Run `./scripts/check`, `go vet ./...` and `go test -race ./...` in the
 server checkout. Run both Go commands in popcorn-fetch too.
 
@@ -202,7 +206,7 @@ refresh, playback and operations on real files still require storage.
 
 ## 3. Commit edits immediately and export NFOs in the background
 
-- [ ] Replace the read, patch, write and rescan cycle in `StudioSaveNFO`.
+- [x] Replace the read, patch, write and rescan cycle in `StudioSaveNFO`.
   Commit validated metadata, a new revision and a durable export job in one
   SQLite transaction. Return the committed detail directly. Route rescrapes,
   bulk edits and other NFO writers through the same mechanism.
@@ -220,8 +224,7 @@ refresh, playback and operations on real files still require storage.
 - [ ] Default to importing new titles and exporting managed edits. For an
   unexpected external change, keep both versions and pause the affected
   export. Allow explicit reimport or retaining the database version after
-  review. Offer scheduled reconciliation and export-disabled libraries as
-  follow-ups. Never silently overwrite pending edits during a scan.
+  review. Offer scheduled reconciliation and a per-library pause switch. Never silently overwrite pending edits during a scan.
 
 **Exit check** — Save while offline, restart, edit again and reconnect.
 Confirm the latest revision reaches disk, unrelated XML survives and no
