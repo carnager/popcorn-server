@@ -39,29 +39,29 @@ const (
 // MediaRequest represents a user-requested movie or TV show tracked through
 // approval, external acquisition, and import into Popcorn's library.
 type MediaRequest struct {
-	ID            int64   `json:"id"`
-	UserID        int64   `json:"userId"`
-	Username      string  `json:"username,omitempty"`
-	Kind          string  `json:"kind"` // "movie" or "tv"
-	TMDbID        int     `json:"tmdbId"`
-	IMDbID        string  `json:"imdbId,omitempty"`
+	ID            int64    `json:"id"`
+	UserID        int64    `json:"userId"`
+	Username      string   `json:"username,omitempty"`
+	Kind          string   `json:"kind"` // "movie" or "tv"
+	TMDbID        int      `json:"tmdbId"`
+	IMDbID        string   `json:"imdbId,omitempty"`
 	TVDbID        int      `json:"tvdbId,omitempty"`
 	Title         string   `json:"title"`
 	AltTitles     []string `json:"altTitles,omitempty"`
 	Year          int      `json:"year,omitempty"`
-	ReleaseDate   string  `json:"releaseDate,omitempty"` // YYYY-MM-DD when known
-	PosterURL     string  `json:"posterUrl,omitempty"`
-	Overview      string  `json:"overview,omitempty"`
-	Seasons       []int   `json:"seasons,omitempty"`
-	Status        string  `json:"status"`
-	Progress      float64 `json:"progress,omitempty"`
-	StatusMessage string  `json:"statusMessage,omitempty"`
-	ExternalID    string  `json:"externalId,omitempty"`
-	Note          string  `json:"note,omitempty"`
-	ApprovedBy    int64   `json:"approvedBy,omitempty"`
-	ApprovedAt    string  `json:"approvedAt,omitempty"`
-	CreatedAt     string  `json:"createdAt"`
-	UpdatedAt     string  `json:"updatedAt"`
+	ReleaseDate   string   `json:"releaseDate,omitempty"` // YYYY-MM-DD when known
+	PosterURL     string   `json:"posterUrl,omitempty"`
+	Overview      string   `json:"overview,omitempty"`
+	Seasons       []int    `json:"seasons,omitempty"`
+	Status        string   `json:"status"`
+	Progress      float64  `json:"progress,omitempty"`
+	StatusMessage string   `json:"statusMessage,omitempty"`
+	ExternalID    string   `json:"externalId,omitempty"`
+	Note          string   `json:"note,omitempty"`
+	ApprovedBy    int64    `json:"approvedBy,omitempty"`
+	ApprovedAt    string   `json:"approvedAt,omitempty"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
 }
 
 // MonitoredShow is an ongoing TV show in the library that the external
@@ -1405,72 +1405,10 @@ func (a *App) acquisitionWanted(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Attach currently indexed episodes per monitored show so the external
-	// daemon knows exactly which episodes Popcorn already has.
-	if len(monitored) > 0 {
-		items, err := a.store.AllItems(r.Context())
-		if err == nil {
-			scope := a.buildTraktLiveScope(r.Context(), items)
-			byTitle := map[string]map[int][]int{}
-			byTMDb := map[int]map[int][]int{}
-			for _, it := range items {
-				if it.Kind != "episode" {
-					continue
-				}
-				if k := strings.ToLower(strings.TrimSpace(it.ShowTitle)); k != "" {
-					if byTitle[k] == nil {
-						byTitle[k] = map[int][]int{}
-					}
-					byTitle[k][it.SeasonNumber] = append(byTitle[k][it.SeasonNumber], it.EpisodeNumber)
-				}
-				if tid, err := strconv.Atoi(strings.TrimSpace(it.TMDbID)); err == nil && tid > 0 {
-					if byTMDb[tid] == nil {
-						byTMDb[tid] = map[int][]int{}
-					}
-					byTMDb[tid][it.SeasonNumber] = append(byTMDb[tid][it.SeasonNumber], it.EpisodeNumber)
-				}
-			}
-			for i := range monitored {
-				eps := byTMDb[monitored[i].TMDbID]
-				if len(eps) == 0 {
-					if mapped := scope.showTitleByTMDb[monitored[i].TMDbID]; mapped != "" {
-						eps = byTitle[strings.ToLower(strings.TrimSpace(mapped))]
-					}
-				}
-				if len(eps) == 0 {
-					eps = byTitle[strings.ToLower(strings.TrimSpace(monitored[i].Title))]
-				}
-				if len(eps) > 0 {
-					deduped := make(map[int][]int, len(eps))
-					for s, list := range eps {
-						seen := map[int]bool{}
-						var uniq []int
-						for _, e := range list {
-							if !seen[e] {
-								seen[e] = true
-								uniq = append(uniq, e)
-							}
-						}
-						sort.Ints(uniq)
-						deduped[s] = uniq
-					}
-					monitored[i].HaveEpisodes = deduped
-				}
-			}
-		}
+	if err := a.populateWanted(r.Context(), reqs, monitored); err != nil {
+		http.Error(w, "wanted inventory unavailable", http.StatusServiceUnavailable)
+		return
 	}
-
-	for i := range reqs {
-		if reqs[i].TMDbID > 0 {
-			reqs[i].AltTitles = a.tmdbAltTitles(r.Context(), reqs[i].Kind, reqs[i].TMDbID, reqs[i].Title)
-		}
-	}
-	for i := range monitored {
-		if monitored[i].TMDbID > 0 {
-			monitored[i].AltTitles = a.tmdbAltTitles(r.Context(), "tv", monitored[i].TMDbID, monitored[i].Title)
-		}
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"requests":       reqs,
 		"monitoredShows": monitored,

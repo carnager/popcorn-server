@@ -365,3 +365,40 @@ func TestTraktUpcomingRecommendationsPersonalizationAndRequestStatus(t *testing.
 		t.Fatal("expected entry 333 in upcoming recommendations")
 	}
 }
+
+func TestWantedUsesSeriesIdentityAndCachedTitles(t *testing.T) {
+	db, err := database.Open(filepath.Join(t.TempDir(), "wanted.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a := New(Options{Store: media.NewStore(db), Log: slog.New(slog.DiscardHandler)})
+	defer a.Close()
+	_, err = db.Exec(`
+ INSERT INTO monitored_shows(tmdb_id,title,library_id) VALUES(10,'English','tv');
+ INSERT INTO media_shows(library_id,show_title,sort_title,tmdb_id) VALUES('tv','Deutsch','deutsch','10'),('tv','English','english','11');
+ INSERT INTO media_items(library_id,kind,path,title,sort_title,show_title,season_number,episode_number,tmdb_id,size_bytes,mtime_unix)
+ VALUES('tv','episode','a','A','a','Deutsch',1,3,'100',1,1),
+ ('tv','episode','b','B','b','English',1,2,'10',1,1),
+ ('other','episode','c','C','c','English',1,4,'10',1,1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := a.store.SaveTMDbTitleTranslation(ctx, "tv", 10, "de-DE", media.TMDbTitleTranslation{Title: "Deutsch"}); err != nil {
+		t.Fatal(err)
+	}
+	shows, err := a.listMonitoredShows(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.populateWanted(ctx, nil, shows); err != nil {
+		t.Fatal(err)
+	}
+	if eps := shows[0].HaveEpisodes[1]; len(eps) != 1 || eps[0] != 3 {
+		t.Fatal(shows)
+	}
+	if len(shows[0].AltTitles) != 1 || shows[0].AltTitles[0] != "Deutsch" {
+		t.Fatal(shows)
+	}
+}

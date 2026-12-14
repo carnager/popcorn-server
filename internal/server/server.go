@@ -33,6 +33,7 @@ type Options struct {
 }
 
 type App struct {
+	wantedRefresh     atomic.Bool
 	cfgMu             sync.RWMutex
 	baseCfg           config.Config
 	cfg               config.Config
