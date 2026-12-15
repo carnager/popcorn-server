@@ -1,4 +1,4 @@
-import { LibraryBadge } from "./LibraryBadge";
+import { LibraryMark } from "./LibraryBadge";
 import { appPath, routePath } from "./paths";
 import { tr, german } from "./language";
 import { createContext, useContext, type ReactNode } from "react";
@@ -121,16 +121,18 @@ function Back() {
 export function CoverMarks({
   target,
   watched,
+  inLibrary,
   rating,
 }: {
   target: string;
   watched: boolean;
+  inLibrary?: boolean;
   rating?: number;
 }) {
   const saved = useContext(wishlist).keys.includes(target);
   return (
     <div className="marks">
-      <LibraryBadge target={target} />
+      {inLibrary && <LibraryMark />}
       {watched ? (
         <span className="mark mark-seen" title={tr("Watched")}>
           <Check size={14} aria-hidden="true" />

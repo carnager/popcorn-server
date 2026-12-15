@@ -121,7 +121,7 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusFound)
 		return
 	case ValidTitle(path):
-		q.Set("append_to_response", "credits,recommendations")
+		q.Set("append_to_response", "credits,recommendations,external_ids")
 	case detail.MatchString(path):
 		if strings.HasPrefix(path, "person/") {
 			q.Set("append_to_response", "combined_credits")

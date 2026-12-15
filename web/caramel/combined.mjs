@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { randomUUID } from "node:crypto";
 
 const dir = await mkdtemp(join(tmpdir(), "caramel-test-"));
@@ -24,6 +25,10 @@ autoScan = false
 [integrations]
 tmdbReadAccessToken = "fixture"
 `,
+);
+await writeFile(
+  join(dir, "test.db.imdb.tsv.gz"),
+  gzipSync("tconst\taverageRating\tnumVotes\ntt0012345\t8.3\t412\ntt0067890\t7.1\t11\n"),
 );
 const child = spawn(resolve(process.env.POPCORND || "popcornd"), ["-config", "test.toml"], {
   cwd: dir,
@@ -82,7 +87,7 @@ try {
   await page.route("**/api/caramel/library", (route) => {
     const { kind, ids } = route.request().postDataJSON();
     lookups.push({ kind, ids });
-    return route.fulfill({ json: kind === "movie" ? { 42: { libraryItemId: 7 } } : { 77: { libraryTitle: "Series" } } });
+    return route.fulfill({ json: kind === "movie" ? { 42: { libraryItemId: 7, imdbRating: 8.3 } } : { 77: { libraryTitle: "Series" } } });
   });
   await page.route("**/caramel/api/v1/tmdb/search?**", (route) =>
     route.fulfill({ json: { results: [
@@ -122,6 +127,7 @@ try {
     await expect(card).not.toContainText(/Watched|Started/);
   }
   const movie = page.locator("article.card").filter({ hasText: "Local movie" });
+  await expect(movie).toContainText("IMDb 8.3");
   const marks = movie.locator(".marks");
   const pin = movie.locator(".pin");
   await expect(marks).toHaveCSS("right", "8px");
@@ -155,6 +161,22 @@ try {
     expect(field.x + field.width).toBeLessThan(width);
     expect(nav.y + nav.height).toBeLessThanOrEqual(main.y);
     expect(nav.x + nav.width <= field.x || nav.y >= field.y + field.height).toBe(true);
+  }
+  for (const [path, title, rating] of [
+    ["movie/42", { id: 42, title: "Local movie", imdb_id: "tt0012345" }, /8.3\/10.*IMDb.*412 votes/],
+    ["tv/77", { id: 77, name: "Local show", external_ids: { imdb_id: "tt0067890" } }, /7.1\/10.*IMDb.*11 votes/],
+    ["movie/77", { id: 77, title: "Unrated", imdb_id: "tt9999999" }, null],
+  ]) {
+    await page.route("**/caramel/api/v1/tmdb/" + path + "?*", (route) =>
+      route.fulfill({ json: { ...title, vote_average: 6.2, vote_count: 21 } }),
+    );
+    const lookup = page.waitForResponse((response) => response.url().includes("/api/caramel/imdb/"));
+    await page.goto(origin + "/caramel/" + path);
+    expect((await lookup).status()).toBe(200);
+    const scores = page.locator(".score");
+    await expect(scores.filter({ hasText: "TMDB" })).toContainText(/6.2\/10.*TMDB.*21 votes/);
+    if (rating) await expect(scores.filter({ hasText: "IMDb" })).toContainText(rating);
+    else await expect(scores).toHaveCount(1);
   }
   await bar.getByRole("link", { name: "Home", exact: true }).click();
   await expect(page).toHaveURL(origin + "/");

@@ -148,6 +148,9 @@ main:has(> .detail-page:first-child > .title-view) {
   font-weight: 600;
   margin-top: 16px;
 }
+.score + .score {
+  margin-top: 4px;
+}
 .score svg,
 .score b {
   color: var(--gold);

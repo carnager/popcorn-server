@@ -188,6 +188,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/health", a.health)
 	if a.caramel {
 		mux.HandleFunc("POST /api/caramel/library", a.caramelLibrary)
+		mux.HandleFunc("GET /api/caramel/imdb/{id}", a.caramelIMDb)
 	}
 	mux.HandleFunc("GET /api/app/tv/update", a.tvAppUpdate)
 	mux.HandleFunc("GET /api/app/tv/apk", a.tvAppAPK)

@@ -4,7 +4,8 @@ import { catalog } from "./catalog";
 import { tr } from "./language";
 
 type Kind = "movie" | "tv";
-type Listener = () => void;
+export type IMDbScore = { imdbRating?: number; imdbVotes?: number };
+type Listener = (match: IMDbScore) => void;
 
 // Several shelves can mount together. Share one lookup per kind and keep
 // matches only for the lifetime of the cards, never across user sessions.
@@ -24,7 +25,7 @@ async function lookup(kind: Kind, batch: Map<number, Set<Listener>>) {
       if (!response.ok) continue;
       const matches = await response.json();
       for (const id of chunk) {
-        if (matches[id]) batch.get(id)?.forEach((notify) => notify());
+        if (matches[id]) batch.get(id)?.forEach((notify) => notify(matches[id]));
       }
     } catch {
       // The catalogue remains usable if the library is unavailable.
@@ -32,15 +33,12 @@ async function lookup(kind: Kind, batch: Map<number, Set<Listener>>) {
   }
 }
 
-export function LibraryBadge({ target }: { target: string }) {
-  const [kind, id] = target.split("/");
-  if (!catalog.popcornSession || (kind !== "movie" && kind !== "tv")) return null;
-  return <Match key={kind + "/" + id} kind={kind} id={Number(id)} />;
-}
-
-function Match({ kind, id }: { kind: Kind; id: number }) {
-  const [present, setPresent] = useState(false);
+export function useLibraryMatch(target: string) {
+  const [kind, rawId] = target.split("/");
+  const id = Number(rawId);
+  const [result, setResult] = useState<{ target: string; match: IMDbScore }>();
   useEffect(() => {
+    if (!catalog.popcornSession || (kind !== "movie" && kind !== "tv")) return;
     let batch = pending.get(kind);
     if (!batch) {
       batch = new Map();
@@ -49,18 +47,25 @@ function Match({ kind, id }: { kind: Kind; id: number }) {
     }
     const listeners = batch.get(id) ?? new Set<Listener>();
     batch.set(id, listeners);
-    const notify = () => setPresent(true);
+    const notify: Listener = (match) => setResult({ target, match });
     listeners.add(notify);
     return () => {
       listeners.delete(notify);
       if (!listeners.size) batch.delete(id);
     };
-  }, [kind, id]);
+  }, [kind, id, target]);
+  return result?.target === target ? result.match : undefined;
+}
 
+export function LibraryBadge({ target }: { target: string }) {
+  return useLibraryMatch(target) ? <LibraryMark /> : null;
+}
+
+export function LibraryMark() {
   const label = tr("In your library");
-  return present ? (
+  return (
     <span className="library-badge mark mark-seen" role="img" aria-label={label} title={label}>
       <Eye size={14} aria-hidden="true" />
     </span>
-  ) : null;
+  );
 }

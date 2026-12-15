@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"popcorn/internal/auth"
@@ -218,6 +219,25 @@ func TestDiscoverRatingsFromIMDbExport(t *testing.T) {
 	a := New(Options{Config: config.Config{DatabasePath: path, TMDbAPIKey: "test"}, Store: media.NewStore(db), Log: slog.Default()})
 	defer a.Close()
 	ctx := context.WithValue(t.Context(), authUserContextKey{}, auth.User{ID: 1})
+	for id, want := range map[string]caramelScore{"tt0012345": {8.3, 412}, "tt0067890": {7.1, 11}, "tt9999999": {}} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, "GET", "/api/caramel/imdb/"+id, nil)
+		req.SetPathValue("id", id)
+		a.caramelIMDb(w, req)
+		var got caramelScore
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got != want {
+			t.Fatalf("Caramel %s got %s, want %+v", id, w.Body.String(), want)
+		}
+	}
+	if err := a.store.UpsertItem(ctx, media.Item{LibraryID: "movies", Path: filepath.Join(root, "film.mkv"), Kind: "movie", Title: "Film", TMDbID: "12", IMDbID: "tt0012345"}); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	a.caramelLibrary(w, httptest.NewRequestWithContext(ctx, "POST", "/api/caramel/library", strings.NewReader(`{"kind":"movie","ids":[12,13]}`)))
+	var shelf map[string]caramelScore
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &shelf) != nil || len(shelf) != 1 || shelf["12"] != (caramelScore{8.3, 412}) {
+		t.Fatalf("Caramel shelf %s", w.Body.String())
+	}
 	for kind, want := range map[string]float64{"movie": 8.3, "tv": 7.1} {
 		w := httptest.NewRecorder()
 		a.discoverRatings(w, httptest.NewRequestWithContext(ctx, "GET", "/?kind="+kind+"&tmdbId=12", nil))

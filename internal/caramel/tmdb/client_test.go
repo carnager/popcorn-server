@@ -139,7 +139,7 @@ func TestImageIsolatedFromAPIToken(t *testing.T) {
 func TestOutageKeepsStaleDetailsButNotAuthFailures(t *testing.T) {
 	var code atomic.Int32
 	c := mock(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/movie/3" || r.URL.Query().Get("append_to_response") != "credits,recommendations" {
+		if r.URL.Path != "/movie/3" || r.URL.Query().Get("append_to_response") != "credits,recommendations,external_ids" {
 			t.Error(r.URL)
 		}
 		if code.Load() != 0 {

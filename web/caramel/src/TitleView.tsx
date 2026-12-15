@@ -1,6 +1,7 @@
+import type { IMDbScore } from "./LibraryBadge";
 import { appPath } from "./paths";
 import { tr, german, locale } from "./language";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -46,6 +47,7 @@ type Props = {
   length?: number;
   seasons?: number;
   genres: { name: string; path?: string }[];
+  imdbId?: string;
   score?: number;
   votes?: number;
   overview?: string;
@@ -61,6 +63,35 @@ function duration(n: number) {
     .filter(Boolean)
     .join(" ");
 }
+function Score({ label, value, votes }: { label: string; value: number; votes?: number }) {
+  return (
+    <div className="score">
+      <Star fill="currentColor" size={17} />
+      <b>{value.toLocaleString(locale, {
+        minimumFractionDigits: 1,
+        maximumFractionDigits: 1,
+      })}/10</b>{" "}
+      {label}
+      {!!votes && <span>· {votes.toLocaleString(locale)} {german ? "Stimmen" : "votes"}</span>}
+    </div>
+  );
+}
+
+function IMDbRating({ id }: { id: string }) {
+  const [score, setScore] = useState<IMDbScore>();
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/caramel/imdb/" + id, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : undefined)
+      .then(setScore)
+      .catch(() => {}); // Ratings are optional, including when offline.
+    return () => controller.abort();
+  }, [id]);
+  return score?.imdbRating ? (
+    <Score label="IMDb" value={score.imdbRating} votes={score.imdbVotes} />
+  ) : null;
+}
+
 export function TitleView({
   title,
   series,
@@ -68,6 +99,7 @@ export function TitleView({
   length,
   seasons,
   genres,
+  imdbId,
   score,
   votes,
   overview,
@@ -118,21 +150,11 @@ export function TitleView({
             )}
           </div>
           <h1>{title}</h1>
+          {imdbId && /^tt[0-9]{7,10}$/.test(imdbId) && (
+            <IMDbRating key={imdbId} id={imdbId} />
+          )}
           {!!votes && score != null && (
-            <div className="score">
-              <Star fill="currentColor" size={17} />
-              <b>
-                {score.toLocaleString(locale, {
-                  minimumFractionDigits: 1,
-                  maximumFractionDigits: 1,
-                })}
-                /10
-              </b>{" "}
-              TMDB{" "}
-              <span>
-                · {votes.toLocaleString(locale)} {german ? "Stimmen" : "votes"}
-              </span>
-            </div>
+            <Score label="TMDB" value={score} votes={votes} />
           )}
         </div>
         {genres.length > 0 && (

@@ -1,3 +1,4 @@
+import { useLibraryMatch } from "./LibraryBadge";
 import { createPortal } from "react-dom";
 import { appPath, routePath } from "./paths";
 import { RequestButton, RequestLink, Requests } from "./Requests";
@@ -88,6 +89,8 @@ type Episode = {
   air_date?: string;
 };
 type Details = Item & {
+  imdb_id?: string;
+  external_ids?: { imdb_id?: string };
   genres?: { name: string; id?: number }[];
   created_by?: Item[];
   episode_run_time?: number[];
@@ -389,12 +392,15 @@ function Card({
 }) {
   const { seen, ratings } = useActivity();
   const key = keyOf(item);
+  const match = useLibraryMatch(key);
+  const imdb = match?.imdbRating;
   return (
     <article className="card">
       <Link path={"/" + keyOf(item)} id={prefix + keyOf(item)}>
         <Artwork item={item} lookup={prefix === "saved"} />
         <CoverMarks
           target={key}
+          inLibrary={!!match}
           watched={kindOf(item) === "movie" && seen.has(key)}
           rating={ratings[key]}
         />
@@ -409,6 +415,14 @@ function Card({
             ]
               .filter(Boolean)
               .join(" · ")}
+          {!!imdb && (
+            <span className="gold">
+              {" · IMDb "}{imdb.toLocaleString(locale, {
+                minimumFractionDigits: 1,
+                maximumFractionDigits: 1,
+              })}
+            </span>
+          )}
           {!!item.vote_count && item.vote_average != null && (
             <span className="gold">
               {" "}
@@ -1488,6 +1502,7 @@ function DetailPage({ path }: { path: string }) {
                     g.id
                   : undefined,
               }))}
+              imdbId={catalog.popcornSession ? t.imdb_id || t.external_ids?.imdb_id : undefined}
               score={t.vote_average}
               votes={t.vote_count}
               overview={t.overview}
