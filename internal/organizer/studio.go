@@ -1628,7 +1628,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			return StudioTitleDetail{}, err
 		}
 		if strings.TrimSpace(existing) == "" {
-			data, err := movieNFO(m, filepath.Base(t.item.Path), s.nfoCertCountries()...)
+			data, err := s.movieNFO(ctx, m, filepath.Base(t.item.Path), s.nfoCertCountries()...)
 			if err != nil {
 				return StudioTitleDetail{}, err
 			}
@@ -1696,7 +1696,7 @@ func (s *Service) StudioRescrape(ctx context.Context, id string, overrideTMDbID 
 			tvdbID = m.External.TVDb
 		}
 		if strings.TrimSpace(existing) == "" {
-			data, err := showNFO(m, s.nfoCertCountries()...)
+			data, err := s.showNFO(ctx, m, s.nfoCertCountries()...)
 			if err != nil {
 				return StudioTitleDetail{}, err
 			}
@@ -1838,7 +1838,7 @@ func (s *Service) rescrapeShowEpisodes(ctx context.Context, t *upkeepTitle, tmdb
 				if !preferTVDb && tmdbID > 0 && s.tmdb != nil {
 					ext = s.episodeExternal(ctx, tmdbID, ep.season, part.number)
 				}
-				generated = append(generated, episodeDoc(showTitle, epData, ep.season, part.number, ext, filepath.Base(ep.video)))
+				generated = append(generated, s.episodeDoc(ctx, showTitle, epData, ep.season, part.number, ext, filepath.Base(ep.video)))
 				continue
 			}
 			out.WriteString(raw[offset:part.start])

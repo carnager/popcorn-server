@@ -150,6 +150,8 @@ type Options struct {
 	// ActorsDir is the optional shared directory for actor portraits.
 	// When empty, portraits fall back to per-title .actors/ folders.
 	ActorsDir string
+	// IMDbCachePath enables daily IMDb ratings for new titles.
+	IMDbCachePath string
 	// FetchIMDb returns IMDb's gzipped ratings export.
 	FetchIMDb func(ctx context.Context) (io.ReadCloser, error)
 	// FanartKey enables fanart.tv as the first source for logos.
@@ -197,6 +199,7 @@ type Service struct {
 	lastThemeAt time.Time
 	info        infoCache
 	upkeep      upkeepRuntime
+	imdb        imdbCache
 	fetchIMDb   func(ctx context.Context) (io.ReadCloser, error)
 	baseCtx     context.Context // the server's lifetime; scans outlive any request or job
 
@@ -282,6 +285,7 @@ func New(ctx context.Context, opts Options) *Service {
 		scanPaths: opts.ScanPaths, indexed: opts.Indexed, probe: opts.Probe, fetchImage: opts.FetchImage, fetchTheme: opts.FetchTheme, fetchTrailer: opts.FetchTrailer,
 	}
 	s.baseCtx = ctx
+	s.imdb.path = opts.IMDbCachePath
 	s.fetchIMDb = opts.FetchIMDb
 	if s.fetchIMDb == nil {
 		s.fetchIMDb = downloadIMDbRatings

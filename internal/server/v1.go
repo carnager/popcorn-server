@@ -68,6 +68,7 @@ func (a *App) v1Routes() http.Handler {
 		{"GET", "/studio/title/export", "Review conflicting NFO versions", "session", a.studioExportReview},
 		{"POST", "/studio/title/export", "Choose the reviewed disk or saved version", "session", a.studioExportReview},
 		{"PUT", "/studio/title/nfo", "Save metadata at a given revision", "session", a.studioSaveNFO},
+		{"GET", "/playback/active", "List your active playback sessions", "session", a.nowPlaying},
 		{"GET", "/events", "Subscribe to library changes", "read", a.libraryEvents},
 		{"POST", "/tokens", "Create a library integration token", "session", a.issueKey},
 		{"DELETE", "/tokens/{id}", "Revoke a library integration token", "session", a.revokeKey},
@@ -111,7 +112,7 @@ func (a *App) v1Routes() http.Handler {
 }
 
 func (a *App) capabilities(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"server": "popcornd", "version": version.Version, "api": "v1", "openapi": "/api/v1/openapi.json", "features": []string{"library", "stream", "progress", "events", "studio", "scopedTokens", "search", "tv", "scan", "acquisition", "problemDetails"}})
+	writeJSON(w, 200, map[string]any{"server": "popcornd", "version": version.Version, "api": "v1", "openapi": "/api/v1/openapi.json", "features": []string{"library", "stream", "progress", "activePlayback", "events", "studio", "scopedTokens", "search", "tv", "scan", "acquisition", "problemDetails"}})
 }
 
 func (a *App) v1Identity(w http.ResponseWriter, r *http.Request, needed string) (auth.User, string, bool) {

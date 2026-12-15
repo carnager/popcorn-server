@@ -36,7 +36,12 @@ func (a *App) startOrganizer() {
 		tmdb = organizerTMDb{a}
 	}
 	cfg := a.config()
+	var imdbPath string
+	if cfg.DatabasePath != "" && cfg.DatabasePath != ":memory:" {
+		imdbPath = cfg.DatabasePath + ".imdb.tsv.gz"
+	}
 	a.organizer = organizer.New(a.ctx, organizer.Options{
+		IMDbCachePath:    imdbPath,
 		Agent:            a.agent,
 		OnMetadataCommit: a.invalidateResponseCache,
 		DB:               a.store.DB(),

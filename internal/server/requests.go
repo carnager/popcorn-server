@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,6 +54,7 @@ type MediaRequest struct {
 	PosterURL     string   `json:"posterUrl,omitempty"`
 	Overview      string   `json:"overview,omitempty"`
 	Seasons       []int    `json:"seasons,omitempty"`
+	Episode       int      `json:"episode,omitempty"`
 	Status        string   `json:"status"`
 	Progress      float64  `json:"progress,omitempty"`
 	StatusMessage string   `json:"statusMessage,omitempty"`
@@ -297,7 +299,7 @@ func (a *App) queryMediaRequests(ctx context.Context, statusFilter string, userI
 		args = append(args, userID)
 	}
 	q := `SELECT r.id, r.user_id, COALESCE(u.username, ''), r.kind, r.tmdb_id, r.imdb_id, r.tvdb_id,
-		r.title, r.year, COALESCE(r.release_date, ''), r.poster_url, r.overview, r.seasons_json, r.status, r.progress,
+		r.title, r.year, COALESCE(r.release_date, ''), r.poster_url, r.overview, r.seasons_json, COALESCE(r.episode,0), r.status, r.progress,
 		r.status_message, r.external_id, r.note, COALESCE(r.approved_by, 0), COALESCE(r.approved_at, ''),
 		r.created_at, r.updated_at
 		FROM media_requests r
@@ -319,7 +321,7 @@ func (a *App) queryMediaRequests(ctx context.Context, statusFilter string, userI
 		var seasonsJSON, approvedAt, createdAt, updatedAt string
 		if err := rows.Scan(
 			&mr.ID, &mr.UserID, &mr.Username, &mr.Kind, &mr.TMDbID, &mr.IMDbID, &mr.TVDbID,
-			&mr.Title, &mr.Year, &mr.ReleaseDate, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Status, &mr.Progress,
+			&mr.Title, &mr.Year, &mr.ReleaseDate, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Episode, &mr.Status, &mr.Progress,
 			&mr.StatusMessage, &mr.ExternalID, &mr.Note, &mr.ApprovedBy, &approvedAt,
 			&createdAt, &updatedAt,
 		); err != nil {
@@ -341,14 +343,14 @@ func (a *App) getMediaRequest(ctx context.Context, id int64) (MediaRequest, erro
 	var seasonsJSON, approvedAt, createdAt, updatedAt string
 	err := a.store.DB().QueryRowContext(ctx, `
 		SELECT r.id, r.user_id, COALESCE(u.username, ''), r.kind, r.tmdb_id, r.imdb_id, r.tvdb_id,
-		       r.title, r.year, COALESCE(r.release_date, ''), r.poster_url, r.overview, r.seasons_json, r.status, r.progress,
+		       r.title, r.year, COALESCE(r.release_date, ''), r.poster_url, r.overview, r.seasons_json, COALESCE(r.episode,0), r.status, r.progress,
 		       r.status_message, r.external_id, r.note, COALESCE(r.approved_by, 0), COALESCE(r.approved_at, ''),
 		       r.created_at, r.updated_at
 		FROM media_requests r
 		LEFT JOIN users u ON u.id = r.user_id
 		WHERE r.id = ?`, id).Scan(
 		&mr.ID, &mr.UserID, &mr.Username, &mr.Kind, &mr.TMDbID, &mr.IMDbID, &mr.TVDbID,
-		&mr.Title, &mr.Year, &mr.ReleaseDate, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Status, &mr.Progress,
+		&mr.Title, &mr.Year, &mr.ReleaseDate, &mr.PosterURL, &mr.Overview, &seasonsJSON, &mr.Episode, &mr.Status, &mr.Progress,
 		&mr.StatusMessage, &mr.ExternalID, &mr.Note, &mr.ApprovedBy, &approvedAt,
 		&createdAt, &updatedAt,
 	)
@@ -373,7 +375,7 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 	// The user-facing list is capped at 200. Only load matching fields
 	// for outstanding requests, regardless of how much history exists.
 	rows, err := a.store.DB().QueryContext(ctx, `SELECT id,user_id,kind,tmdb_id,imdb_id,tvdb_id,title,year,
- coalesce(release_date,''),seasons_json,status FROM media_requests
+ coalesce(release_date,''),seasons_json,COALESCE(episode,-1),status FROM media_requests
  WHERE status IN ('pending','upcoming','approved','searching','downloading','copying','importing')`)
 	if err != nil {
 		return
@@ -382,7 +384,7 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 	for rows.Next() {
 		var r MediaRequest
 		var seasons string
-		if err := rows.Scan(&r.ID, &r.UserID, &r.Kind, &r.TMDbID, &r.IMDbID, &r.TVDbID, &r.Title, &r.Year, &r.ReleaseDate, &seasons, &r.Status); err != nil {
+		if err := rows.Scan(&r.ID, &r.UserID, &r.Kind, &r.TMDbID, &r.IMDbID, &r.TVDbID, &r.Title, &r.Year, &r.ReleaseDate, &seasons, &r.Episode, &r.Status); err != nil {
 			rows.Close()
 			return
 		}
@@ -415,7 +417,21 @@ func (a *App) reconcileFulfilledRequests(ctx context.Context) {
 			if len(haveSeasons) == 0 {
 				haveSeasons = showSeasonsByTitle[strings.ToLower(strings.TrimSpace(r.Title))]
 			}
-			if len(r.Seasons) > 0 {
+			if r.Episode > 0 {
+				fulfilled = len(r.Seasons) == 1 && a.requestEpisodes(ctx, r.TMDbID, r.Title)[[2]int{r.Seasons[0], r.Episode}]
+			} else if r.Episode == 0 && len(r.Seasons) == 1 {
+				// Explicit pack requests can start with a partially owned season.
+				// A pre-existing episode must not immediately fulfill a new request.
+				if r.Status == reqStatusImporting {
+					_ = a.store.DB().QueryRowContext(ctx, `SELECT EXISTS(
+						SELECT 1 FROM media_items i
+						LEFT JOIN media_shows s ON s.library_id=i.library_id AND s.show_title=i.show_title
+						WHERE i.kind='episode' AND i.season_number=? AND
+						(s.tmdb_id=? OR (COALESCE(s.tmdb_id,'')='' AND i.show_title=? COLLATE NOCASE))
+						AND i.created_at >= (SELECT updated_at FROM media_requests WHERE id=?))`,
+						r.Seasons[0], strconv.Itoa(r.TMDbID), r.Title, r.ID).Scan(&fulfilled)
+				}
+			} else if len(r.Seasons) > 0 {
 				allHave := len(haveSeasons) > 0
 				for _, s := range r.Seasons {
 					if !haveSeasons[s] {
@@ -833,6 +849,7 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 		PosterURL   string `json:"posterUrl"`
 		Overview    string `json:"overview"`
 		Seasons     []int  `json:"seasons"`
+		Episode     *int   `json:"episode"`
 		Note        string `json:"note"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -845,6 +862,19 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	episode := 0
+	if body.Episode != nil {
+		episode = *body.Episode
+		if kind != "tv" || len(body.Seasons) != 1 || body.Seasons[0] <= 0 || episode < 0 {
+			http.Error(w, "Choose one season and an optional episode", 400)
+			return
+		}
+		if !a.supportsTVSelection(r.Context()) {
+			http.Error(w, "The acquisition service cannot honor this TV selection", http.StatusServiceUnavailable)
+			return
+		}
+	}
+
 	// Deduplicate against any existing active request for the same title.
 	var existingID int64
 	var existingStatus string
@@ -855,6 +885,10 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 	if err == nil && existingID > 0 {
 		existing, gerr := a.getMediaRequest(r.Context(), existingID)
 		if gerr == nil {
+			if kind == "tv" && (existing.Episode != episode || (body.Episode != nil && !slices.Equal(existing.Seasons, body.Seasons))) {
+				http.Error(w, "A different request for this show is already active", http.StatusConflict)
+				return
+			}
 			writeJSON(w, http.StatusOK, existing)
 			return
 		}
@@ -933,10 +967,10 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 	res, err := a.store.DB().ExecContext(r.Context(), `
 		INSERT INTO media_requests(
 			user_id, kind, tmdb_id, imdb_id, tvdb_id, title, year, release_date, poster_url, overview,
-			seasons_json, status, status_message, note, approved_by, approved_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			seasons_json, episode, status, status_message, note, approved_by, approved_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		user.ID, kind, body.TMDbID, imdbID, tvdbID, title, year, releaseDate, posterURL, overview,
-		seasonsJSON, status, statusMessage, strings.TrimSpace(body.Note), approvedBy, approvedAt,
+		seasonsJSON, body.Episode, status, statusMessage, strings.TrimSpace(body.Note), approvedBy, approvedAt,
 	)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1587,4 +1621,25 @@ func (a *App) acquisitionArrived(w http.ResponseWriter, r *http.Request) {
 		"releaseId": releaseID,
 		"jobId":     jobID,
 	})
+}
+
+// Episode IDs are not series IDs. Only fall back to a title for untagged shows.
+func (a *App) requestEpisodes(ctx context.Context, id int, title string) map[[2]int]bool {
+	rows, err := a.store.DB().QueryContext(ctx, `
+		SELECT i.season_number,i.episode_number FROM media_items i
+		LEFT JOIN media_shows s ON s.library_id=i.library_id AND s.show_title=i.show_title
+		WHERE i.kind='episode' AND (s.tmdb_id=? OR
+		(COALESCE(s.tmdb_id,'')='' AND i.show_title=? COLLATE NOCASE))`, strconv.Itoa(id), title)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	out := map[[2]int]bool{}
+	for rows.Next() {
+		var key [2]int
+		if rows.Scan(&key[0], &key[1]) == nil {
+			out[key] = true
+		}
+	}
+	return out
 }

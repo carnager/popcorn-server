@@ -1,5 +1,7 @@
 package dev.popcorn.tv
 
+import dev.popcorn.api.TvTarget
+
 import dev.popcorn.api.Requests
 
 import android.content.Context
@@ -561,6 +563,8 @@ class Api(private val session: Session) {
         parseRatings(request("/api/v1/items/$itemId/ratings"))
     }
 
+    private val caramel = dev.popcorn.api.Caramel(session.server, session.token)
+
     suspend fun discover(
         tab: DiscoverTab,
         query: String,
@@ -571,24 +575,14 @@ class Api(private val session: Session) {
             DiscoverTab.Browse -> if (query.isBlank()) requestArray(Requests.recent)
                 else requestArray(Requests.search(query))
             DiscoverTab.Requests -> requestArray(Requests.list(alternate))
-            else -> {
-                val path = when (tab) {
-                    DiscoverTab.ForYou -> if (alternate) "recommendations?kind=shows" else "recommendations?kind=movies"
-                    DiscoverTab.Upcoming -> if (alternate) "upcoming-recommendations" else "upcoming?days=21"
-                    DiscoverTab.Wanted -> "watchlist"
-                    else -> error("Unexpected Trakt tab")
-                }
-                val suffix = when {
-                    !refresh -> ""
-                    '?' in path -> "&refresh=1"
-                    else -> "?refresh=1"
-                }
-                request("/api/trakt/live/$path$suffix").optJSONArray("entries") ?: JSONArray()
+            DiscoverTab.Upcoming -> {
+                val path = if (alternate) "upcoming-recommendations?" else "upcoming?days=21&"
+                request("/api/trakt/live/" + if (refresh) path + "refresh=1" else path.dropLast(1))
+                    .optJSONArray("entries") ?: JSONArray()
             }
+            else -> caramel.feed(requireNotNull(tab.shelf), alternate)
         }
-        (0 until rows.length()).map { discoverTitle(rows.getJSONObject(it)) }.filter {
-            tab != DiscoverTab.Wanted || (!it.inLibrary && (it.kind == "tv") == alternate)
-        }
+        (0 until rows.length()).map { discoverTitle(rows.getJSONObject(it)) }
     }
 
     internal suspend fun discoverAction(title: DiscoverTitle, action: DiscoverAction) = withContext(Dispatchers.IO) {
@@ -597,24 +591,33 @@ class Api(private val session: Session) {
             DiscoverAction.Approve -> requestText("$path/approve", "POST", "{}")
             DiscoverAction.Decline -> requestText("$path/decline", "POST", "{}")
             DiscoverAction.Cancel -> requestText(path, "DELETE", null)
-            else -> {
-                val body = title.identity().put("kind", if (title.kind == "movie") "movie" else "show")
-                    .put("imdbId", title.imdbId).put("title", title.title).put("year", title.year)
-                val route = if (action == DiscoverAction.Hide) "hide" else "watchlist"
-                val method = if (action == DiscoverAction.Remove) "DELETE" else "POST"
-                requestText("/api/trakt/live/$route", method, body.toString())
-            }
+            DiscoverAction.Hide -> caramel.hide(title.kind, title.tmdbId, title.title)
+            DiscoverAction.Add, DiscoverAction.Remove -> caramel.save(title.kind, title.tmdbId,
+                title.title, title.year, title.posterUrl, action == DiscoverAction.Add)
         }
         Unit
     }
 
-    suspend fun availability(title: DiscoverTitle): Availability = withContext(Dispatchers.IO) {
-        val result = request(Requests.availability, "POST", title.identity().toString())
-        Availability(result.getString("state"), result.getString("message"), result.optBoolean("autoApprove"))
+    suspend fun monitoring(id: Int): Boolean = withContext(Dispatchers.IO) {
+        val rows = requestArray(Requests.monitored)
+        (0 until rows.length()).any { i ->
+            val row = rows.getJSONObject(i)
+            row.optInt("tmdbId") == id && row.optBoolean("enabled")
+        }
     }
 
-    suspend fun createRequest(title: DiscoverTitle, seasons: List<Int>, note: String): DiscoverTitle = withContext(Dispatchers.IO) {
-        discoverTitle(request(Requests.queue, "POST", title.requestBody(seasons, note).toString()))
+    suspend fun setMonitoring(id: Int, title: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("tmdbId", id).put("title", title).put("enabled", enabled)
+        request(Requests.monitored, "POST", body.toString()).getBoolean("enabled")
+    }
+
+    suspend fun availability(title: DiscoverTitle, target: TvTarget? = null): Availability = withContext(Dispatchers.IO) {
+        val result = request(Requests.availability, "POST", Requests.availabilityBody(title.kind, title.tmdbId, target).toString())
+        Availability(result.getString("state"), result.getString("message"), result.optBoolean("autoApprove"), TvTarget.options(result))
+    }
+
+    suspend fun createRequest(title: DiscoverTitle, seasons: List<Int>, note: String, episode: Int? = null): DiscoverTitle = withContext(Dispatchers.IO) {
+        discoverTitle(request(Requests.queue, "POST", title.requestBody(seasons, note, episode).toString()))
     }
 
     suspend fun discoverRatings(title: DiscoverTitle): ExternalRatings = withContext(Dispatchers.IO) {

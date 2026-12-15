@@ -11,6 +11,7 @@ android-tv/.kotlin/
 android-tv/**/build/
 android-tv/local.properties
 *.db
+*.imdb.tsv.gz
 *.db-*
 /popcorn
 /popcornd

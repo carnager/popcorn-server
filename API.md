@@ -128,10 +128,29 @@ Send `{"kind":"movie","tmdbId":42}` with a user session to
 `POST /api/v1/requests/availability`. The response contains `state`,
 `message`, `matches`, `total`, `partial`, optional `quality`, and `autoApprove`.
 A result can be `available`, `filtered`, `missing`, `unreachable`, `unsupported`
-or `busy`. A TV result covers the series and can include individual episodes.
-This read-only check uses popcorn-fetch's search alongside its configured
-`/webhook`. Successful checks are cached for three minutes. Only an explicit
-request submission can add the title to the queue.
+or `busy`. A rate-limited response may include `retryAfter` in seconds.
+Only explicit request submission adds a title to the queue.
+
+For TV, send `{"kind":"tv","tmdbId":88}` to load the TMDb guide without
+contacting the tracker. The response has state `guide` or `guide_error`.
+Each `tvOptions` entry contains a regular season number, an optional episode
+number (omitted for season packs) and an optional `inLibrary` flag. Episode
+numbers use TMDb's season counts. A listed target does not imply availability.
+
+To check one target, add both `season` and `episode` to the same payload.
+Use episode zero for a pack. Results are cached separately for each target
+for three minutes. A missing target leaves Browse visibility unchanged.
+
+To select one target, send `POST /api/requests` with `kind: "tv"`, `tmdbId`,
+one number in `seasons` and an explicit `episode`. Use zero for a pack, or
+a positive number for an individual episode. A different active request
+for the show returns 409. An incompatible bridge returns 503. Approval
+and wanted-list delivery preserve the selected episode. The fetcher waits
+for the selected coverage when no matching release is available.
+
+Administrators can read `GET /api/requests/monitored` and send
+`POST /api/requests/monitored` with `tmdbId`, `title` and `enabled` to
+control ongoing monitoring independently of the one-time request.
 
 ## Library events
 
@@ -267,3 +286,13 @@ Dedicated season folders include new files. For episodes in the show root or
 shared folders, only existing indexed paths for the selected season are checked.
 The 202 response includes the running task. Follow its ID in
 `GET /api/inbox/upkeep` or Studio Activity.
+
+## Current playback
+
+When capabilities include `activePlayback`, use a user session to read
+`GET /api/v1/playback/active`. Each entry contains itemId, state, positionMs,
+durationMs and an optional showTmdbId for episodes. Fetch the title and
+cast with `GET /api/v1/items/{id}`. Results are limited to the caller's
+active playback in accessible libraries, newest report first. A paused
+session expires after five minutes, other sessions after one minute without a report. Live reports precede resume eligibility and are held in memory. The progress
+handler also accepts the short state names `play` and `stop` used by doit.

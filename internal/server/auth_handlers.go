@@ -91,6 +91,13 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 			Expires:  time.Now().Add(30 * 24 * time.Hour),
 		})
 	}
+	if a.caramel {
+		writeJSON(w, http.StatusOK, struct {
+			auth.User
+			Caramel bool `json:"caramel"`
+		}{user, true})
+		return
+	}
 	writeJSON(w, http.StatusOK, user)
 }
 

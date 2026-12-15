@@ -203,19 +203,40 @@ watchlists, ratings, and hidden recommendations. Collection sync records which
 titles are in your libraries and removes entries Cinnamon added when those
 files are gone.
 
-On Android TV and the phone, **Discover** shows titles outside your library
-and upcoming episodes of shows you own. On TV, use **Browse** to search TMDb
-or explore recent releases. Highlight a poster for a preview and press OK
-to see details. Checking availability never submits a request. **Requests**
-shows transfer progress and lets you cancel your own pending requests.
+On Android TV and the phone, **Caramel** replaces Discover. These clients
+require the combined popcornd build for the new shelves. They use your
+Popcorn session and the Trakt account linked in Cinnamon. Trending, For you,
+Saved and History have separate movie and TV views. History shows the latest
+100 plays of each type. Library matches respect your library permissions.
+
+Use **Search** for TMDb search and recent releases, or **Upcoming** for
+scheduled episodes and suggestions. An upload stays visible across languages
+unless all its localized checks find no usable release.
+Highlight a poster for a preview and press OK
+to see details. Choose **Check availability** to search trackers for a movie.
+TV details show a TMDb guide with library ownership. Select a season pack or
+episode to check that target on the tracker. Browsing seasons uses no tracker
+requests. Confirm the selection separately to submit a request.
+You can also enter a target such as `S02E03` on Android to wait for a future
+release. Administrators can separately enable **Monitor new episodes** for
+the whole server. When there are no episodes in the library, monitoring can
+also download releases uploaded in the past 14 days.
+
+Update popcorn-fetch before deploying the TV picker on popcornd and clients.
+
+**Requests** shows transfer progress and lets you cancel your own pending requests.
 Administrators can approve or decline pending requests there.
 
-**Discover → Watchlist** shows missing titles from Trakt. The main sidebar's
+**Caramel → Saved** shares your Caramel list with the web client. Saving or removing a title also updates the linked Trakt watchlist. The main sidebar's
 **Watchlist** lists media you can watch on this server. **Voice** uses the
 TV's speech recognition app when one is installed.
 
 Configure `tmdbApiKey` or `tmdbReadAccessToken` for
-TMDb artwork and details. An optional `omdbApiKey` adds ratings from OMDb.
+TMDb artwork and details. Imports and request details use IMDb’s daily
+ratings export without an API key. Popcornd caches the compressed file next
+to the database on first use and checks for updates after 24 hours. Imports
+keep the TMDb rating as a fallback. An optional `omdbApiKey` is still
+supported for library details and Trakt recommendations.
 
 Trakt app credentials are included for device sign-in. To use your own Trakt
 app, set `traktClientId` and `traktClientSecret`, or the matching

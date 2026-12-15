@@ -66,12 +66,14 @@ func (s *Service) Preview(ctx context.Context, kind string, id int) (Preview, er
 		return Preview{}, fmt.Errorf("invalid title")
 	}
 	var p Preview
+	var imdbID string
 	switch kind {
 	case "movie":
 		m, err := s.movieFull(ctx, id)
 		if err != nil {
 			return p, err
 		}
+		imdbID = firstNonEmpty(m.IMDb, m.External.IMDb)
 		_, directors, _ := people(m.Credits)
 		p = Preview{Title: m.Title, OriginalTitle: m.OriginalTitle, Year: yearOf(m.ReleaseDate), Tagline: m.Tagline, Overview: m.Overview,
 			Runtime: m.Runtime, Rating: m.VoteAverage, Genres: names(m.Genres), Directors: directors, Cast: previewPeople(m.Credits)}
@@ -80,6 +82,7 @@ func (s *Service) Preview(ctx context.Context, kind string, id int) (Preview, er
 		if err != nil {
 			return p, err
 		}
+		imdbID = m.External.IMDb
 		runtime := 0
 		if len(m.RunTimes) > 0 {
 			runtime = m.RunTimes[0]
@@ -90,6 +93,9 @@ func (s *Service) Preview(ctx context.Context, kind string, id int) (Preview, er
 		return p, fmt.Errorf("invalid kind")
 	}
 	p.Kind, p.ID = kind, id
+	if score, _ := s.IMDbScore(ctx, imdbID); score > 0 {
+		p.Rating = score
+	}
 	if p.Overview == "" {
 		p.Overview = s.englishOverview(ctx, kind, id)
 	}

@@ -124,12 +124,18 @@ func TestV1IndependentClient(t *testing.T) {
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	for _, state := range []string{"playing", "playing", "stopped", "stopped"} {
+	do("GET", "playback/active", "", "", 401)
+	do("GET", "playback/active", read.Token, "", 403)
+	for _, state := range []string{"play", "playing", "stop", "stopped"} {
 		continuous := 180000
-		if state == "stopped" {
+		if state == "stopped" || state == "stop" {
 			continuous = 0
 		}
 		do("PUT", "items/1/progress", admin.Token, fmt.Sprintf(`{"positionMs":185000,"continuousMs":%d,"state":"%s"}`, continuous, state), 200)
+		active := do("GET", "playback/active", admin.Token, "", 200)
+		if strings.Contains(active, `"itemId":1`) != (continuous > 0) {
+			t.Fatalf("state %s returned %s", state, active)
+		}
 	}
 	if _, err := db.Exec(`INSERT INTO organizer_jobs(release_id,title,status) VALUES('sample','test','running');
  UPDATE organizer_jobs SET status='done';
@@ -178,6 +184,22 @@ func TestV1IndependentClient(t *testing.T) {
 	viewer, err := users.CreateSession(ctx, member.ID, time.Hour)
 	if err != nil {
 		t.Fatal(err)
+	}
+	do("PUT", "items/1/progress", admin.Token, `{"state":"start","continuousMs":0}`, 200)
+	if !strings.Contains(do("GET", "playback/active", admin.Token, "", 200), `"state":"start"`) || strings.TrimSpace(do("GET", "playback/active", viewer, "", 200)) != "[]" {
+		t.Fatal("live session missing or leaked")
+	}
+	heartbeat := func() {
+		do("PUT", "items/1/progress", admin.Token, `{"state":"","positionMs":1234,"continuousMs":0}`, 200)
+	}
+	heartbeat()
+	if got := do("GET", "playback/active", admin.Token, "", 200); !strings.Contains(got, `"positionMs":1234`) || !strings.Contains(got, `"state":"start"`) {
+		t.Fatal(got)
+	}
+	do("PUT", "items/1/progress", admin.Token, `{"state":"stop","continuousMs":0}`, 200)
+	heartbeat()
+	if got := do("GET", "playback/active", admin.Token, "", 200); strings.TrimSpace(got) != "[]" {
+		t.Fatal(got)
 	}
 	if _, topics := replay(viewer); strings.Join(topics, ",") != "library.item.added,library.item.added" {
 		t.Fatalf("private events visible to other user: %v", topics)

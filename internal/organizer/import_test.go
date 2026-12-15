@@ -248,8 +248,17 @@ func (h *harness) noStaging() {
 	}
 }
 
+func (h *harness) useIMDb() {
+	t := h.t
+	h.s.imdb.path = filepath.Join(t.TempDir(), "ratings.gz")
+	h.s.fetchIMDb = func(context.Context) (io.ReadCloser, error) {
+		return imdbFile(t, "tt2798920\t7.7\t1234\ntt777\t8.3\t99\ntt999\t6.2\t22\n"), nil
+	}
+}
+
 func TestImportMovie(t *testing.T) {
 	h := newHarness(t)
+	h.useIMDb()
 	const rel = "Ausloeschung.2018.German.DL.1080p.BluRay.x264-RH/rh-a.mkv"
 	h.video(rel)
 	h.scan()
@@ -273,6 +282,9 @@ func TestImportMovie(t *testing.T) {
 	nfo := filepath.Join(dir, "Ausloeschung (2018).nfo")
 	if imdb, tmdb, _ := media.ReadNFOExternalIDs(nfo); imdb != "tt2798920" || tmdb != "10" {
 		t.Errorf("scanner reads ids %q %q", imdb, tmdb)
+	}
+	if ratings := media.ReadNFOSourceRatings(nfo); ratings.IMDb != 7.7 || ratings.TMDb != 6.9 {
+		t.Fatalf("movie ratings %+v", ratings)
 	}
 	text, _ := os.ReadFile(nfo)
 	for _, want := range []string{"<title>Auslöschung</title>", "<originaltitle>Annihilation</originaltitle>", "<mpaa>16</mpaa>", "<director>Alex Garland</director>", "<name>Natalie Portman</name>", "<original_filename>rh-a.mkv</original_filename>"} {
@@ -466,6 +478,7 @@ func TestDuplicateEpisodesNeedADecision(t *testing.T) {
 
 func TestNewShowGetsAllExtras(t *testing.T) {
 	h := newHarness(t)
+	h.useIMDb()
 	h.video("Still.Water.S01.German.720p.WEB.x264-X/a.s01e01.mkv")
 	h.video("Still.Water.S01.German.720p.WEB.x264-X/a.s01e02.mkv")
 	h.scan()
@@ -478,6 +491,10 @@ func TestNewShowGetsAllExtras(t *testing.T) {
 		t.Fatalf("job: %+v", j)
 	}
 	dir := filepath.Join(h.shows, "Stilles Wasser (2022)")
+	if media.ReadNFOSourceRatings(filepath.Join(dir, "tvshow.nfo")).IMDb != 8.3 ||
+		media.ReadNFOSourceRatings(filepath.Join(dir, "Season 1", "Stilles Wasser - S01E02 - Zwei Teil.nfo")).IMDb != 6.2 {
+		t.Fatal("show and episode should have distinct IMDb ratings")
+	}
 	for _, f := range []string{"tvshow.nfo", "poster.jpg", "fanart.jpg", "clearlogo.png", "theme.mp3", "Season 1/season01-poster.jpg", "Season 1/Stilles Wasser - S01E02 - Zwei Teil.jpg"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Errorf("missing %s", f)
@@ -795,8 +812,9 @@ func TestUnsafeArchiveNamesRefused(t *testing.T) {
 }
 
 func TestMultiEpisodeNFOHasOneDocumentPerEpisode(t *testing.T) {
-	a := episodeDoc("Show", tmdbEpisode{ID: 1, Name: "A"}, 1, 1, tmdbExternal{}, "f.mkv")
-	b := episodeDoc("Show", tmdbEpisode{ID: 2, Name: "B"}, 1, 2, tmdbExternal{}, "f.mkv")
+	svc := &Service{}
+	a := svc.episodeDoc(t.Context(), "Show", tmdbEpisode{ID: 1, Name: "A"}, 1, 1, tmdbExternal{}, "f.mkv")
+	b := svc.episodeDoc(t.Context(), "Show", tmdbEpisode{ID: 2, Name: "B"}, 1, 2, tmdbExternal{}, "f.mkv")
 	data, err := renderNFO(a, b)
 	if err != nil {
 		t.Fatal(err)
@@ -819,18 +837,19 @@ func TestMultiEpisodeNFOHasOneDocumentPerEpisode(t *testing.T) {
 
 func TestPreviewHasStoryAndCast(t *testing.T) {
 	h := newHarness(t)
+	h.useIMDb()
 	m, err := h.s.Preview(h.ctx, "movie", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m.Overview != "Plot" || m.Runtime != 115 || len(m.Directors) != 1 || len(m.Cast) != 1 || m.Cast[0].Role != "Lena" || m.Cast[0].Image != "/a.jpg" {
+	if m.Rating != 7.7 || m.Overview != "Plot" || m.Runtime != 115 || len(m.Directors) != 1 || len(m.Cast) != 1 || m.Cast[0].Role != "Lena" || m.Cast[0].Image != "/a.jpg" {
 		t.Errorf("movie: %+v", m)
 	}
 	tv, err := h.s.Preview(h.ctx, "tv", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tv.Overview != "Show plot" || len(tv.Cast) != 2 {
+	if tv.Rating != 8.3 || tv.Overview != "Show plot" || len(tv.Cast) != 2 {
 		t.Errorf("show: %+v", tv)
 	}
 	if _, err := h.s.Preview(h.ctx, "person", 1); err == nil {

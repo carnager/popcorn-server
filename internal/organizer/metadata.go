@@ -567,14 +567,18 @@ func yearOf(date string) int {
 	return y
 }
 
-func tmdbRating(value float64, votes int) []nfoRatingValue {
-	if votes == 0 {
-		return nil
+func (s *Service) nfoRatings(ctx context.Context, id string, value float64, votes int) []nfoRatingValue {
+	var ratings []nfoRatingValue
+	if score, count := s.IMDbScore(ctx, id); score > 0 {
+		ratings = append(ratings, nfoRatingValue{Default: true, Max: 10, Name: "imdb", Value: score, Votes: count})
 	}
-	return []nfoRatingValue{{Default: true, Max: 10, Name: "themoviedb", Value: value, Votes: votes}}
+	if votes > 0 {
+		ratings = append(ratings, nfoRatingValue{Default: len(ratings) == 0, Max: 10, Name: "themoviedb", Value: value, Votes: votes})
+	}
+	return ratings
 }
 
-func movieNFO(m tmdbMovie, originalFile string, certCountries ...string) ([]byte, error) {
+func (svc *Service) movieNFO(ctx context.Context, m tmdbMovie, originalFile string, certCountries ...string) ([]byte, error) {
 	if len(certCountries) == 0 {
 		certCountries = []string{"DE", "US"}
 	}
@@ -591,14 +595,14 @@ func movieNFO(m tmdbMovie, originalFile string, certCountries ...string) ([]byte
 	}
 	actors, directors, writers := people(m.Credits)
 	return renderNFO(nfoMovie{nfoCommon: nfoCommon{
-		Title: m.Title, OriginalTitle: m.OriginalTitle, Year: yearOf(m.ReleaseDate), Ratings: tmdbRating(m.VoteAverage, m.VoteCount),
+		Title: m.Title, OriginalTitle: m.OriginalTitle, Year: yearOf(m.ReleaseDate), Ratings: svc.nfoRatings(ctx, imdb, m.VoteAverage, m.VoteCount),
 		Plot: m.Overview, Outline: m.Overview, Tagline: m.Tagline, Runtime: m.Runtime, MPAA: cert, Certification: cert,
 		ID: id, UniqueIDs: ids, Premiered: m.ReleaseDate, Genres: names(m.Genres), Studios: names(m.Companies), Countries: names(m.Countries),
 		Credits: writers, Directors: directors, Actors: actors, DateAdded: time.Now().Format("2006-01-02 15:04:05"), OriginalFile: originalFile,
 	}})
 }
 
-func showNFO(m tmdbShow, certCountries ...string) ([]byte, error) {
+func (svc *Service) showNFO(ctx context.Context, m tmdbShow, certCountries ...string) ([]byte, error) {
 	if len(certCountries) == 0 {
 		certCountries = []string{"DE", "US"}
 	}
@@ -628,7 +632,7 @@ func showNFO(m tmdbShow, certCountries ...string) ([]byte, error) {
 	}
 	actors, _, _ := people(m.Credits)
 	return renderNFO(nfoShow{nfoCommon: nfoCommon{
-		Title: m.Name, OriginalTitle: m.OriginalName, ShowTitle: m.Name, Year: yearOf(m.FirstAir), Ratings: tmdbRating(m.VoteAverage, m.VoteCount),
+		Title: m.Name, OriginalTitle: m.OriginalName, ShowTitle: m.Name, Year: yearOf(m.FirstAir), Ratings: svc.nfoRatings(ctx, m.External.IMDb, m.VoteAverage, m.VoteCount),
 		Plot: m.Overview, Outline: m.Overview, Tagline: m.Tagline, Runtime: runtime, MPAA: cert, Certification: cert, ID: id,
 		UniqueIDs: ids, Premiered: m.FirstAir, Status: m.Status, Genres: names(m.Genres), Studios: names(m.Networks), Countries: names(m.Countries),
 		Actors: actors, DateAdded: time.Now().Format("2006-01-02 15:04:05"),
@@ -636,7 +640,7 @@ func showNFO(m tmdbShow, certCountries ...string) ([]byte, error) {
 }
 
 // episodeDoc is one <episodedetails>; a file with several episodes has several.
-func episodeDoc(show string, e tmdbEpisode, season, number int, ext tmdbExternal, originalFile string) nfoEpisode {
+func (svc *Service) episodeDoc(ctx context.Context, show string, e tmdbEpisode, season, number int, ext tmdbExternal, originalFile string) nfoEpisode {
 	s, n := season, number
 	var ids []nfoUniqueID
 	if e.ID > 0 {
@@ -654,7 +658,7 @@ func episodeDoc(show string, e tmdbEpisode, season, number int, ext tmdbExternal
 	}
 	directors, writers := crewNames(e.Crew)
 	return nfoEpisode{nfoCommon: nfoCommon{
-		Title: e.Name, ShowTitle: show, Season: &s, Episode: &n, Ratings: tmdbRating(e.VoteAverage, e.VoteCount), Plot: e.Overview,
+		Title: e.Name, ShowTitle: show, Season: &s, Episode: &n, Ratings: svc.nfoRatings(ctx, ext.IMDb, e.VoteAverage, e.VoteCount), Plot: e.Overview,
 		Runtime: e.Runtime, ID: id, UniqueIDs: ids, Premiered: e.AirDate, Aired: e.AirDate, Credits: writers, Directors: directors,
 		DateAdded: time.Now().Format("2006-01-02 15:04:05"), OriginalFile: originalFile,
 	}}

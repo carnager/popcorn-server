@@ -27,6 +27,7 @@ import (
 )
 
 type Options struct {
+	Caramel     bool
 	Agent       *nasagent.Agent
 	Config      config.Config
 	Log         *slog.Logger
@@ -36,6 +37,7 @@ type Options struct {
 }
 
 type App struct {
+	caramel           bool
 	availabilitySlots chan struct{}
 	recentWake        chan struct{}
 	arrWake           chan struct{}
@@ -62,6 +64,7 @@ type App struct {
 	hlsMu             sync.Mutex
 	hlsSessions       map[string]*hlsSession
 	playbackMu        sync.Mutex
+	live              map[liveKey]liveReport
 	plans             map[string]PlaybackPlan
 	failHints         map[string]time.Time
 	loginMu           sync.Mutex
@@ -70,6 +73,7 @@ type App struct {
 	cacheGen          atomic.Uint64
 	historyMu         sync.Mutex
 	history           map[int64]historyCacheEntry
+	traktRefreshMu    sync.Mutex
 	traktWriteMu      sync.Mutex
 	traktLastWrite    time.Time
 	collectionMu      sync.Mutex
@@ -117,6 +121,7 @@ type loginAttempt struct {
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
+		caramel:           opts.Caramel,
 		availabilitySlots: make(chan struct{}, 2),
 		recentWake:        make(chan struct{}, 1),
 		arrWake:           make(chan struct{}, 1),
@@ -178,6 +183,9 @@ func (a *App) Close() {
 func (a *App) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", a.health)
+	if a.caramel {
+		mux.HandleFunc("POST /api/caramel/library", a.caramelLibrary)
+	}
 	mux.HandleFunc("GET /api/app/tv/update", a.tvAppUpdate)
 	mux.HandleFunc("GET /api/app/tv/apk", a.tvAppAPK)
 	mux.HandleFunc("GET /api/app/companion/update", a.companionAppUpdate)

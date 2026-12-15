@@ -390,7 +390,8 @@ fun BrowserView(
     val controlPrefs = remember { context.getSharedPreferences("cinnamon-playback-target", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<Page>(Page.Home) }
-    var discoverChip by remember { mutableStateOf(DiscoverChip.Search) }
+    var discoverChip by remember { mutableStateOf(DiscoverChip.Trending) }
+    var feedJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var discoverKind by remember { mutableStateOf("movies") }
     var discoverUpcomingTab by remember { mutableStateOf("recs") }
     var discoverEntries by remember { mutableStateOf<List<TraktEntry>>(emptyList()) }
@@ -549,6 +550,7 @@ fun BrowserView(
     // One request per chip, read live. An empty answer and a failed one are
     // different states here, which is the entire point of not keeping a copy.
     fun loadDiscover(chip: DiscoverChip, kind: String, upcomingTab: String = discoverUpcomingTab, force: Boolean = false) {
+        feedJob?.cancel()
         if (chip == DiscoverChip.Requests) {
             loadRequests()
             return
@@ -575,34 +577,18 @@ fun BrowserView(
         discoverLoading = true
         discoverError = ""
         loadRequests(silent = true)
-        scope.launch {
-            val base = when (chip) {
-                DiscoverChip.ForYou -> "recommendations?kind=$kind"
-                DiscoverChip.Wanted -> "watchlist?"
-                DiscoverChip.Upcoming -> if (upcomingTab == "recs") "upcoming-recommendations?" else "upcoming?days=21"
-                DiscoverChip.Search, DiscoverChip.Requests -> return@launch
+        feedJob = scope.launch {
+            try {
+                val list = api.caramelTitles(chip, kind, upcomingTab, force)
+                discoverFetchedAt = list.fetchedAt
+                discoverEntries = list.entries
+                wantedKeys = list.entries.filter { it.saved }.map { it.mediaRequestKey }.toSet()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                discoverEntries = emptyList()
+                discoverError = e.message ?: "Could not load Caramel"
             }
-            val path = if (force) {
-                if (base.endsWith("?")) "${base}refresh=1" else "$base&refresh=1"
-            } else {
-                base.trimEnd('?')
-            }
-            runCatching { api.traktLive(path) }
-                .onSuccess { list ->
-                    discoverFetchedAt = list.fetchedAt
-                    val entries = list.entries
-                    discoverEntries = when (chip) {
-                        DiscoverChip.Wanted -> entries.filterNot { it.inLibrary }
-                            .filter { if (kind == "shows") it.kind != "movie" else it.kind == "movie" }
-                        else -> entries
-                    }
-                    wantedKeys = if (chip == DiscoverChip.Wanted) entries.map { it.key }.toSet() else wantedKeys
-                    discoverError = ""
-                }
-                .onFailure {
-                    discoverEntries = emptyList()
-                    discoverError = it.message ?: "Request failed"
-                }
             discoverLoading = false
         }
     }
@@ -616,6 +602,7 @@ fun BrowserView(
         overview: String,
         imdbId: String,
         seasons: List<Int>,
+        episode: Int?,
         note: String,
     ) {
         val key = "$kind:$tmdbId"
@@ -632,6 +619,7 @@ fun BrowserView(
                     overview = overview,
                     imdbId = imdbId,
                     seasons = seasons,
+                    episode = episode,
                     note = note,
                 )
             }.onSuccess { created ->
@@ -679,12 +667,12 @@ fun BrowserView(
     }
 
     fun setWanted(entry: TraktEntry) {
-        val wanted = wantedKeys.contains(entry.key)
+        val wanted = wantedKeys.contains(entry.mediaRequestKey)
         scope.launch {
             runCatching {
-                if (wanted) api.traktWatchlistRemove(entry) else api.traktWatchlistAdd(entry)
+                api.saveCaramel(entry, !wanted)
             }.onSuccess {
-                wantedKeys = if (wanted) wantedKeys - entry.key else wantedKeys + entry.key
+                wantedKeys = if (wanted) wantedKeys - entry.mediaRequestKey else wantedKeys + entry.mediaRequestKey
                 if (discoverChip == DiscoverChip.Wanted) loadDiscover(discoverChip, discoverKind)
             }.onFailure { reportError(it, "Could not update the list") }
         }
@@ -692,7 +680,7 @@ fun BrowserView(
 
     fun hideSuggestion(entry: TraktEntry) {
         scope.launch {
-            runCatching { api.traktHide(entry) }
+            runCatching { api.hideCaramel(entry) }
                 .onSuccess { discoverEntries = discoverEntries.filterNot { it.key == entry.key } }
                 .onFailure { reportError(it, "Could not hide it") }
         }
@@ -2001,6 +1989,20 @@ fun BrowserView(
                                 onWant = ::setWanted,
                                 onHide = ::hideSuggestion,
                                 onArrived = ::openDetail,
+                                onLibrary = { entry ->
+                                    scope.launch {
+                                        try {
+                                            if (entry.libraryItemId > 0) openDetail(api.item(entry.libraryItemId))
+                                            else openShow(api.searchShows(entry.libraryTitle).single {
+                                                it.libraryId == entry.libraryId && it.title == entry.libraryTitle
+                                            })
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            reportError(e, "Could not open library title")
+                                        }
+                                    }
+                                },
                                 requestQuery = requestQuery,
                                 onRequestQuery = { requestQuery = it },
                                 requestKind = requestKind,

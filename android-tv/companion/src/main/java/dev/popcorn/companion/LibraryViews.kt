@@ -171,7 +171,7 @@ fun BottomNavigation(page: Page, onHome: () -> Unit, onMovies: () -> Unit, onSho
             selected = page is Page.Discover,
             onClick = onDiscover,
             icon = { Icon(Icons.Default.Explore, contentDescription = null) },
-            label = { Text("Discover") },
+            label = { Text("Caramel") },
             colors = colors,
         )
     }
@@ -1746,7 +1746,7 @@ fun AuthAsyncImage(session: Session, url: String, contentDescription: String?, m
         val builder = ImageRequest.Builder(context)
             .data(url)
             .crossfade(false)
-        if (session.token.isNotBlank() && url.startsWith(session.server)) {
+        if (session.token.isNotBlank() && url.startsWith(session.server.trimEnd('/') + "/")) {
             builder.addHeader("Authorization", "Bearer ${session.token}")
         }
         builder.build()

@@ -126,31 +126,83 @@ function DiscoverRatings({ item }) {
   </div>`;
 }
 
-function AvailabilityCheck({ item, onResult }) {
-  const [attempt, retry] = useState(0);
-  const [result, setResult] = useState(null);
+function tvLabel({ season, episode }) {
+  return episode ? `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}` : `Season ${season} pack`;
+}
+
+function MonitorShow({ item }) {
+  const [enabled, setEnabled] = useState(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
+    api("/api/requests/monitored", { signal: controller.signal })
+      .then(rows => setEnabled(rows.some(row => row.tmdbId === item.tmdbId && row.enabled)))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [item.tmdbId]);
+  if (enabled === null) return null;
+  const toggle = async () => {
+    if (!window.confirm(enabled ? "Stop automatically downloading new episodes for everyone?"
+      : "Automatically download new episodes for everyone? If the library has no episodes, this includes uploads from the last 14 days.")) return;
+    setBusy(true);
+    try {
+      const row = await api("/api/requests/monitored", {
+        method: "POST", body: { tmdbId: item.tmdbId, title: item.title, enabled: !enabled },
+      });
+      setEnabled(row.enabled);
+    } catch (error) {
+      toast(error.message || "Could not update monitoring");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return html`<button class="btn" type="button" disabled=${busy} onClick=${toggle}>
+    ${enabled ? "Monitoring · Stop" : "Monitor new episodes"}
+  </button>`;
+}
+
+function AvailabilityCheck({ item, onResult }) {
+  const tv = item.kind === "tv";
+  const part = tv && !item.manual ? item.part : null;
+  const [attempt, retry] = useState(tv || item.checkRequested ? 1 : 0);
+  const [result, setResult] = useState(null);
+  const [guide, setGuide] = useState(null);
+  useEffect(() => {
+    if (!attempt) {
+      onResult(null);
+      return;
+    }
+    if (tv && !part && guide?.state === "guide") {
+      setResult(guide);
+      onResult(guide);
+      return;
+    }
+    const controller = new AbortController();
     setResult(null);
-    onResult(null);
-    api("/api/requests/availability", {
-      method: "POST", body: { kind: item.kind, tmdbId: item.tmdbId }, signal: controller.signal,
-    }).catch(() => ({ state: "unreachable", message: "Couldn’t check availability. You can still send a request." }))
+    onResult(part ? guide : null);
+    const body = { kind: item.kind, tmdbId: item.tmdbId };
+    if (part) Object.assign(body, { season: part.season, episode: part.episode || 0 });
+    api("/api/requests/availability", { method: "POST", body, signal: controller.signal })
+      .catch(() => ({ state: "unreachable", message: "Couldn’t load availability. You can still send a request." }))
       .then(value => {
         if (controller.signal.aborted) return;
+        if (tv && !part) setGuide(value);
         setResult(value);
-        onResult(value);
+        onResult(part ? { ...value, tvOptions: guide?.tvOptions, checked: part } : value);
       });
     return () => controller.abort();
-  }, [item.kind, item.tmdbId, attempt]);
+  }, [item.kind, item.tmdbId, attempt, part]);
+  if (!attempt) return html`<button type="button" class="btn" onClick=${() => retry(1)}>
+    <${Icon} name="search" size=${15} /> ${item.kind === "tv" ? "See seasons & episodes" : "Check availability"}
+  </button>`;
   return html`<div class="availability-check" role="status" aria-live="polite">
     <div>
-      <strong class=${result?.state === "available" ? "availability-found" : ""}>${result?.message || "Checking availability…"}</strong>
-      <div>${!result ? "Searching releases using your server’s quality settings. Nothing has been requested."
+      <strong class=${result?.state === "available" ? "availability-found" : ""}>${result?.message || (tv && !part ? "Loading seasons…" : "Checking availability…")}</strong>
+      <div>${!result ? "Nothing has been requested."
         : result.autoApprove === false ? "Your request will go to an admin for approval."
         : result.autoApprove ? "Your request will be approved automatically." : ""}</div>
     </div>
-    ${["unreachable", "busy"].includes(result?.state) && html`<button type="button" class="btn" onClick=${() => retry(n => n + 1)}>Retry</button>`}
+    ${["unreachable", "busy", "guide_error"].includes(result?.state) && html`<button type="button" class="btn" onClick=${() => retry(n => n + 1)}>Retry</button>`}
   </div>`;
 }
 
@@ -423,6 +475,7 @@ export function DiscoverView({ query, user }) {
   const activeCount = requests.filter((r) => ACTIVE_STATUSES.has(r.status)).length;
   const visibleRequests = reqFilter === "active" ? requests.filter((r) => ACTIVE_STATUSES.has(r.status)) : requests;
 
+  const canChooseTV = selected?.kind === "tv" && !ACTIVE_STATUSES.has(selected.requestStatus);
   const selectedKey = selected ? `${selected.kind}:${selected.tmdbId}` : "";
   return html`<main class="page list-page discover-page">
     <header class="page-head discover-head">
@@ -514,15 +567,15 @@ export function DiscoverView({ query, user }) {
                       const rating = entry.imdbRating ? `IMDb ${entry.imdbRating.toFixed(1)}` : entry.rating ? `★ ${entry.rating.toFixed(1)}` : "";
                       const showYear = Boolean(entry.year) && !dateIncludesYear(entry.releaseDate, entry.year);
                       const reason = cleanReason(entry.reason);
-                      const openPreview = () => setSelected(normalizeModalItem(entry, rk));
+                      const openPreview = (checkRequested = false) => setSelected({ ...normalizeModalItem(entry, rk), checkRequested });
                       return html`<article
                         key=${key}
                         class="req-card is-clickable"
                         role="button"
                         tabindex="0"
-                        onClick=${openPreview}
+                        onClick=${() => openPreview()}
                         onKeyDown=${(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
+                          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                             e.preventDefault();
                             openPreview();
                           }
@@ -548,7 +601,7 @@ export function DiscoverView({ query, user }) {
                             <span class="req-more-hint">Details</span>
                             ${entry.requestStatus
                               ? html`<span class=${cx("req-pill", statusClass(entry.requestStatus))}>${statusLabel(entry.requestStatus)}</span>`
-                              : entry.tmdbId > 0 && html`<button type="button" class="btn req-btn" onClick=${(e) => { e.stopPropagation(); openPreview(); }}>
+                              : entry.tmdbId > 0 && html`<button type="button" class="btn req-btn" onClick=${(e) => { e.stopPropagation(); openPreview(true); }}>
                                   <${Icon} name="search" size=${15} /> Check availability
                                 </button>`}
                           </div>
@@ -590,15 +643,15 @@ export function DiscoverView({ query, user }) {
               : html`<div class="req-grid">
                   ${hits.map((hit) => {
                     const key = `${hit.kind}:${hit.tmdbId}`;
-                    const openPreview = () => setSelected(normalizeModalItem(hit, hit.kind));
+                    const openPreview = (checkRequested = false) => setSelected({ ...normalizeModalItem(hit, hit.kind), checkRequested });
                     return html`<article
                       key=${key}
                       class="req-card is-clickable"
                       role="button"
                       tabindex="0"
-                      onClick=${openPreview}
+                      onClick=${() => openPreview()}
                       onKeyDown=${(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
+                        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
                           e.preventDefault();
                           openPreview();
                         }
@@ -623,7 +676,7 @@ export function DiscoverView({ query, user }) {
                             ? html`<span class="req-pill is-ok"><${Icon} name="check" size=${14} /> ${hit.kind === "tv" && hit.librarySeasons?.length ? `In library (${hit.librarySeasons.length}S)` : "In library"}</span>`
                             : hit.requestStatus
                               ? html`<span class=${cx("req-pill", statusClass(hit.requestStatus))}>${statusLabel(hit.requestStatus)}</span>`
-                              : html`<button type="button" class="btn req-btn" onClick=${(e) => { e.stopPropagation(); openPreview(); }}>
+                              : html`<button type="button" class="btn req-btn" onClick=${(e) => { e.stopPropagation(); openPreview(true); }}>
                                   <${Icon} name="search" size=${15} /> Check availability
                                 </button>`}
                         </div>
@@ -666,6 +719,7 @@ export function DiscoverView({ query, user }) {
                         <strong>${req.title}</strong>
                         ${req.year ? html`<span class="req-year">${req.year}</span>` : ""}
                         <span class="req-kind-chip">${req.kind === "tv" ? "TV" : "Movie"}</span>
+                        ${req.seasons?.length > 0 && html`<span>${req.seasons.map(season => tvLabel({ season, episode: req.episode })).join(", ")}</span>` }
                       </div>
                       <div class="req-row-meta">
                         ${req.username ? html`<span>Requested by ${req.username}</span>` : ""}
@@ -717,9 +771,32 @@ export function DiscoverView({ query, user }) {
               ${selected.overview || "No synopsis available yet."}
             </p>
 
-            ${!selected.inLibrary && !selected.requestStatus && selected.tmdbId > 0 && html`
+            ${(canChooseTV || (!selected.inLibrary && !selected.requestStatus)) && selected.tmdbId > 0 && html`
               <${AvailabilityCheck} key=${selectedKey} item=${selected} onResult=${setAvailability} />
+              ${selected.kind === "tv" && availability?.tvOptions?.length > 0 && html`
+                <select class="btn" aria-label="Season pack or episode" value=${selected.part ? tvLabel(selected.part) : ""}
+                  onChange=${e => {
+                    const part = availability.tvOptions.find(option => tvLabel(option) === e.target.value);
+                    setSelected(prev => ({ ...prev, part, manual: "" }));
+                  }}>
+                  <option value="">Choose one season pack or episode</option>
+                  ${availability.tvOptions.map(option => html`<option key=${tvLabel(option)} value=${tvLabel(option)} disabled=${option.inLibrary}>
+                    ${[tvLabel(option), option.resolution, option.inLibrary && "In library"].filter(Boolean).join(" · ")}
+                  </option>`)}
+                </select>
+              `}
+              ${canChooseTV && html`<label class="req-tags">Request for later
+                <input class="input" placeholder="2 or S02E03" maxLength="7" value=${selected.manual || ""}
+                  onInput=${e => {
+                    const manual = e.target.value;
+                    const match = /^s?([0-9]{1,2})(?:e([0-9]{1,3}))?$/i.exec(manual.trim());
+                    const part = match && +match[1] > 0 && (!match[2] || +match[2] > 0)
+                      ? { season: +match[1], episode: Number(match[2] || 0) } : null;
+                    setSelected(prev => ({ ...prev, manual, part }));
+                  }} />
+              </label>`}
             `}
+            ${user?.isAdmin && selected.kind === "tv" && selected.tmdbId > 0 && html`<${MonitorShow} key=${selectedKey} item=${selected} />`}
             <div class="discover-modal-foot">
               <div class="discover-modal-links">
                 ${selected.tmdbId > 0 && html`<a
@@ -736,11 +813,12 @@ export function DiscoverView({ query, user }) {
                 >IMDb ↗</a>`}
               </div>
               <div>
-                ${selected.inLibrary
+                ${selected.inLibrary && !canChooseTV
                   ? html`<span class="req-pill is-ok"><${Icon} name="check" size=${14} /> ${selected.kind === "tv" && selected.librarySeasons?.length ? `In library (${selected.librarySeasons.length}S)` : "In library"}</span>`
-                  : selected.requestStatus
+                  : selected.requestStatus && !canChooseTV
                     ? html`<span class=${cx("req-pill", statusClass(selected.requestStatus))}>${statusLabel(selected.requestStatus, selected.releaseDate)}</span>`
-                    : selected.tmdbId > 0 && html`<button type="button" class="btn btn-primary req-btn-primary" disabled=${busyKey === selectedKey} onClick=${() => void submitRequest({
+                    : selected.tmdbId > 0 && html`<button type="button" class="btn btn-primary req-btn-primary" disabled=${busyKey === selectedKey || (selected.kind === "tv" && (!selected.part || (!selected.manual && availability?.checked !== selected.part)))} onClick=${() => void submitRequest({
+                        ...(selected.part ? { seasons: [selected.part.season], episode: selected.part.episode || 0 } : {}),
                         kind: selected.kind,
                         tmdbId: selected.tmdbId,
                         imdbId: selected.imdbId,
@@ -751,7 +829,7 @@ export function DiscoverView({ query, user }) {
                         posterUrl: selected.posterUrl,
                         overview: selected.overview,
                       })}>
-                        <${Icon} name="plus" size=${16} /> ${busyKey === selectedKey ? "Requesting…" : !availability ? "Request without waiting" :
+                        <${Icon} name="plus" size=${16} /> ${busyKey === selectedKey ? "Requesting…" : selected.kind === "tv" ? (selected.part ? `Request ${tvLabel(selected.part)}` : "Choose a release") : !availability ? "Send request" :
                           ["filtered", "missing"].includes(availability.state) ? "Request for later" :
                           availability.state === "available" ? "Request title" : "Request anyway"}
                       </button>`}

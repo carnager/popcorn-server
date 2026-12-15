@@ -98,6 +98,8 @@ func (s apiSchemas) response(op v1Operation) obj {
 		model = externalRatings{}
 	case "/items/{id}/streams":
 		model = []media.MediaStream{}
+	case "/playback/active":
+		model = []activePlayback{}
 	case "/items/{id}/progress":
 		model = media.PlaybackProgress{}
 	case "/scan":

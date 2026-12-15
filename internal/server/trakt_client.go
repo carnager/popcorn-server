@@ -54,6 +54,8 @@ func (a *App) traktExchangeDeviceCode(ctx context.Context, code string) (traktTo
 }
 
 func (a *App) traktAccountForRequest(ctx context.Context, userID int64) (media.TraktAccount, error) {
+	a.traktRefreshMu.Lock()
+	defer a.traktRefreshMu.Unlock()
 	account, err := a.store.TraktAccount(ctx, userID)
 	if err != nil {
 		return media.TraktAccount{}, err
@@ -517,4 +519,15 @@ var traktHTTPClient = &http.Client{Timeout: 30 * time.Second}
 func (a *App) traktConfigured() bool {
 	cfg := a.config()
 	return strings.TrimSpace(cfg.TraktClientID) != ""
+}
+
+// CaramelTrakt resolves a live account through the same refresh path as the
+// native clients. Only popcornd owns or rotates the refresh token.
+func (a *App) CaramelTrakt(ctx context.Context, userID int64) (access, clientID, base string, err error) {
+	account, err := a.traktAccountForRequest(ctx, userID)
+	if err != nil {
+		return "", "", "", err
+	}
+	cfg := a.config()
+	return account.AccessToken, cfg.TraktClientID, strings.TrimRight(cfg.TraktAPIURL, "/"), nil
 }

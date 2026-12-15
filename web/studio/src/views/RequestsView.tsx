@@ -804,7 +804,7 @@ export function RequestsView({
                           </span>
                           {(req.seasons?.length || 0) > 0 && (
                             <span className="text-[11.5px] text-ink-3 font-mono">
-                              S{req.seasons!.join(", S")}
+                              S{req.seasons!.join(", S")}{req.episode ? `E${req.episode}` : ""}
                             </span>
                           )}
                           <span className="text-[11.5px] text-ink-3">

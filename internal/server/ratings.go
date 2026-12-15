@@ -464,7 +464,7 @@ func nullableInt(v int) any {
 }
 
 // Discover titles have no local item ID. Resolve the provider identity on
-// demand and reuse the same IMDb cache as Trakt recommendations.
+// demand and use the same IMDb ratings export as library imports.
 func (a *App) discoverRatings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.requireUser(w, r); !ok {
 		return
@@ -518,16 +518,21 @@ func (a *App) discoverRatings(w http.ResponseWriter, r *http.Request) {
 			out.IMDbRating = score.Rating
 			out.RottenTomatoesRating = score.RottenTomatoes
 			out.MetacriticRating = score.Metacritic
-		} else if out.OMDbConfigured {
-			a.fillRatingsFromOMDb(ctx, out.IMDbID, &out)
-			if out.IMDbRating > 0 || out.RottenTomatoesRating > 0 || out.MetacriticRating > 0 {
-				_ = a.store.SaveIMDbRating(ctx, media.IMDbRating{IMDbID: out.IMDbID, Rating: out.IMDbRating, RottenTomatoes: out.RottenTomatoesRating, Metacritic: out.MetacriticRating})
-			}
+		}
+	}
+	if a.organizer != nil && out.IMDbID != "" {
+		if score, _ := a.organizer.IMDbScore(ctx, out.IMDbID); score > 0 {
+			out.IMDbRating = score
+			out.Source = appendSource(out.Source, "imdb")
 		}
 	}
 	if ctx.Err() == nil {
 		data, _ := json.Marshal(out)
-		a.storeCachedResponse(key, data, 6*time.Hour)
+		ttl := 6 * time.Hour
+		if out.IMDbID != "" && out.IMDbRating == 0 {
+			ttl = time.Minute
+		}
+		a.storeCachedResponse(key, data, ttl)
 	}
 	writeJSON(w, 200, out)
 }

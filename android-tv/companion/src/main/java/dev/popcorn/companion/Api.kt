@@ -1,5 +1,7 @@
 package dev.popcorn.companion
 
+import dev.popcorn.api.TvTarget
+
 import dev.popcorn.api.Requests
 
 import android.content.Context
@@ -213,10 +215,14 @@ class Api(private val session: Session) {
         outFile
     }
 
-    // Discover reads Trakt through popcornd: the phone never talks to Trakt
-    // and never holds a token.
-    suspend fun traktLive(path: String): TraktList = withContext(Dispatchers.IO) {
-        val o = request("/api/trakt/live/$path")
+    // The guide uses the same Popcorn session as the library.
+    private val caramel = dev.popcorn.api.Caramel(session.server, session.token)
+
+    suspend fun caramelTitles(chip: DiscoverChip, kind: String, upcoming: String, refresh: Boolean): TraktList = withContext(Dispatchers.IO) {
+        val o = if (chip == DiscoverChip.Upcoming) {
+            val path = if (upcoming == "recs") "upcoming-recommendations?" else "upcoming?days=21&"
+            request("/api/trakt/live/" + if (refresh) path + "refresh=1" else path.dropLast(1))
+        } else JSONObject().put("entries", caramel.feed(requireNotNull(chip.shelf), kind == "shows"))
         val arr = o.optJSONArray("entries") ?: JSONArray()
         val entries = (0 until arr.length()).map { index ->
             val row = arr.getJSONObject(index)
@@ -243,6 +249,11 @@ class Api(private val session: Session) {
                 item = row.optJSONObject("item")?.let(::jsonToItem),
                 reason = row.optString("reason"),
                 source = row.optString("source"),
+                playId = row.optLong("playId"),
+                libraryId = row.optString("libraryId"),
+                libraryTitle = row.optString("libraryTitle"),
+                libraryItemId = row.optLong("libraryItemId"),
+                saved = row.optBoolean("saved"),
                 requestStatus = row.optString("requestStatus"),
                 requestId = row.optLong("requestId"),
             )
@@ -264,10 +275,23 @@ class Api(private val session: Session) {
         parseRequestHits(requestArray(Requests.recent))
     }
 
-    suspend fun availability(kind: String, id: Int): ReleaseAvailability = withContext(Dispatchers.IO) {
-        val body = Requests.identity(kind, id)
+    suspend fun monitoring(id: Int): Boolean = withContext(Dispatchers.IO) {
+        val rows = requestArray(Requests.monitored)
+        (0 until rows.length()).any { i ->
+            val row = rows.getJSONObject(i)
+            row.optInt("tmdbId") == id && row.optBoolean("enabled")
+        }
+    }
+
+    suspend fun setMonitoring(id: Int, title: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("tmdbId", id).put("title", title).put("enabled", enabled)
+        request(Requests.monitored, "POST", body.toString()).getBoolean("enabled")
+    }
+
+    suspend fun availability(kind: String, id: Int, target: TvTarget? = null): ReleaseAvailability = withContext(Dispatchers.IO) {
+        val body = Requests.availabilityBody(kind, id, target)
         val result = request(Requests.availability, "POST", body.toString())
-        ReleaseAvailability(result.getString("state"), result.getString("message"), result.optBoolean("autoApprove"))
+        ReleaseAvailability(result.getString("state"), result.getString("message"), result.optBoolean("autoApprove"), TvTarget.options(result))
     }
 
     private fun parseRequestHits(arr: JSONArray): List<RequestSearchHit> {
@@ -305,8 +329,9 @@ class Api(private val session: Session) {
         imdbId: String = "",
         seasons: List<Int> = emptyList(),
         note: String = "",
+        episode: Int? = null,
     ): MediaRequest = withContext(Dispatchers.IO) {
-        val body = Requests.body(kind, tmdbId, title, year, releaseDate, posterUrl, overview, imdbId, seasons, note)
+        val body = Requests.body(kind, tmdbId, title, year, releaseDate, posterUrl, overview, imdbId, seasons, note, episode)
         jsonToMediaRequest(request(Requests.queue, "POST", body.toString()))
     }
 
@@ -339,6 +364,7 @@ class Api(private val session: Session) {
             posterUrl = o.optString("posterUrl"),
             overview = o.optString("overview"),
             seasons = seasons,
+            episode = o.optInt("episode"),
             status = o.optString("status"),
             progress = o.optDouble("progress", 0.0),
             statusMessage = o.optString("statusMessage"),
@@ -348,25 +374,13 @@ class Api(private val session: Session) {
         )
     }
 
-    suspend fun traktWatchlistAdd(entry: TraktEntry) = withContext(Dispatchers.IO) {
-        request("/api/trakt/live/watchlist", "POST", traktActionBody(entry))
+    suspend fun saveCaramel(entry: TraktEntry, wanted: Boolean) = withContext(Dispatchers.IO) {
+        caramel.save(entry.requestKind, entry.tmdbId, entry.displayTitle, entry.year, entry.posterUrl, wanted)
     }
 
-    suspend fun traktWatchlistRemove(entry: TraktEntry) = withContext(Dispatchers.IO) {
-        requestText("/api/trakt/live/watchlist", "DELETE", traktActionBody(entry))
+    suspend fun hideCaramel(entry: TraktEntry) = withContext(Dispatchers.IO) {
+        caramel.hide(entry.requestKind, entry.tmdbId, entry.displayTitle)
     }
-
-    suspend fun traktHide(entry: TraktEntry) = withContext(Dispatchers.IO) {
-        request("/api/trakt/live/hide", "POST", traktActionBody(entry))
-    }
-
-    private fun traktActionBody(entry: TraktEntry): String = JSONObject()
-        .put("kind", if (entry.kind == "movie") "movie" else "show")
-        .put("imdbId", entry.imdbId)
-        .put("tmdbId", entry.tmdbId)
-        .put("title", entry.displayTitle)
-        .put("year", entry.year)
-        .toString()
 
     suspend fun libraries(): List<Library> = withContext(Dispatchers.IO) {
         val arr = requestArray("/api/v1/libraries")

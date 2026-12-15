@@ -345,7 +345,7 @@ fun SideNavigation(
                 val icon = if (library.type == "tv") Icons.Filled.LiveTv else Icons.Filled.Movie
                 SideNavigationItem(icon = icon, label = library.name, selected = selected == library.id, onRight = onExit, onClick = { onLibrary(library) })
             }
-            SideNavigationItem(icon = Icons.Filled.Explore, label = "Discover", selected = selected == "discover", onRight = onExit, onClick = onDiscover)
+            SideNavigationItem(icon = Icons.Filled.Explore, label = "Caramel", selected = selected == "discover", onRight = onExit, onClick = onDiscover)
             SideNavigationItem(icon = Icons.Filled.Bookmark, label = "Watchlist", selected = selected == "watchlist", onRight = onExit, onClick = onWatchlist)
             SideNavigationItem(icon = Icons.Filled.History, label = "History", selected = selected == "history", onRight = onExit, onClick = onHistory)
             SideNavigationItem(icon = Icons.Filled.Search, label = "Search", selected = selected == "search", onRight = onExit, onClick = onSearch)

@@ -597,7 +597,7 @@ func (s *Service) saveArtwork(ctx context.Context, dir, name, path string, warni
 
 func (s *Service) writeMovieExtras(ctx context.Context, m tmdbMovie, f stagedFile, staging, folder string) ([]string, error) {
 	var warnings []string
-	nfo, err := movieNFO(m, filepath.Base(f.plan.Source), s.nfoCertCountries()...)
+	nfo, err := s.movieNFO(ctx, m, filepath.Base(f.plan.Source), s.nfoCertCountries()...)
 	if err != nil {
 		return nil, err
 	}
@@ -636,7 +636,7 @@ func (s *Service) writeShowExtras(ctx context.Context, m tmdbShow, seasons map[i
 				warnings = append(warnings, fmt.Sprintf("TMDb has no details for S%02dE%02d", f.plan.Season, n))
 				ep = tmdbEpisode{Name: fmt.Sprintf("Episode %d", n)}
 			}
-			docs = append(docs, episodeDoc(showName, ep, f.plan.Season, n, s.episodeExternal(ctx, m.ID, f.plan.Season, n), filepath.Base(f.plan.Source)))
+			docs = append(docs, s.episodeDoc(ctx, showName, ep, f.plan.Season, n, s.episodeExternal(ctx, m.ID, f.plan.Season, n), filepath.Base(f.plan.Source)))
 		}
 		nfo, err := renderNFO(docs...)
 		if err != nil {
@@ -663,7 +663,7 @@ func (s *Service) writeShowExtras(ctx context.Context, m tmdbShow, seasons map[i
 	}
 	// A new show gets its own NFO and artwork; an existing one is left alone.
 	dir := filepath.Join(staging, plan.Folder)
-	nfo, err := showNFO(m, s.nfoCertCountries()...)
+	nfo, err := s.showNFO(ctx, m, s.nfoCertCountries()...)
 	if err != nil {
 		return warnings, err
 	}

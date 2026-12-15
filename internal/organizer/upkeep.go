@@ -1828,7 +1828,7 @@ func (s *Service) stageMovieArt(ctx context.Context, dir string, id int, t *upke
 			return err
 		}
 		if m.NFO > 0 {
-			nfo, err := movieNFO(full, filepath.Base(t.item.Path), s.nfoCertCountries()...)
+			nfo, err := s.movieNFO(ctx, full, filepath.Base(t.item.Path), s.nfoCertCountries()...)
 			if err != nil {
 				return err
 			}
@@ -1903,7 +1903,7 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 		}
 	}
 	if m.NFO > 0 && t.missingShowNFO {
-		nfo, err := showNFO(full, s.nfoCertCountries()...)
+		nfo, err := s.showNFO(ctx, full, s.nfoCertCountries()...)
 		if err != nil {
 			return err
 		}
@@ -2033,7 +2033,7 @@ func (s *Service) stageShowArt(ctx context.Context, dir string, id int, t *upkee
 				} else {
 					ext = s.episodeExternal(ctx, id, ep.season, n)
 				}
-				docs = append(docs, episodeDoc(showName, meta, ep.season, n, ext, filepath.Base(ep.video)))
+				docs = append(docs, s.episodeDoc(ctx, showName, meta, ep.season, n, ext, filepath.Base(ep.video)))
 			}
 			nfo, err := renderNFO(docs...)
 			if err != nil {

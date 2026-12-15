@@ -78,7 +78,7 @@ func (a *App) acquisitionRecent(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			_, err = tx.ExecContext(ctx, `INSERT INTO recent_releases(kind,tmdb_id,language,added) VALUES(?,?,?,?)
-    ON CONFLICT(kind,tmdb_id,language) DO UPDATE SET added=excluded.added WHERE excluded.added>recent_releases.added`, t.Kind, t.TMDbID, lang, t.Added)
+    ON CONFLICT(kind,tmdb_id,language) DO UPDATE SET added=excluded.added,checked_at=0,available=0 WHERE excluded.added>recent_releases.added`, t.Kind, t.TMDbID, lang, t.Added)
 		}
 		if err != nil {
 			break
@@ -188,7 +188,17 @@ func (a *App) recentTitles(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, hits)
 		return
 	}
-	rows, err := a.store.DB().QueryContext(ctx, `SELECT metadata FROM recent_releases WHERE language=? AND added>=? AND metadata NOT IN ('','null') ORDER BY added DESC,kind,tmdb_id`, recentLanguage(user.MetadataLanguage), time.Now().Add(-recentLifetime).Unix())
+	// Tracker uploads are shared across languages. A miss for one localized
+	// search must not hide an upload found under another title.
+	rows, err := a.store.DB().QueryContext(ctx, `
+		SELECT r.metadata FROM recent_releases r
+		WHERE r.language=? AND r.added>=? AND r.metadata NOT IN ('','null')
+		  AND EXISTS (
+		    SELECT 1 FROM recent_releases variant
+		    WHERE variant.kind=r.kind AND variant.tmdb_id=r.tmdb_id AND variant.added=r.added
+		      AND (variant.checked_at=0 OR variant.available=1)
+		  )
+		ORDER BY r.added DESC,r.kind,r.tmdb_id`, recentLanguage(user.MetadataLanguage), time.Now().Add(-recentLifetime).Unix())
 	if err != nil {
 		http.Error(w, "cannot read recent releases", 500)
 		return

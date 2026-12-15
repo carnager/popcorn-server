@@ -1,8 +1,6 @@
 package organizer
 
 import (
-	"bufio"
-	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/xml"
@@ -43,37 +41,6 @@ func downloadIMDbRatings(ctx context.Context) (io.ReadCloser, error) {
 		return nil, fmt.Errorf("IMDb: HTTP %d", resp.StatusCode)
 	}
 	return resp.Body, nil
-}
-
-// parseIMDbRatings keeps only the ids the library uses.
-func parseIMDbRatings(r io.Reader, wanted map[string]bool) (map[string]ratingValue, error) {
-	gz, err := gzip.NewReader(r)
-	if err != nil {
-		return nil, fmt.Errorf("IMDb file: %w", err)
-	}
-	defer gz.Close()
-	out := make(map[string]ratingValue, len(wanted))
-	sc := bufio.NewScanner(gz)
-	lines := 0
-	for sc.Scan() {
-		lines++
-		f := strings.Split(sc.Text(), "\t")
-		if len(f) != 3 || !wanted[f[0]] {
-			continue
-		}
-		v, err1 := strconv.ParseFloat(f[1], 64)
-		n, err2 := strconv.Atoi(f[2])
-		if err1 == nil && err2 == nil {
-			out[f[0]] = ratingValue{v, n}
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("IMDb file: %w", err)
-	}
-	if lines < 2 {
-		return nil, fmt.Errorf("IMDb file is empty")
-	}
-	return out, nil
 }
 
 var (
@@ -221,64 +188,9 @@ func (s *Service) runRatings(ctx context.Context, dry bool) {
 		runErr = err
 		return
 	}
-	wanted := map[string]bool{}
-	for i, t := range titles {
-		if ctx.Err() != nil {
-			return
-		}
-		s.bump(func(k *UpkeepTask) { k.Done = i; k.Total = len(titles); k.Current = t.Title })
-		if t.imdb != "" {
-			wanted[t.imdb] = true
-		}
-		// Load the series identity before provider lookup. Never confuse it
-		// with a representative episode's own external IDs.
-		_, _, raw, err := s.maintenanceInput(ctx, t, nil)
-		if err == nil {
-			if id := docIMDb(raw); id != "" {
-				wanted[id] = true
-			}
-		}
-	}
-	// A single projection covers all episode IDs, including secondary
-	// documents in multi-episode files, without decoding Studio details.
-	rows, err := s.db.QueryContext(ctx, `SELECT i.imdb_id,CASE WHEN i.imdb_id IS NULL OR i.imdb_id='' OR m.xml LIKE '%</episodedetails>%<episodedetails%' THEN m.xml END
- FROM media_items i LEFT JOIN studio_metadata m ON m.title_id='e:'||i.id WHERE i.kind='episode'`)
-	if err != nil {
-		runErr = err
-		return
-	}
-	for rows.Next() {
-		var id, raw sql.NullString
-		if err := rows.Scan(&id, &raw); err != nil {
-			rows.Close()
-			runErr = err
-			return
-		}
-		if id.String != "" {
-			wanted[id.String] = true
-		}
-		for _, m := range reIMDbID.FindAllStringSubmatch(raw.String, -1) {
-			for _, v := range m[1:] {
-				if v != "" {
-					wanted[v] = true
-				}
-			}
-		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		runErr = err
-		return
-	}
-	s.bump(func(t *UpkeepTask) { t.Stage = "Downloading IMDb ratings" })
-	body, err := s.fetchIMDb(ctx)
-	if err != nil {
-		runErr = fmt.Errorf("IMDb ratings: %w", err)
-		return
-	}
-	imdb, err := parseIMDbRatings(body, wanted)
-	body.Close()
-	if err != nil {
+	s.bump(func(t *UpkeepTask) { t.Stage = "Loading IMDb ratings" })
+	imdb, err := s.loadIMDb(ctx)
+	if err != nil && imdb == nil {
 		runErr = err
 		return
 	}
@@ -351,13 +263,12 @@ func (s *Service) freshSeason(ctx context.Context, show, season int) map[int]rat
 	return out
 }
 
-func (s *Service) ratingsForTitle(ctx context.Context, t *upkeepTitle, imdb map[string]ratingValue, dry bool) (changed, same, failed int) {
+func (s *Service) ratingsForTitle(ctx context.Context, t *upkeepTitle, imdb imdbIndex, dry bool) (changed, same, failed int) {
+	// Resolve the series identity before looking up its season ratings.
+	_, _, _, _ = s.maintenanceInput(ctx, t, nil)
 	id, _ := s.resolveTMDb(ctx, t)
 	imdbOf := func(doc string) *ratingValue {
-		if v, ok := imdb[docIMDb(doc)]; ok {
-			return &v
-		}
-		return nil
+		return imdb.lookup(docIMDb(doc))
 	}
 	update := func(ep *episodeRef, tmdbOf func(doc string) *ratingValue) {
 		if ctx.Err() != nil {

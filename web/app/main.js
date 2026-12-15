@@ -1,6 +1,6 @@
 // Cinnamon web client. Entry point: routes, login, app shell.
 import { html, render, useState, useEffect } from "./lib/html.js";
-import { api, setToken, getToken, onUnauthorized } from "./lib/api.js";
+import { api, setToken, onUnauthorized } from "./lib/api.js";
 import { useResource, fetchNow, peek, prefetch, clearAll } from "./lib/cache.js";
 import { R } from "./lib/resources.js";
 import { setRoutes, match, useLocation } from "./lib/router.js";
@@ -125,7 +125,7 @@ function Login({ onDone }) {
 }
 
 function App() {
-  const [phase, setPhase] = useState(getToken() ? "checking" : "login");
+  const [phase, setPhase] = useState("checking");
   const { data: user } = useResource(phase === "ready" ? R.me() : null);
 
   const start = async () => {
@@ -145,13 +145,22 @@ function App() {
   };
 
   useEffect(() => {
+    // Caramel can start a cookie-only session on this origin.
     if (phase === "checking") start();
-    return onUnauthorized(() => {
+    const refresh = (event) => {
+      if (event.key === "caramel-profile-change") location.reload();
+    };
+    addEventListener("storage", refresh);
+    const unsubscribe = onUnauthorized(() => {
       setToken("");
       clearAll();
       stopScanPolling();
       setPhase("login");
     });
+    return () => {
+      unsubscribe();
+      removeEventListener("storage", refresh);
+    };
   }, []);
 
   useEffect(() => {

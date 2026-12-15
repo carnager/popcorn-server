@@ -1,5 +1,7 @@
 package dev.popcorn.tv
 
+import dev.popcorn.api.TvTarget
+import dev.popcorn.api.Requests
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -10,6 +12,16 @@ import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
 
 class DiscoverTest {
+    @Test
+    fun recentSectionsKeepEachKindsOrderAndOriginalFocusPositions() {
+        val movie = discoverTitle(JSONObject("""{"kind":"movie","tmdbId":1,"imdbRating":8.2}"""))
+        val show = discoverTitle(JSONObject("""{"kind":"tv","tmdbId":1}"""))
+        assertEquals(8.2, movie.imdbRating, 0.001)
+        assertEquals(listOf(BrowseKind.Movies to listOf(1), BrowseKind.Shows to listOf(0, 2)),
+            recentSections(listOf(show, movie, show.copy(tmdbId = 2))))
+        assertEquals(listOf(BrowseKind.Shows to listOf(0)), recentSections(listOf(show)))
+    }
+
     @Test
     fun firstRequestUsesV1AndCheckingDoesNotSubmit() = runBlocking {
         val calls = LinkedBlockingQueue<Triple<String, String, String>>()
@@ -36,8 +48,13 @@ class DiscoverTest {
                         "GET /api/v1/requests/ratings?kind=tv&tmdbId=123" -> """{"imdbRating":8.1}"""
                         "POST /api/v1/requests/availability" -> """{"state":"missing","message":"No matches","autoApprove":false}"""
                         "POST /api/requests" -> JSONObject(show).put("status", "pending").toString()
-                        "GET /api/trakt/live/watchlist?refresh=1" ->
-                            """{"entries":[{"kind":"movie","tmdbId":1},{"kind":"show","tmdbId":2,"inLibrary":true},{"kind":"show","tmdbId":3}]}"""
+                        "GET /caramel/api/v1/catalog" -> """{"preferences":{"language":"de-DE"}}"""
+                        "GET /caramel/api/v1/wishlist" -> """["movie/1","tv/3"]"""
+                        "GET /caramel/api/v1/tmdb/saved" -> """{"tv/3":{"name":"Saved show","poster":"/saved.jpg"}}"""
+                        "GET /caramel/api/v1/tmdb/browse?kind=movie&list=trending&language=de-DE" ->
+                            """{"results":[{"id":42,"title":"Film","poster_path":"/film.jpg","release_date":"2026-03-03"}]}"""
+                        "GET /caramel/api/v1/history" ->
+                            """{"plays":[{"id":6,"target":"tv/3/1/5","name":"Show","watched":"2026-12-01T10:00:00Z"}],"ratings":{}}"""
                         "GET /api/requests?mine=1" -> """[{"kind":"movie","id":9,"status":"pending"}]"""
                         else -> "{}"
                     }.toByteArray()
@@ -67,6 +84,15 @@ class DiscoverTest {
             assertEquals("original language", body.getString("note"))
             val wanted = api.discover(DiscoverTab.Wanted, "", alternate = true, refresh = true)
             assertEquals(3, wanted.single().tmdbId)
+            assertTrue(wanted.single().saved)
+            val trending = api.discover(DiscoverTab.Trending, "", false).single()
+            assertEquals(42, trending.tmdbId)
+            api.discoverAction(trending, DiscoverAction.Add)
+            assertEquals("PUT /caramel/api/v1/wishlist/movie/42", calls.last().first)
+            assertEquals("/film.jpg", JSONObject(calls.last().third).getString("poster"))
+            val play = api.discover(DiscoverTab.History, "", true).single()
+            assertEquals("S1 E5 · 2026-12-01", play.reason)
+            assertTrue(calls.all { it.second == "Bearer test-token" })
             val mine = api.discover(DiscoverTab.Requests, "", alternate = true)
             assertEquals(9L, mine.single().requestId)
         } finally {
@@ -94,11 +120,25 @@ class DiscoverTest {
     }
 
     @Test
-    fun seasonInputDoesNotSilentlyExpandToAll() {
-        assertEquals(emptyList<Int>(), parseSeasons(""))
-        assertEquals(listOf(1, 3), parseSeasons("S3, 1; s3"))
-        assertNull(parseSeasons("1, oops"))
-        assertNull(parseSeasons(","))
-        assertNull(parseSeasons("0"))
+    fun tvPickerTargetsOnePackOrEpisode() {
+        val guide = Requests.availabilityBody("tv", 88)
+        assertFalse(guide.has("season"))
+        assertFalse(guide.has("episode"))
+        assertEquals(0, Requests.availabilityBody("tv", 88, TvTarget(2)).getInt("episode"))
+        val check = Requests.availabilityBody("tv", 88, TvTarget(2, 3))
+        assertEquals(2, check.getInt("season"))
+        assertEquals(3, check.getInt("episode"))
+        val options = TvTarget.options(JSONObject("""{"tvOptions":[{"season":2,"episode":3,"resolution":"1080p"},{"season":1},{"season":2,"episode":1,"inLibrary":true}]}"""))
+        assertEquals(listOf("Season 1 pack", "S02E01", "S02E03"), options.map { it.label })
+        assertTrue(options[1].owned)
+        assertEquals("1080p", options[2].resolution)
+        val show = discoverTitle(JSONObject("""{"kind":"tv","tmdbId":123}"""))
+        val episode = show.requestBody(listOf(2), "", 3)
+        assertEquals(3, episode.getInt("episode"))
+        assertEquals("[2]", episode.getJSONArray("seasons").toString())
+        assertEquals(0, show.requestBody(listOf(1), "", 0).getInt("episode"))
+        assertEquals(TvTarget(2, 3), TvTarget.parse("s02e03"))
+        assertEquals(TvTarget(2), TvTarget.parse("2"))
+        listOf("", "S00", "1, 2", "S02E00", "oops").forEach { assertNull(TvTarget.parse(it)) }
     }
 }

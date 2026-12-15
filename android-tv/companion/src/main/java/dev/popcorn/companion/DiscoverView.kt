@@ -1,5 +1,7 @@
 package dev.popcorn.companion
 
+import dev.popcorn.api.TvTarget
+
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.imePadding
@@ -61,13 +63,13 @@ import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 
-// ── Discover & Requests ──
+// ── Caramel & Requests ──
 //
 // One mobile-first surface for everything outside the library:
 // - Request: live TMDb search to request movies or TV shows (with optional season selection)
 // - Requests: live request queue with progress bars, cancel, and admin approve/decline
 // - Upcoming: personalized upcoming movies & shows + airing soon episodes
-// - For you / Watchlist: Trakt-backed suggestions with one-tap Request + Watchlist
+// - Trending, For you, Saved and History use the shared Caramel profile.
 
 @Composable
 fun DiscoverPage(
@@ -87,6 +89,7 @@ fun DiscoverPage(
     onWant: (TraktEntry) -> Unit,
     onHide: (TraktEntry) -> Unit,
     onArrived: (PopItem) -> Unit,
+    onLibrary: (TraktEntry) -> Unit,
     // Request search
     requestQuery: String,
     onRequestQuery: (String) -> Unit,
@@ -109,6 +112,7 @@ fun DiscoverPage(
         overview: String,
         imdbId: String,
         seasons: List<Int>,
+        episode: Int?,
         note: String,
     ) -> Unit,
     onCancelRequest: (MediaRequest) -> Unit,
@@ -159,7 +163,7 @@ fun DiscoverPage(
             }
             Box(Modifier.padding(end = 16.dp)) {
                 androidx.compose.material3.IconButton(onClick = { recentVersion++; onRefresh() }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Discover", tint = Muted)
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Caramel", tint = Muted)
                 }
             }
         }
@@ -181,7 +185,7 @@ fun DiscoverPage(
                     onRequests = { onChip(DiscoverChip.Requests) },
                     onRefresh = { recentVersion++ },
                     onForYou = { onChip(DiscoverChip.ForYou) },
-                    onOpenHit = { hit ->
+                    onOpenHit = { hit, checkRequested ->
                         if (hit.inLibrary && hit.libraryItemId > 0) {
                             onOpenLibraryItemId(hit.libraryItemId)
                         } else {
@@ -196,6 +200,7 @@ fun DiscoverPage(
                                 librarySeasons = hit.librarySeasons,
                                 status = hit.requestStatus,
                                 rating = hit.rating,
+                                checkRequested = checkRequested,
                             )
                         }
                     },
@@ -258,11 +263,11 @@ fun DiscoverPage(
                             val liveReq = requestByMediaKey[entry.mediaRequestKey]
                             val effectiveStatus = liveReq?.displayStage ?: entry.requestStatus
                             val effectiveProgress = liveReq?.progress ?: 0.0
-                            val canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode"
+                            val canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode" && (!entry.inLibrary || entry.requestKind == "tv")
                             DiscoverRow(
                                 session = session,
                                 entry = entry,
-                                wanted = wantedKeys.contains(entry.key),
+                                wanted = wantedKeys.contains(entry.mediaRequestKey),
                                 showHide = chip == DiscoverChip.ForYou,
                                 canRequest = canRequest,
                                 requestStatus = effectiveStatus,
@@ -270,12 +275,13 @@ fun DiscoverPage(
                                 submitting = submittingKeys.contains(entry.mediaRequestKey),
                                 onRequest = {
                                     requestDialogTarget = RequestDraft(entry.requestKind, entry.tmdbId, entry.displayTitle,
-                                        entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus, rating = entry.rating, imdbRating = entry.imdbRating, rottenTomatoes = entry.rottenTomatoes)
+                                        entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus, rating = entry.rating, imdbRating = entry.imdbRating, rottenTomatoes = entry.rottenTomatoes, checkRequested = true)
                                 },
                                 onWant = { onWant(entry) },
                                 onHide = { onHide(entry) },
                                 onOpen = { openedEntry = it },
                                 onArrived = onArrived,
+                                onLibrary = { onLibrary(entry) },
                             )
                         }
                     }
@@ -290,13 +296,14 @@ fun DiscoverPage(
         DiscoverSheet(
             session = session,
             entry = entry,
-            wanted = wantedKeys.contains(entry.key),
-            canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode",
+            wanted = wantedKeys.contains(entry.mediaRequestKey),
+            canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode" && (!entry.inLibrary || entry.requestKind == "tv"),
             requestStatus = effectiveStatus,
+            onLibrary = { openedEntry = null; onLibrary(entry) },
             onRequest = {
                 openedEntry = null
                 requestDialogTarget = RequestDraft(entry.requestKind, entry.tmdbId, entry.displayTitle,
-                    entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus, rating = entry.rating, imdbRating = entry.imdbRating, rottenTomatoes = entry.rottenTomatoes)
+                    entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus, rating = entry.rating, imdbRating = entry.imdbRating, rottenTomatoes = entry.rottenTomatoes, checkRequested = true)
             },
             onWant = {
                 onWant(entry)
@@ -316,7 +323,7 @@ fun DiscoverPage(
             session = session,
             draft = draft,
             existingRequest = existingReq,
-            onSubmit = { seasons, note ->
+            onSubmit = { part, note ->
                 onRequestTitle(
                     draft.kind,
                     draft.tmdbId,
@@ -325,7 +332,8 @@ fun DiscoverPage(
                     draft.posterUrl,
                     draft.overview,
                     draft.imdbId,
-                    seasons,
+                    listOfNotNull(part?.season),
+                    part?.episode,
                     note,
                 )
                 requestDialogTarget = null
@@ -348,6 +356,7 @@ private data class RequestDraft(
     val rating: Double = 0.0,
     val imdbRating: Double = 0.0,
     val rottenTomatoes: Int = 0,
+    val checkRequested: Boolean = false,
 )
 
 @Composable
@@ -481,7 +490,7 @@ private fun RequestSearchContent(
     onRequests: () -> Unit,
     onRefresh: () -> Unit,
     onForYou: () -> Unit,
-    onOpenHit: (RequestSearchHit) -> Unit,
+    onOpenHit: (RequestSearchHit, Boolean) -> Unit,
 ) {
     var recent by remember(session) { mutableStateOf<List<RequestSearchHit>>(emptyList()) }
     var loadingRecent by remember { mutableStateOf(true) }
@@ -520,7 +529,7 @@ private fun RequestSearchContent(
 
         when {
             query.isBlank() -> RecentBrowse(session, recent, kind, loadingRecent, recentFailed, requestByMediaKey,
-                onOpenHit, onRequests, onRefresh, onForYou)
+                { onOpenHit(it, false) }, onRequests, onRefresh, onForYou)
             query.trim().length < 2 -> DiscoverNotice("Keep typing", "Enter at least two characters to search.")
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
@@ -542,8 +551,8 @@ private fun RequestSearchContent(
                         status = status,
                         progress = progress,
                         submitting = isBusy,
-                        onRequest = { onOpenHit(hit) },
-                        onOpen = { onOpenHit(hit) },
+                        onRequest = { onOpenHit(hit, true) },
+                        onOpen = { onOpenHit(hit, false) },
                     )
                 }
             }
@@ -615,9 +624,9 @@ private fun RequestSearchRow(
                         "In Library"
                     }
                     StatusPill(libLabel, Teal)
-                    if (hit.kind == "tv" && status.isBlank()) {
+                    if (hit.kind == "tv" && status in setOf("", "available", "declined", "failed")) {
                         DiscoverAction(
-                            if (submitting) "Sending…" else "Season",
+                            if (submitting) "Sending…" else "Seasons & episodes",
                             Icons.Default.Add,
                             primary = false,
                             onClick = { if (!submitting) onRequest() },
@@ -739,7 +748,8 @@ private fun RequestCard(
             val metaParts = buildList {
                 add(if (req.kind == "tv") "TV" else "Movie")
                 if (req.year > 0) add(req.year.toString())
-                if (req.seasons.isNotEmpty()) add(formatSeasonsCompact(req.seasons))
+                if (req.episode > 0 && req.seasons.size == 1) add(TvTarget(req.seasons.first(), req.episode).label)
+                else if (req.seasons.isNotEmpty()) add(formatSeasonsCompact(req.seasons))
                 if (req.username.isNotBlank() && session.isAdmin) add("by ${req.username}")
             }
             Text(metaParts.joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -809,24 +819,30 @@ private fun RequestConfirmSheet(
     session: Session,
     draft: RequestDraft,
     existingRequest: MediaRequest?,
-    onSubmit: (seasons: List<Int>, note: String) -> Unit,
+    onSubmit: (part: TvTarget?, note: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var seasonsText by remember(draft) { mutableStateOf("") }
+    var target by remember(draft) { mutableStateOf<TvTarget?>(null) }
+    val tv = draft.kind == "tv"
     var noteText by remember(draft) { mutableStateOf("") }
 
-    val alreadyRequested = existingRequest?.isActive ?: (draft.status !in setOf("", "failed", "declined"))
-    var attempt by remember(draft) { mutableStateOf(0) }
-    var result by remember(draft) { mutableStateOf<ReleaseAvailability?>(null) }
-    LaunchedEffect(draft, attempt, alreadyRequested) {
-        if (alreadyRequested) return@LaunchedEffect
-        result = try {
-            Api(session).availability(draft.kind, draft.tmdbId)
+    val alreadyRequested = existingRequest?.isActive ?: (draft.status !in setOf("", "failed", "declined") && !(tv && draft.status == "available"))
+    var attempt by remember(draft) { mutableStateOf(if (tv || draft.checkRequested) 1 else 0) }
+    var guide by remember(draft) { mutableStateOf<ReleaseAvailability?>(null) }
+    var manualEntry by remember(draft) { mutableStateOf(false) }
+    val selection = target.takeUnless { manualEntry }
+    var result by remember(draft, selection, attempt) { mutableStateOf<ReleaseAvailability?>(null) }
+    LaunchedEffect(draft, attempt, alreadyRequested, selection) {
+        if (alreadyRequested || attempt == 0) return@LaunchedEffect
+        val next = if (tv && selection == null && guide?.state == "guide") guide else try {
+            Api(session).availability(draft.kind, draft.tmdbId, selection)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            ReleaseAvailability("unreachable", "Couldn’t check availability. You can still send a request.", null)
+            ReleaseAvailability("unreachable", "Couldn’t load availability. You can still send a request.", null)
         }
+        if (tv && selection == null) guide = next
+        result = next
     }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -878,48 +894,132 @@ private fun RequestConfirmSheet(
 
             if (!alreadyRequested) {
                 val check = result
-                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface2).padding(14.dp),
+                if (attempt == 0) {
+                    DiscoverAction(if (tv) "See seasons & episodes" else "Check availability", Icons.Default.Search, primary = true, onClick = { attempt++ })
+                } else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface2).padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     if (check == null) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent)
-                        Text("Checking availability…", color = TextColor, fontWeight = FontWeight.SemiBold)
+                        Text(if (tv && selection == null) "Loading seasons…" else "Checking availability…", color = TextColor, fontWeight = FontWeight.SemiBold)
                         Text("Nothing has been requested yet.", color = Muted, fontSize = 13.sp)
                     } else {
                         Text(check.message, color = if (check.state == "available") Teal else TextColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         check.autoApprove?.let { auto ->
                             Text(if (auto) "Requests are approved automatically." else "An admin will review your request.", color = Muted, fontSize = 13.sp)
                         }
-                        if (check.state == "unreachable" || check.state == "busy") {
+                        if (check.state in listOf("unreachable", "busy", "guide_error")) {
                             DiscoverAction("Retry check", Icons.Default.Refresh, onClick = { result = null; attempt++ })
                         }
                     }
                 }
-                val tokens = seasonsText.split(',', ' ', ';').filter { it.isNotBlank() }
-                val seasons = tokens.mapNotNull { it.removePrefix("S").removePrefix("s").toIntOrNull()?.takeIf { n -> n > 0 } }
-                val valid = seasons.size == tokens.size && (seasonsText.isBlank() || seasons.isNotEmpty())
-                if (draft.kind == "tv") {
-                    PopTextField(seasonsText, { seasonsText = it }, "Seasons · blank for all")
-                    Text(if (valid) "Enter season numbers, for example 1, 2, 4." else "Check the season numbers before sending.",
-                        color = if (valid) Muted else Accent, fontSize = 12.sp)
+                if (tv) {
+                    PhoneTvPicker(guide?.options.orEmpty(), target) { part, manual ->
+                        manualEntry = manual
+                        target = part
+                    }
                 }
                 PopTextField(noteText, { noteText = it }, "Note (optional)")
-                val label = when (check?.state) {
-                    null -> "Request without waiting"
+                val label = if (tv) target?.let { "Request ${it.label}" } ?: "Choose a season or episode" else when (check?.state) {
+                    null -> if (attempt == 0) "Send request" else "Request without waiting"
                     "missing", "filtered" -> "Request for later"
                     "available" -> "Send request"
                     else -> "Request anyway"
                 }
                 androidx.compose.material3.Button(
-                    onClick = { onSubmit(seasons.distinct().sorted(), noteText.trim()) },
-                    enabled = valid,
+                    onClick = { onSubmit(target, noteText.trim()) },
+                    enabled = !tv || (target != null && (manualEntry || check != null)),
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                 ) { Text(label, fontWeight = FontWeight.SemiBold) }
             } else {
                 Text("Already requested", color = Teal, fontWeight = FontWeight.SemiBold)
             }
+            if (tv && session.isAdmin) PhoneMonitor(session, draft)
             DiscoverAction("Close", Icons.Default.Close, onClick = onDismiss)
         }
+    }
+}
+
+@Composable
+private fun PhoneTvPicker(options: List<TvTarget>, target: TvTarget?, choose: (TvTarget?, Boolean) -> Unit) {
+    val groups = remember(options) { options.groupBy { it.season } }
+    var season by remember(groups.isEmpty()) { mutableStateOf(groups.keys.firstOrNull()) }
+    var manual by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf("") }
+    if (groups.isNotEmpty()) {
+        Text("Seasons and episodes", color = TextColor, fontWeight = FontWeight.SemiBold)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(groups.keys.toList(), key = { it }) { number ->
+                DiscoverPill("Season $number", number == season && !manual) {
+                    manual = false
+                    season = number
+                    choose(null, manual)
+                }
+            }
+        }
+        if (!manual) {
+            val choices = groups[season].orEmpty()
+            androidx.compose.runtime.key(season) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(choices) { option ->
+                        if (option.owned) StatusPill(option.description, Teal)
+                        else DiscoverAction(option.description, if (target?.label == option.label) Icons.Default.Check else Icons.Default.Add,
+                            primary = target?.label == option.label, onClick = { choose(option, false) })
+                    }
+                }
+            }
+        }
+    }
+    if (manual) {
+        PopTextField(input, { input = it; choose(TvTarget.parse(it), true) }, "Season or episode, e.g. 2 or S02E03")
+        Text("Wait for this exact pack or episode if it’s unavailable.", color = Muted, fontSize = 13.sp)
+    } else {
+        DiscoverAction("Enter a season or episode for later", Icons.Default.Add) {
+            manual = true
+            input = ""
+            choose(null, manual)
+        }
+    }
+}
+
+@Composable
+private fun PhoneMonitor(session: Session, draft: RequestDraft) {
+    val api = remember(session) { Api(session) }
+    var enabled by remember(draft) { mutableStateOf<Boolean?>(null) }
+    var confirm by remember(draft) { mutableStateOf(false) }
+    var saving by remember(draft) { mutableStateOf(false) }
+    var failed by remember(draft) { mutableStateOf(false) }
+    var retry by remember(draft) { mutableStateOf(0) }
+    LaunchedEffect(draft, retry, saving) {
+        failed = false
+        try {
+            enabled = if (saving) api.setMonitoring(draft.tmdbId, draft.title, enabled != true)
+                else api.monitoring(draft.tmdbId)
+            confirm = false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+            enabled = null
+        } finally {
+            saving = false
+        }
+    }
+    when {
+        failed -> DiscoverAction("Monitoring unavailable · Retry", Icons.Default.Refresh) { retry++ }
+        saving -> Text("Saving…", color = Muted)
+        enabled == null -> Unit
+        confirm -> {
+            Text(if (enabled == true) "Stop automatically downloading new episodes for everyone?"
+                else "Automatically download new episodes for everyone. With no episodes in the library, this includes uploads from the last 14 days.",
+                color = TextColor, fontSize = 14.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DiscoverAction("Cancel", Icons.Default.Close) { confirm = false }
+                DiscoverAction("Confirm", Icons.Default.Check, primary = true) { saving = true }
+            }
+        }
+        else -> DiscoverAction(if (enabled == true) "Monitoring · Stop" else "Monitor new episodes", Icons.Default.Bookmark,
+            primary = enabled == true, onClick = { confirm = true })
     }
 }
 
@@ -932,6 +1032,7 @@ private fun DiscoverSheet(
     wanted: Boolean,
     canRequest: Boolean,
     requestStatus: String,
+    onLibrary: () -> Unit,
     onRequest: () -> Unit,
     onWant: () -> Unit,
     onHide: () -> Unit,
@@ -988,6 +1089,7 @@ private fun DiscoverSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (entry.libraryId.isNotBlank()) DiscoverAction("Open in library", Icons.Default.PlayArrow, primary = true, onClick = onLibrary)
                 if (canRequest) {
                     if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
                         RequestStatusBadge(requestStatus, 0.0)
@@ -996,7 +1098,7 @@ private fun DiscoverSheet(
                     }
                 }
                 DiscoverAction(
-                    if (wanted) "On Watchlist" else "Watchlist",
+                    if (wanted) "Saved" else "Save",
                     if (wanted) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                     primary = false,
                     onClick = onWant,
@@ -1017,6 +1119,7 @@ private fun DiscoverRow(
     requestStatus: String,
     requestProgress: Double,
     submitting: Boolean,
+    onLibrary: () -> Unit,
     onRequest: () -> Unit,
     onWant: () -> Unit,
     onHide: () -> Unit,
@@ -1076,6 +1179,7 @@ private fun DiscoverRow(
                 if (arrived != null) {
                     DiscoverAction("Watch", Icons.Default.PlayArrow, primary = true) { onArrived(arrived) }
                 } else {
+                    if (entry.libraryId.isNotBlank()) DiscoverAction("Open in library", Icons.Default.PlayArrow, primary = true, onClick = onLibrary)
                     if (canRequest) {
                         if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
                             RequestStatusBadge(requestStatus, requestProgress)
@@ -1089,7 +1193,7 @@ private fun DiscoverRow(
                         }
                     }
                     DiscoverAction(
-                        if (wanted) "Saved" else "Watchlist",
+                        if (wanted) "Saved" else "Save",
                         if (wanted) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         primary = false,
                         onClick = onWant,
@@ -1190,16 +1294,20 @@ private fun DiscoverNotice(title: String, body: String) {
 }
 
 private fun emptyTitle(chip: DiscoverChip, upcomingTab: String): String = when (chip) {
+    DiscoverChip.Trending -> "No trending titles"
+    DiscoverChip.History -> "No plays yet"
     DiscoverChip.ForYou -> "No suggestions right now"
-    DiscoverChip.Wanted -> "Nothing on your watchlist"
+    DiscoverChip.Wanted -> "No saved titles yet"
     DiscoverChip.Upcoming -> if (upcomingTab == "recs") "No upcoming picks right now" else "Nothing airing soon"
     DiscoverChip.Search -> "Search TMDb"
     DiscoverChip.Requests -> "No requests"
 }
 
 private fun emptyBody(chip: DiscoverChip, upcomingTab: String): String = when (chip) {
-    DiscoverChip.ForYou -> "Suggestions are built from what you have watched, and skip anything already in the library."
-    DiscoverChip.Wanted -> "Titles on your Trakt watchlist that aren't in the library yet show up here."
+    DiscoverChip.Trending -> "Refresh to try again."
+    DiscoverChip.History -> "Your recent Caramel viewing history will appear here."
+    DiscoverChip.ForYou -> "Recommendations use your Caramel history, ratings, saved titles and genre preferences."
+    DiscoverChip.Wanted -> "Save titles in Caramel to find them here."
     DiscoverChip.Upcoming -> if (upcomingTab == "recs") {
         "Upcoming movies and shows tailored to your watch history and Trakt watchlist will appear here."
     } else {

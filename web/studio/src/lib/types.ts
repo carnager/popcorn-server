@@ -629,6 +629,7 @@ export interface MediaRequest {
   posterUrl?: string;
   overview?: string;
   seasons?: number[];
+  episode?: number;
   status: MediaRequestStatus;
   progress?: number;
   statusMessage?: string;

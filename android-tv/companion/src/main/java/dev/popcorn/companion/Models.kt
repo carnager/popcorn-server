@@ -1,5 +1,7 @@
 package dev.popcorn.companion
 
+import dev.popcorn.api.TvTarget
+
 import dev.popcorn.api.Requests
 
 data class Session(
@@ -288,8 +290,7 @@ data class StreamInfo(
     }
 }
 
-// A title as Trakt has it, with the one thing popcorn can add: whether it is on
-// the shelf. The Discover surface only ever shows entries where it is not.
+// Native Caramel cards and upcoming airings use the same presentation model.
 data class TraktEntry(
     val kind: String,
     val title: String,
@@ -313,6 +314,11 @@ data class TraktEntry(
     val item: PopItem?,
     val reason: String = "",
     val source: String = "",
+    val saved: Boolean = false,
+    val playId: Long = 0,
+    val libraryId: String = "",
+    val libraryTitle: String = "",
+    val libraryItemId: Long = 0,
     val requestStatus: String = "",
     val requestId: Long = 0,
 ) {
@@ -329,7 +335,7 @@ data class TraktEntry(
             else -> null
         }
     val key: String get() = listOfNotNull(
-        kind, imdbId.ifBlank { null }, tmdbId.takeIf { it > 0 }?.toString(),
+        playId.takeIf { it > 0 }?.toString(), kind, imdbId.ifBlank { null }, tmdbId.takeIf { it > 0 }?.toString(),
         displayTitle, season.takeIf { it > 0 }?.toString(), episode.takeIf { it > 0 }?.toString(),
     ).joinToString(":")
 }
@@ -352,6 +358,7 @@ data class MediaRequest(
     val posterUrl: String,
     val overview: String,
     val seasons: List<Int>,
+    val episode: Int = 0,
     val status: String,
     val progress: Double,
     val statusMessage: String,
@@ -389,12 +396,14 @@ data class RequestSearchHit(
     val mediaKey: String get() = "$kind:$tmdbId"
 }
 
-enum class DiscoverChip(val label: String) {
-    Search("Browse"),
-    Requests("Requests"),
+enum class DiscoverChip(val label: String, val shelf: dev.popcorn.api.Shelf? = null) {
+    Trending("Trending", dev.popcorn.api.Shelf.Trending),
+    ForYou("For you", dev.popcorn.api.Shelf.ForYou),
+    Wanted("Saved", dev.popcorn.api.Shelf.Saved),
+    History("History", dev.popcorn.api.Shelf.History),
+    Search("Search"),
     Upcoming("Upcoming"),
-    ForYou("For you"),
-    Wanted("Watchlist"),
+    Requests("Requests"),
 }
 
 sealed interface Page {
@@ -435,4 +444,4 @@ fun Page.stateKey(): String = when (this) {
 // session rather than until the page is left.
 fun Page.isTabRoot(): Boolean = this == Page.Home || this == Page.Movies || this == Page.Shows || this == Page.Discover || this == Page.Search
 
-data class ReleaseAvailability(val state: String, val message: String, val autoApprove: Boolean?)
+data class ReleaseAvailability(val state: String, val message: String, val autoApprove: Boolean?, val options: List<TvTarget> = emptyList())

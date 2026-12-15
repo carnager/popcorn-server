@@ -105,6 +105,14 @@ func (a *App) progressSave(w http.ResponseWriter, r *http.Request) {
 		durationMS = item.DurationMS
 	}
 	state := strings.TrimSpace(in.State)
+	// The doit mpv provider uses the short forms.
+	switch state {
+	case "play":
+		state = "playing"
+	case "stop":
+		state = "stopped"
+	}
+	a.reportLive(user.ID, item, state, in.PositionMS, durationMS)
 	manual := strings.EqualFold(state, "manual")
 	// New clients report uninterrupted play time since their last seek. A seek
 	// changes position, but it is not evidence that the intervening material was

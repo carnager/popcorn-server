@@ -1,0 +1,211 @@
+package main
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"popcorn/internal/auth"
+	"popcorn/internal/config"
+	"popcorn/internal/database"
+	"popcorn/internal/media"
+	"popcorn/internal/server"
+)
+
+func TestSharedSession(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{DatabasePath: filepath.Join(dir, "popcorn.db"), TMDbReadToken: "fixture"}
+	db, err := database.Open(cfg.DatabasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store := auth.NewStore(db)
+	admin, err := store.BootstrapAdmin(t.Context(), "owner", "Owner", "password123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateUser(t.Context(), auth.CreateUserInput{Username: "viewer", Password: "password123", RestrictLibraries: true, AllowedLibraries: []string{"other"}}); err != nil {
+		t.Fatal(err)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/users/settings" || r.Header.Get("trakt-api-key") != "popcorn-app" {
+			w.WriteHeader(404)
+			return
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer first":
+			fmt.Fprint(w, `{"user":{"username":"alice","ids":{"uuid":"original"}}}`)
+		case "Bearer changed":
+			fmt.Fprint(w, `{"user":{"username":"bob","ids":{"uuid":"different"}}}`)
+		default:
+			w.WriteHeader(401)
+		}
+	}))
+	defer provider.Close()
+	cfg.TraktClientID = "popcorn-app"
+	cfg.TraktAPIURL = provider.URL
+	app := server.New(server.Options{Caramel: true, Config: cfg, Store: media.NewStore(db), Auth: store, Log: slog.New(slog.DiscardHandler)})
+	defer app.Close()
+	api := app.Routes()
+	h, closeMount, err := mount(t.Context(), cfg, store, app, api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeMount()
+	// Simulate a pre-existing, differently numbered standalone profile.
+	legacy, err := sql.Open("sqlite", cfg.DatabasePath+".caramel.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO accounts VALUES(17,'old-name',x'00',x'00');
+ INSERT INTO plays(user,target,watched,nonce) VALUES('user-17','movie/42','2025-11-07T01:02:03Z','fixture');
+ INSERT INTO preferences VALUES('user-17','de','de-DE','DE','Europe/Berlin')`); err != nil {
+		t.Fatal(err)
+	}
+	legacy.Close()
+	previous := *caramelConfig
+	defer func() { *caramelConfig = previous }()
+	*caramelConfig = filepath.Join(dir, "guide.toml")
+	if err = os.WriteFile(*caramelConfig, []byte(fmt.Sprintf("database='popcorn.db.caramel.db'\n[popcorn_profiles]\n%d=17\n", admin.ID)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h, closeMount, err = mount(t.Context(), cfg, store, app, api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeMount()
+	var cookie *http.Cookie
+	call := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s: %d want %d", method, path, w.Code, status)
+		}
+		return w
+	}
+	login := func(name string) {
+		t.Helper()
+		cookie = call("POST", "/api/auth/login", fmt.Sprintf(`{"username":%q,"password":"password123"}`, name), 200).Result().Cookies()[0]
+	}
+	const base = "/caramel/api/v1/"
+	if !strings.Contains(call("GET", "/caramel/history", "", 200).Body.String(), `<base href="/caramel/">`) {
+		t.Fatal("missing embedded UI")
+	}
+	if !strings.Contains(call("GET", base+"catalog", "", 200).Body.String(), `"loginRequired":true`) {
+		t.Fatal("missing login prompt")
+	}
+	call("GET", base+"history", "", 401)
+	call("POST", base+"register", "", 401)
+	login("owner")
+	if err := media.NewStore(db).UpsertItem(t.Context(), media.Item{LibraryID: "movies", Path: filepath.Join(dir, "movie.mp4"), Kind: "movie", Title: "Test", TMDbID: "42"}); err != nil {
+		t.Fatal(err)
+	}
+	const lookup = `{"kind":"movie","ids":[42]}`
+	if !strings.Contains(call("POST", "/api/caramel/library", lookup, 200).Body.String(), "libraryItemId") {
+		t.Fatal("missing local movie")
+	}
+
+	native := func(token string, status int) string {
+		t.Helper()
+		r := httptest.NewRequest("GET", base+"trakt/status", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("native Trakt status: %d want %d", w.Code, status)
+		}
+		return w.Body.String()
+	}
+	native("invalid", 401)
+	if strings.Contains(native(cookie.Value, 200), `"name"`) {
+		t.Fatal("unlinked profile")
+	}
+	link := func(value string) {
+		if err := media.NewStore(db).SaveTraktAccount(t.Context(), media.TraktAccount{UserID: admin.ID, AccessToken: value, RefreshToken: "fixture", ExpiresAt: "2099-01-01T00:00:00Z"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("first")
+	if !strings.Contains(native(cookie.Value, 200), `"name":"alice"`) {
+		t.Fatal("shared Trakt link missing")
+	}
+	call("POST", base+"trakt/disconnect", "", 403)
+	link("changed")
+	native(cookie.Value, 409)
+	link("first")
+	native(cookie.Value, 200)
+
+	if !strings.Contains(call("GET", "/api/auth/me", "", 200).Body.String(), `"caramel":true`) {
+		t.Fatal("missing navigation")
+	}
+	if !strings.Contains(call("GET", base+"catalog", "", 200).Body.String(), "de-DE") {
+		t.Fatal("preferences missing")
+	}
+	if !strings.Contains(call("GET", base+"history", "", 200).Body.String(), "movie/42") {
+		t.Fatal("legacy history missing")
+	}
+	var playback struct {
+		Name             string
+		Offline, Expired bool
+	}
+	if json.Unmarshal(call("GET", base+"popcorn", "", 200).Body.Bytes(), &playback) != nil || playback.Name != "owner" || playback.Offline || playback.Expired {
+		t.Fatal("shared playback unavailable", playback)
+	}
+	call("GET", base+"popcorn/requests", "", 200)
+	call("DELETE", base+"popcorn", "", 403)
+	call("POST", "/api/auth/logout", "", 204)
+	call("GET", base+"history", "", 401)
+	login("viewer")
+	if strings.Contains(call("POST", "/api/caramel/library", lookup, 200).Body.String(), "libraryItemId") {
+		t.Fatal("restricted library leaked")
+	}
+
+	if strings.Contains(call("GET", base+"history", "", 200).Body.String(), "movie/42") {
+		t.Fatal("history crossed accounts")
+	}
+	r := httptest.NewRequest("GET", base+"history", nil)
+	r.AddCookie(cookie)
+	r.Header.Set("X-Caramel-Profile", "user-17")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 409 {
+		t.Fatal("stale profile guard", w.Code)
+	}
+}
+
+func TestCompatibility(t *testing.T) {
+	h := legacyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.RequestURI() != "/caramel/api/v1/history?x=1" || r.Header.Get("Cookie") != "popcorn_token=fixture" {
+			t.Error("lost path or session")
+		}
+		w.WriteHeader(204)
+	}), "192.168.0.200:8097")
+	r := httptest.NewRequest("GET", "/api/v1/history?x=1", nil)
+	r.Header.Set("X-Forwarded-Proto", "https")
+	r.Header.Set("Cookie", "popcorn_token=fixture")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+	r = httptest.NewRequest("GET", "/history?month=2026-12", nil)
+	r.Host = "other.invalid"
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Header().Get("Location") != "http://192.168.0.200:8097/caramel/history?month=2026-12" {
+		t.Fatal(w.Header())
+	}
+}

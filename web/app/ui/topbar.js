@@ -112,6 +112,7 @@ export function TopBar({ user, overlay = false }) {
     { key: "home", label: "Home", href: "/" },
     ...(libraries || []).map((l) => ({ key: `library:${l.id}`, label: l.name, href: paths.library(l.id) })),
     { key: "discover", label: "Discover", href: paths.discover() },
+    ...(user?.caramel ? [{ key: "caramel", label: "Caramel", href: "/caramel/", external: true }] : []),
     { key: "watchlist", label: "Watchlist", href: paths.watchlist() },
     ...(user?.isAdmin ? [{ key: "manage", label: "Studio", href: "/studio", external: true }] : []),
   ];

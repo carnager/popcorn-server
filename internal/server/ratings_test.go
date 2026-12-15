@@ -1,14 +1,18 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"popcorn/internal/auth"
 	"popcorn/internal/config"
 	"popcorn/internal/database"
 	"popcorn/internal/media"
@@ -175,5 +179,51 @@ func mustWrite(t *testing.T, path string, data string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDiscoverRatingsFromIMDbExport(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "popcorn.db")
+	db, err := database.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	f, err := os.Create(path + ".imdb.tsv.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gz := gzip.NewWriter(f)
+	_, _ = io.WriteString(gz, "tconst\taverageRating\tnumVotes\ntt0012345\t8.3\t412\ntt0067890\t7.1\t11\n")
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/3/movie/12":
+			io.WriteString(w, `{"imdb_id":"tt0012345","vote_average":6.2}`)
+		case "/3/tv/12":
+			io.WriteString(w, `{"external_ids":{"imdb_id":"tt0067890"},"vote_average":6.2}`)
+		default:
+			t.Errorf("unexpected call %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer mock.Close()
+	withTMDbBaseURL(t, mock.URL)
+	a := New(Options{Config: config.Config{DatabasePath: path, TMDbAPIKey: "test"}, Store: media.NewStore(db), Log: slog.Default()})
+	defer a.Close()
+	ctx := context.WithValue(t.Context(), authUserContextKey{}, auth.User{ID: 1})
+	for kind, want := range map[string]float64{"movie": 8.3, "tv": 7.1} {
+		w := httptest.NewRecorder()
+		a.discoverRatings(w, httptest.NewRequestWithContext(ctx, "GET", "/?kind="+kind+"&tmdbId=12", nil))
+		var ratings externalRatings
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &ratings) != nil || ratings.IMDbRating != want || ratings.TMDbRating != 6.2 || ratings.OMDbConfigured {
+			t.Fatalf("%s ratings %s", kind, w.Body.String())
+		}
 	}
 }
