@@ -118,7 +118,7 @@ export function ProgressBar({
   total?: number;
   indeterminate?: boolean;
 }) {
-  const pct = !indeterminate && total && total > 0 ? Math.min(100, Math.round(((done || 0) / total) * 100)) : null;
+  const pct = !indeterminate && total && total > 0 ? Math.min(100, Math.floor(((done || 0) / total) * 100)) : null;
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between text-[12.5px] text-ink-2">
@@ -129,13 +129,13 @@ export function ProgressBar({
           </span>
         )}
       </div>
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
-        {pct !== null ? (
+      {pct === null ? (
+        <Loader2 role="status" aria-label={label} className="h-4 w-4 animate-spin text-accent" />
+      ) : (
+        <div role="progressbar" aria-label={label} aria-valuenow={pct} className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
           <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${pct}%` }} />
-        ) : (
-          <div className="h-full w-1/3 rounded-full bg-accent animate-pulse" />
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

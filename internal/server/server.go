@@ -36,6 +36,7 @@ type Options struct {
 }
 
 type App struct {
+	storageJob        atomic.Pointer[storageJob]
 	agent             *nasagent.Agent
 	releaseWork       sync.Map
 	releaseSlots      chan struct{}
@@ -352,6 +353,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/studio/title/season-poster", a.studioSeasonPoster)
 	mux.HandleFunc("POST /api/studio/exports/control", a.studioExportControl)
 	mux.HandleFunc("GET /api/studio/metadata/health", a.studioMetadataHealth)
+	mux.HandleFunc("GET /api/studio/hygiene/progress", a.studioStorageProgress)
 	mux.HandleFunc("POST /api/studio/hygiene/scan", a.studioHygieneScan)
 	mux.HandleFunc("POST /api/studio/hygiene/apply", a.studioHygieneApply)
 	mux.HandleFunc("POST /api/studio/rename/preview", a.studioRenamePreview)
@@ -1340,14 +1342,14 @@ func cacheKey(r *http.Request, parts ...any) string {
 	return strings.Join(values, "\x1f")
 }
 
-// Capture only the small HTTP endpoints used by legacy watchers. Streaming
+// Capture status only on selected non-streaming endpoints. Streaming
 // and WebSocket handlers retain the original ResponseWriter interfaces.
-type watcherResponse struct {
+type statusResponse struct {
 	http.ResponseWriter
 	status int
 }
 
-func (w *watcherResponse) WriteHeader(code int) {
+func (w *statusResponse) WriteHeader(code int) {
 	w.status = code
 	w.ResponseWriter.WriteHeader(code)
 }
@@ -1356,8 +1358,11 @@ func logging(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		switch r.URL.Path {
+		case "/api/studio/hygiene/scan", "/api/studio/hygiene/apply":
+			logStorageRequest(log, next, w, r)
+			return
 		case "/api/auth/login", "/api/scan/path", "/api/v1/scan/path":
-			out := &watcherResponse{ResponseWriter: w, status: http.StatusOK}
+			out := &statusResponse{ResponseWriter: w, status: http.StatusOK}
 			next.ServeHTTP(out, r)
 			log.Debug("request", "method", r.Method, "path", r.URL.Path, "status", out.status, "client", clientIP(r), "userAgent", r.UserAgent(), "elapsed", time.Since(start))
 			return

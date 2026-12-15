@@ -109,6 +109,9 @@ func (a *App) inboxPulse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pulse := map[string]int64{"revision": a.organizer.Pulse(a.ctx)}
+	if job := a.storageJob.Load(); job != nil && job.Running {
+		pulse["storageRunning"] = 1
+	}
 	// Reuse the Studio heartbeat. Only check the indexed conflict range,
 	// leaving paths, messages and XML out of this frequent response.
 	var conflicts int64

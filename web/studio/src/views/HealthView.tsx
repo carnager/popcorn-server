@@ -1,5 +1,5 @@
 import { MetadataHealth } from "./MetadataHealth";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,14 +15,21 @@ import {
 import { countMissing, cx, EXTRA_KINDS, formatBytes, formatMissingSummary, formatRelTime } from "../lib/format";
 import type {
   MissingCounts,
-  StudioHygieneReport,
-  StudioHygieneResult,
+  StorageJob,
   UpkeepState,
   UpkeepTitle,
 } from "../lib/types";
 import { Button, EmptyBox, Pill, ProgressBar } from "../components/ui";
 
 const EMPTY_UPKEEP_LIST: UpkeepTitle[] = [];
+
+const EMPTY_CLEANUP: HygieneApplyOptions = {
+  fixDeadThumbs: false,
+  fillTmdbIds: false,
+  removeSceneNfos: false,
+  removeArtworkClutter: false,
+  consolidateActors: false,
+};
 
 type HealthTab = "metadata" | "extras" | "hygiene" | "ratings";
 
@@ -36,10 +43,8 @@ export interface HygieneApplyOptions {
 
 export function HealthView({
   upkeep,
-  hygiene,
-  scanningHygiene,
-  applyingHygiene,
-  hygieneResult,
+  storageJob,
+  openStorage,
   onScanHygiene,
   onApplyHygiene,
   onPostUpkeep,
@@ -48,10 +53,8 @@ export function HealthView({
   onOpenCookiesSettings,
 }: {
   upkeep: UpkeepState | null;
-  hygiene: StudioHygieneReport | null;
-  scanningHygiene: boolean;
-  applyingHygiene: boolean;
-  hygieneResult: StudioHygieneResult | null;
+  storageJob: StorageJob | null;
+  openStorage: boolean;
   onScanHygiene: () => Promise<void>;
   onApplyHygiene: (opts: HygieneApplyOptions) => Promise<void>;
   onPostUpkeep: (action: string, body?: unknown) => Promise<void>;
@@ -59,20 +62,22 @@ export function HealthView({
   onOpenTitle: (id: string) => void;
   onOpenCookiesSettings?: () => void;
 }) {
-  const [tab, setTab] = useState<HealthTab>("metadata");
+  const hygiene = storageJob?.report;
+  const hygieneResult = storageJob?.result;
+  const scanningHygiene = Boolean(storageJob?.running && !storageJob.applying);
+  const applyingHygiene = Boolean(storageJob?.running && storageJob.applying);
+  const [tab, setTab] = useState<HealthTab>(openStorage || storageJob?.running ? "hygiene" : "metadata");
   const [kind, setKind] = useState<string>("");
   const [showUnavail, setShowUnavail] = useState(false);
   const [search, setSearch] = useState("");
   const [hygieneSearch, setHygieneSearch] = useState("");
   const [dismissedTaskId, setDismissedTaskId] = useState<number | null>(null);
 
-  const [hygieneOpts, setHygieneOpts] = useState<HygieneApplyOptions>({
-    fixDeadThumbs: false,
-    fillTmdbIds: false,
-    removeSceneNfos: false,
-    removeArtworkClutter: false,
-    consolidateActors: false,
-  });
+  const [hygieneOpts, setHygieneOpts] = useState<HygieneApplyOptions>(EMPTY_CLEANUP);
+  useEffect(() => {
+    setHygieneOpts(EMPTY_CLEANUP);
+    setHygieneSearch("");
+  }, [storageJob?.id]);
 
   const audit = upkeep?.audit;
   const task = upkeep?.task;
@@ -288,7 +293,7 @@ export function HealthView({
 
       {tab === "metadata" && <MetadataHealth onOpenTitle={onOpenTitle} onChanged={onMetadataChanged} />}
       {/* Live background task strip */}
-      {(running && task) || Boolean(audit?.auditing) || scanningHygiene || applyingHygiene ? (
+      {(running && task) || Boolean(audit?.auditing) ? (
         <div className="shrink-0 border-b border-accent/30 bg-accent-soft/35 px-4 py-2.5 flex items-center gap-4">
           <div className="flex-1 min-w-0">
             {running && task ? (
@@ -309,16 +314,7 @@ export function HealthView({
                 total={audit.total || 0}
                 indeterminate={!audit.total}
               />
-            ) : (
-              <ProgressBar
-                label={
-                  applyingHygiene
-                    ? "Cleaning NFO files, artwork clutter, and consolidating portraits…"
-                    : "Looking for leftover files and legacy actor folders on storage…"
-                }
-                indeterminate
-              />
-            )}
+            ) : null}
           </div>
           {((running && task) || Boolean(audit?.auditing)) && (
             <Button size="xs" variant="danger" onClick={() => onPostUpkeep("cancel", {})}>
@@ -654,7 +650,7 @@ export function HealthView({
           {hygieneResult && (
             <div className="shrink-0 border-b border-ok/30 bg-ok/8 px-4 py-2 text-xs text-ok flex flex-wrap items-center justify-between gap-2">
               <div>
-                Done · {hygieneResult.sceneNfosRemoved.toLocaleString()} scene NFOs removed
+                {storageJob?.error ? "Partial results" : "Done"} · {hygieneResult.sceneNfosRemoved.toLocaleString()} scene NFOs removed
                 {hygieneResult.clutterRemoved > 0 &&
                   ` · ${hygieneResult.clutterRemoved.toLocaleString()} unused artwork removed`}
                 {(hygieneResult.actorDirsRemoved || 0) > 0 &&
@@ -682,7 +678,15 @@ export function HealthView({
 
           {/* Hygiene findings rows */}
           <div className="flex-1 overflow-y-auto divide-y divide-line/60">
-            {!hygiene ? (
+            {storageJob?.running ? (
+              <EmptyBox
+                icon={<RefreshCw className="h-7 w-7 animate-spin text-accent" />}
+                title={!storageJob.id ? "Sending request" : applyingHygiene ? "Cleaning storage" : "Inspecting storage"}
+                subtitle={!storageJob.id ? "Waiting for popcornd to accept the request." : "You can leave this section or close Studio. Follow progress in Activity → Jobs and return here for the results."}
+              />
+            ) : storageJob?.error ? (
+              <EmptyBox title="Storage task stopped" subtitle={storageJob.error} />
+            ) : hygieneResult ? null : !hygiene ? (
               <EmptyBox
                 icon={<Wrench className="h-7 w-7" />}
                 title="Storage has not been inspected"

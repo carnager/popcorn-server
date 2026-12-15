@@ -718,3 +718,14 @@ export interface AcquisitionConfig {
   autoApproveMode: "admin" | "all" | "users";
   autoApproveUsers: number[];
 }
+
+export interface StorageJob {
+  finishedAt?: string;
+  id: string;
+  applying: boolean;
+  running: boolean;
+  progress?: { stage: string; current?: string; done: number; total: number };
+  report?: StudioHygieneReport;
+  result?: StudioHygieneResult;
+  error?: string;
+}

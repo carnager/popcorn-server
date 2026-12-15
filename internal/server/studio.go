@@ -363,14 +363,7 @@ func (a *App) studioHygieneScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
-	defer cancel()
-	rep, err := a.organizer.StudioHygieneScan(ctx)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	writeJSON(w, http.StatusOK, rep)
+	a.startStorageJob(w, r, nil)
 }
 
 func (a *App) studioHygieneApply(w http.ResponseWriter, r *http.Request) {
@@ -383,9 +376,25 @@ func (a *App) studioHygieneApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Query().Get("background") == "1" {
+		if req.Fingerprint == "" || req.FixDeadThumbs || req.FillTMDbIDs || !(req.RemoveSceneNFOs || req.RemoveArtworkClutter || req.ConsolidateActors) {
+			http.Error(w, "inspect storage and select cleanup actions first", 400)
+			return
+		}
+		a.startStorageJob(w, r, &req)
+		return
+	}
+	if req.RemoveSceneNFOs || req.RemoveArtworkClutter || req.ConsolidateActors {
+		a.startStorageJob(w, r, &req)
+		return
+	}
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
 	defer cancel()
 	res, err := a.organizer.StudioHygieneApply(ctx, req)
+	if errors.Is(err, organizer.ErrStorageBusy) {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

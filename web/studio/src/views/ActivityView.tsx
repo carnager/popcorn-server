@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { api } from "../lib/api";
 import { cx, formatRelTime } from "../lib/format";
-import type { InboxState, JobView, ScanStatus, StudioLib, UpkeepState, UpkeepTask } from "../lib/types";
+import type { InboxState, JobView, ScanStatus, StorageJob, StudioLib, UpkeepState, UpkeepTask } from "../lib/types";
 import { Button, EmptyBox, ProgressBar } from "../components/ui";
 import { useToast } from "../components/Toast";
 
@@ -88,8 +88,8 @@ export function ActivityView({
   upkeep,
   scans = [],
   libraries = [],
-  scanningHygiene = false,
-  applyingHygiene = false,
+  storageJob,
+  onViewStorage,
   onReload,
   onTriggerScan,
   onCancelUpkeep,
@@ -98,8 +98,8 @@ export function ActivityView({
   upkeep: UpkeepState | null;
   scans?: ScanStatus[];
   libraries?: StudioLib[];
-  scanningHygiene?: boolean;
-  applyingHygiene?: boolean;
+  storageJob: StorageJob | null;
+  onViewStorage: () => void;
   onReload: () => void;
   onTriggerScan?: () => void;
   onCancelUpkeep: () => void;
@@ -124,12 +124,28 @@ export function ActivityView({
     activeJobs.length +
     (activeUpkeep ? 1 : 0) +
     (auditRunning ? 1 : 0) +
-    (scanningHygiene || applyingHygiene ? 1 : 0);
+    (storageJob?.running ? 1 : 0);
 
   // Unified chronological history rows
   const allRows = useMemo<ActivityLogRow[]>(() => {
     const out: ActivityLogRow[] = [];
 
+    if (storageJob?.finishedAt) {
+      const result = storageJob.result;
+      out.push({
+        key: `storage-${storageJob.id}`,
+        category: "upkeep",
+        typeLabel: "Storage",
+        title: storageJob.applying ? "Storage cleanup" : "Storage inspection",
+        summary: storageJob.error || (result
+          ? `${result.sceneNfosRemoved} release NFOs and ${result.clutterRemoved} artwork files removed · ${result.actorsConsolidated} portraits consolidated`
+          : `${storageJob.report?.items?.length || 0} cleanup candidates`),
+        status: storageJob.error ? "error" : result?.errors?.length ? "warn" : "ok",
+        finishedAt: storageJob.finishedAt,
+        timestamp: parseTime(storageJob.finishedAt),
+        details: [{ text: `Job ${storageJob.id}` }],
+      });
+    }
     for (const s of doneScans) {
       const failed = s.status === "failed";
       const ts = s.finishedAt || s.startedAt;
@@ -178,7 +194,7 @@ export function ActivityView({
 
     out.sort((a, b) => b.timestamp - a.timestamp);
     return out;
-  }, [doneScans, upkeepHistory, doneJobs, libraries]);
+  }, [doneScans, upkeepHistory, doneJobs, libraries, storageJob]);
 
   const counts = useMemo(() => {
     let scan = 0;
@@ -330,20 +346,13 @@ export function ActivityView({
             </div>
           )}
 
-          {(scanningHygiene || applyingHygiene) && (
+          {storageJob?.running && (
             <div className="px-4 py-2.5 flex items-center gap-4">
               <div className="w-52 shrink-0 text-xs font-semibold text-ink">
-                {applyingHygiene ? "Storage cleanup" : "Storage inspection"}
+                {storageJob.applying ? "Storage cleanup" : "Storage inspection"}
               </div>
-              <div className="flex-1 min-w-0">
-                <ProgressBar
-                  label={
-                    applyingHygiene
-                      ? "Cleaning NFO files, artwork clutter, and consolidating portraits…"
-                      : "Inspecting storage for leftover files and legacy actor folders…"
-                  }
-                  indeterminate
-                />
+              <div className="text-xs text-ink-2">
+                {storageJob.id ? `Accepted by popcornd · Job ${storageJob.id}` : "Waiting for popcornd to confirm…"}
               </div>
             </div>
           )}
@@ -460,7 +469,9 @@ export function ActivityView({
                   </div>
 
                   <div className="flex justify-end">
-                    {row.retryReleaseId ? (
+                    {row.key.startsWith("storage-") ? (
+                      <Button size="xs" onClick={onViewStorage}>Results</Button>
+                    ) : row.retryReleaseId ? (
                       <Button size="xs" variant="secondary" onClick={() => void retryJob(row.retryReleaseId!)}>
                         <RotateCcw className="h-3 w-3" />
                         Retry

@@ -221,6 +221,7 @@ type Service struct {
 	exportMu         sync.Mutex
 	exportWake       chan struct{}
 	lastExport       time.Time
+	storageProgress  atomic.Pointer[StorageProgress]
 	revision         atomic.Int64
 	pulseMu   sync.Mutex
 	pulseAt   time.Time

@@ -128,6 +128,21 @@ for targeted repairs. Omitting IDs selects all matching titles.
 `POST /api/studio/hygiene/scan` explicitly inspects storage. Include its
 `fingerprint` when applying storage cleanup to reject a changed candidate list.
 
+For storage inspection and cleanup, append `?background=1` to either POST.
+A 202 response includes the accepted job's `id`. Poll
+`GET /api/studio/hygiene/progress` for `running`, `applying`, and the current
+`progress` stage, folder or file, and counts (`done`, `total`). A zero total
+means the count is unknown. On completion check `error` and the inspection
+`report` or cleanup `result`, including any per-file errors. The server keeps
+only the latest job in memory until another starts or popcornd restarts.
+The endpoint returns `null` when empty or when `?active=1` excludes a finished job.
+
+Jobs continue after disconnect with a 30-minute context deadline. Concurrent
+storage requests and expired inspection fingerprints return 409. Background
+cleanup rechecks the reviewed candidate folders before making changes.
+The journal records request receipt, HTTP status, acceptance, progress every
+30 seconds during work, and the final outcome under the same job ID.
+
 `GET /api/v1/studio/exports` includes the maximum files per second in `rate`,
 `lastSuccess` (Unix seconds, zero until recorded), and per-document `attempts`
 and `due` (Unix seconds). Send either `{"rate":4}` (integer from 1 to 32)

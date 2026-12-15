@@ -182,8 +182,34 @@ func probeIDs(p nfoRootProbe) (tmdbID int, imdbID string, tvdbID int) {
 	return tmdbID, imdbID, tvdbID
 }
 
+// StorageProgress is an immutable snapshot. Done counts completed entries
+// in the current stage, excluding the one currently being processed.
+type StorageProgress struct {
+	Applying bool   `json:"applying"`
+	Stage    string `json:"stage"`
+	Current  string `json:"current,omitempty"`
+	Done     int    `json:"done"`
+	Total    int    `json:"total"`
+}
+
+var ErrStorageBusy = errors.New("storage inspection or cleanup already in progress")
+
+func (s *Service) StorageProgress() *StorageProgress { return s.storageProgress.Load() }
+
+func (s *Service) storageStep(applying bool, stage, current string, done, total int) {
+	s.storageProgress.Store(&StorageProgress{Applying: applying, Stage: stage, Current: current, Done: done, Total: total})
+}
+
 // StudioHygieneScan is an explicit inspection of physical storage only.
 func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, error) {
+	if !s.storageProgress.CompareAndSwap(nil, &StorageProgress{Stage: "Listing folders"}) {
+		return StudioHygieneReport{}, ErrStorageBusy
+	}
+	defer s.storageProgress.Store(nil)
+	return s.inspectStorage(ctx, false, nil)
+}
+
+func (s *Service) inspectStorage(ctx context.Context, applying bool, reviewed *StudioHygieneReport) (StudioHygieneReport, error) {
 	sharedActors := s.sharedActorsDir()
 	rep := StudioHygieneReport{
 		ActorsDir: sharedActors,
@@ -193,25 +219,66 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 	s.mu.RLock()
 	libs := append([]config.Library(nil), s.libs...)
 	s.mu.RUnlock()
-	for _, lib := range libs {
+	// A background cleanup can reuse the server's own reviewed list. Recheck
+	// every affected folder and compare the complete fingerprint before touching
+	// any files. Never trust a client-supplied path or expand the reviewed scope.
+	reviewedDirs := map[string]bool{}
+	if reviewed != nil {
+		for _, item := range reviewed.Items {
+			reviewedDirs[filepath.Dir(item.Path)] = true
+		}
+	}
+	// Retain the root listings for the count and the walk. No extra pass on the mount.
+	folders := make([][]os.DirEntry, len(libs))
+	total, done := 0, 0
+	for i, lib := range libs {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
+		s.storageStep(applying, "Listing library folders", lib.ID, i, len(libs))
 		entries, err := os.ReadDir(lib.Path)
 		if err != nil {
 			return rep, fmt.Errorf("cannot inspect %s: %w", lib.ID, err)
 		}
 		for _, entry := range entries {
+			if reviewed != nil && !reviewedDirs[filepath.Join(lib.Path, entry.Name())] {
+				continue
+			}
+			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
+				folders[i] = append(folders[i], entry)
+				total++
+			}
+		}
+	}
+	stage := "Inspecting folders"
+	if applying {
+		stage = "Rechecking folders before cleanup"
+		if reviewed != nil {
+			stage = "Rechecking reviewed folders"
+		}
+	}
+	for i, lib := range libs {
+		for _, entry := range folders[i] {
 			if err := ctx.Err(); err != nil {
 				return rep, err
 			}
-			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-				continue
-			}
+			s.storageStep(applying, stage, lib.ID+" / "+entry.Name(), done, total)
+			done++
 			dir := filepath.Join(lib.Path, entry.Name())
 			sub, err := os.ReadDir(dir)
 			if err != nil {
 				return rep, err
 			}
 			var nfoFiles []string
+			files := make(map[string]bool, len(sub))
+			hasActors := false
 			for _, f := range sub {
+				if f.IsDir() && f.Name() == ".actors" {
+					hasActors = true
+				}
+				if f.Type().IsRegular() {
+					files[f.Name()] = true
+				}
 				if f.Type().IsRegular() && strings.HasSuffix(strings.ToLower(f.Name()), ".nfo") {
 					nfoFiles = append(nfoFiles, filepath.Join(dir, f.Name()))
 				}
@@ -257,7 +324,7 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 			}
 
 			// Detect legacy per-folder .actors/ directories when a shared actors folder is active
-			if sharedActors != "" {
+			if sharedActors != "" && hasActors {
 				actorsSub := filepath.Join(dir, ".actors")
 				if filepath.Clean(actorsSub) != filepath.Clean(sharedActors) {
 					if aEntries, aErr := os.ReadDir(actorsSub); aErr == nil {
@@ -296,9 +363,9 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 			}
 
 			// Detect unused Kodi/tMM artwork clutter in top-level title folders
-			hasClearlogo := anyImage(dir, "clearlogo", "clearlogoart")
-			hasAnyLogo := hasClearlogo || anyImage(dir, "logo")
-			hasFanart := anyImage(dir, "fanart")
+			hasClearlogo := anyImageInSet(files, "clearlogo", "clearlogoart")
+			hasAnyLogo := hasClearlogo || anyImageInSet(files, "logo")
+			hasFanart := anyImageInSet(files, "fanart")
 			for _, f := range sub {
 				if f.IsDir() {
 					continue
@@ -339,6 +406,7 @@ func (s *Service) StudioHygieneScan(ctx context.Context) (StudioHygieneReport, e
 			}
 		}
 	}
+	s.storageStep(applying, "Preparing inspection report", "", done, total)
 	sort.Slice(rep.Items, func(i, j int) bool {
 		if rep.Items[i].Kind != rep.Items[j].Kind {
 			return rep.Items[i].Kind < rep.Items[j].Kind
@@ -366,7 +434,7 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
-func backupFilesTarGz(dest string, files []string) (err error) {
+func (s *Service) backupFilesTarGz(ctx context.Context, dest string, files []string) (err error) {
 	if len(files) == 0 {
 		return nil
 	}
@@ -383,7 +451,11 @@ func backupFilesTarGz(dest string, files []string) (err error) {
 	tw := tar.NewWriter(gw)
 	defer func() { err = errors.Join(err, tw.Close()) }()
 	seen := map[string]bool{}
-	for _, p := range files {
+	for i, p := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.storageStep(true, "Backing up release NFOs", filepath.Base(p), i, len(files))
 		if seen[p] {
 			continue
 		}
@@ -415,11 +487,22 @@ func backupFilesTarGz(dest string, files []string) (err error) {
 // StudioHygieneApply backs up all affected NFO files and runs the selected
 // cleanup repairs safely.
 func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApplyRequest) (StudioHygieneResult, error) {
+	return s.ApplyReviewedStorage(ctx, req, nil)
+}
+
+func (s *Service) ApplyReviewedStorage(ctx context.Context, req StudioHygieneApplyRequest, reviewed *StudioHygieneReport) (StudioHygieneResult, error) {
 	var res StudioHygieneResult
 	var rep StudioHygieneReport
 	if req.RemoveSceneNFOs || req.RemoveArtworkClutter || req.ConsolidateActors {
+		if !s.storageProgress.CompareAndSwap(nil, &StorageProgress{Applying: true, Stage: "Preparing cleanup"}) {
+			return res, ErrStorageBusy
+		}
+		defer s.storageProgress.Store(nil)
 		var err error
-		rep, err = s.StudioHygieneScan(ctx)
+		if reviewed != nil && (req.Fingerprint == "" || req.Fingerprint != reviewed.Fingerprint) {
+			return res, errors.New("inspect storage again before applying cleanup")
+		}
+		rep, err = s.inspectStorage(ctx, true, reviewed)
 		if err != nil {
 			return res, err
 		}
@@ -466,13 +549,18 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 			backupDir = filepath.Join(home, ".local", "share", "popcorn", "backups")
 		}
 		backupPath := filepath.Join(backupDir, fmt.Sprintf("nfo-hygiene-%s.tar.gz", time.Now().Format("20060102-150405.000000000")))
-		if err := backupFilesTarGz(backupPath, toBackup); err != nil {
+		if err := s.backupFilesTarGz(ctx, backupPath, toBackup); err != nil {
 			return res, fmt.Errorf("backup failed: %w", err)
 		}
 		res.BackupPath = backupPath
 	}
 
 	changedDirs := map[string]map[string]bool{}
+	defer func() {
+		if len(changedDirs) > 0 {
+			s.rescan(changedDirs)
+		}
+	}()
 	markChanged := func(path string) {
 		s.mu.RLock()
 		defer s.mu.RUnlock()
@@ -489,10 +577,17 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 
 	// 1. Remove leftover scene NFOs
 	if req.RemoveSceneNFOs {
+		done := 0
 		for _, it := range rep.Items {
 			if it.Kind != "scene_nfo" {
 				continue
 			}
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			s.storageStep(true, "Removing release NFOs", it.RelPath, done, rep.SceneNFOCount)
+			done++
+
 			data, err := os.ReadFile(it.Path)
 			if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != it.Digest {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s changed or became unavailable, skipped", it.RelPath))
@@ -509,10 +604,17 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 
 	// 1b. Remove unused Kodi/tMM artwork clutter
 	if req.RemoveArtworkClutter {
+		done := 0
 		for _, it := range rep.Items {
 			if it.Kind != "artwork_clutter" {
 				continue
 			}
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			s.storageStep(true, "Removing unused artwork", it.RelPath, done, rep.ClutterCount)
+			done++
+
 			if err := os.Remove(it.Path); err != nil {
 				res.Errors = append(res.Errors, fmt.Sprintf("%s: %v", it.Title, err))
 			} else {
@@ -531,6 +633,7 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 		} else if err := os.MkdirAll(sharedActors, 0o755); err != nil {
 			res.Errors = append(res.Errors, fmt.Sprintf("create actors dir: %v", err))
 		} else {
+			s.storageStep(true, "Checking shared actor folder", "", 0, 0)
 			existingSize := map[string]int64{}
 			if curEntries, err := os.ReadDir(sharedActors); err == nil {
 				for _, e := range curEntries {
@@ -542,10 +645,17 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 					}
 				}
 			}
+			done := 0
 			for _, it := range rep.Items {
 				if it.Kind != "legacy_actors" {
 					continue
 				}
+				if err := ctx.Err(); err != nil {
+					return res, err
+				}
+				s.storageStep(true, "Consolidating actor folders", it.RelPath, done, rep.LegacyActorDirs)
+				done++
+
 				aEntries, err := os.ReadDir(it.Path)
 				if err != nil {
 					continue
@@ -805,9 +915,6 @@ func (s *Service) StudioHygieneApply(ctx context.Context, req StudioHygieneApply
 
 	if res.FilesModified > 0 {
 		s.clearUnavailable(ctx, "", "actors")
-	}
-	if len(changedDirs) > 0 {
-		s.rescan(changedDirs)
 	}
 	return res, nil
 }

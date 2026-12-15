@@ -1,3 +1,4 @@
+import { BackgroundProgress } from "./components/BackgroundProgress";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -22,8 +23,7 @@ import type {
   MediaRequest,
   ScanStatus,
   StudioCatalog,
-  StudioHygieneReport,
-  StudioHygieneResult,
+  StorageJob,
   StudioRenameApplyResult,
   UpkeepState,
   User,
@@ -241,10 +241,11 @@ function StudioShell() {
   const [upkeep, setUpkeep] = useState<UpkeepState | null>(null);
   const [scans, setScans] = useState<ScanStatus[]>([]);
   const [pendingRequests, setPendingRequests] = useState<number>(0);
-  const [hygiene, setHygiene] = useState<StudioHygieneReport | null>(null);
-  const [scanningHygiene, setScanningHygiene] = useState(false);
-  const [applyingHygiene, setApplyingHygiene] = useState(false);
-  const [hygieneResult, setHygieneResult] = useState<StudioHygieneResult | null>(null);
+  const [storageJob, setStorageJob] = useState<StorageJob | null>(null);
+  const storageSeq = useRef(0);
+  const [storageOffline, setStorageOffline] = useState(false);
+  const [pulseOffline, setPulseOffline] = useState(false);
+  const [openStorage, setOpenStorage] = useState(false);
   const [focusTitleId, setFocusTitleId] = useState<string>("");
   const [renameScope, setRenameScope] = useState<string[]>([]);
   const [renameModalIds, setRenameModalIds] = useState<string[] | null>(null);
@@ -469,38 +470,57 @@ function StudioShell() {
     [loadUpkeep, toast],
   );
 
-  const scanHygiene = useCallback(async () => {
-    setScanningHygiene(true);
-    setHygieneResult(null);
+  const loadStorage = async (activeOnly = false) => {
+    const seq = ++storageSeq.current;
     try {
-      const rep = await api<StudioHygieneReport>("/api/studio/hygiene/scan", { method: "POST" });
-      setHygiene(rep);
-    } catch (e) {
-      toast(`Storage inspection failed: ${(e as Error).message}`, "error");
-    } finally {
-      setScanningHygiene(false);
-    }
-  }, [toast]);
-
-  const applyHygiene = useCallback(
-    async (opts: HygieneApplyOptions) => {
-      setApplyingHygiene(true);
-      try {
-        const res = await api<StudioHygieneResult>("/api/studio/hygiene/apply", {
-          method: "POST",
-          body: { ...opts, fingerprint: hygiene?.fingerprint },
-        });
-        setHygieneResult(res);
-        setHygiene(null);
-        toast(res.errors?.length ? "Storage cleanup finished with errors" : "Storage cleanup finished", res.errors?.length ? "error" : "ok");
-      } catch (e) {
-        toast(`Storage cleanup failed: ${(e as Error).message}`, "error");
-      } finally {
-        setApplyingHygiene(false);
+      const job = await api<StorageJob | null>("/api/studio/hygiene/progress" + (activeOnly ? "?active=1" : ""), { signal: AbortSignal.timeout(8000) });
+      if (seq !== storageSeq.current) return;
+      setStorageOffline(false);
+      if (storageJob?.running && !job?.running) {
+        const name = storageJob.applying ? "Storage cleanup" : "Storage inspection";
+        if (!storageJob.id) toast("Request unconfirmed. Check the latest job in Activity before retrying.", "error");
+        else if (!job || job.id !== storageJob.id) toast("Storage task no longer available. Inspect again to check the current files.", "error");
+        else if (job.error) toast(job.error, "error");
+        else if (job.result?.errors?.length) toast(name + " finished with errors", "error");
+        else toast(name + " finished", "ok");
       }
-    },
-    [toast, hygiene],
-  );
+      setStorageJob(job);
+    } catch { if (seq === storageSeq.current) setStorageOffline(true); }
+  };
+
+  useEffect(() => {
+    if (!user?.isAdmin || showSetup) return;
+    if (tab !== "health") setOpenStorage(false);
+    if (!storageJob?.running && (tab === "health" || tab === "activity" || !storageSeq.current)) {
+      void loadStorage(tab !== "health" && tab !== "activity");
+    }
+  }, [tab, user?.isAdmin, showSetup]);
+
+  useVisibilityPoll(Boolean(storageJob?.running && (storageJob.id || storageOffline) && user?.isAdmin) && !showSetup, 750, loadStorage);
+
+  const startStorage = async (opts?: HygieneApplyOptions) => {
+    if (storageJob?.running) return;
+    ++storageSeq.current;
+    setStorageOffline(false);
+    setStorageJob({ id: "", applying: Boolean(opts), running: true });
+    try {
+      const job = await api<StorageJob>(`/api/studio/hygiene/${opts ? "apply" : "scan"}?background=1`, {
+        method: "POST",
+        signal: AbortSignal.timeout(15000),
+        body: opts ? { ...opts, fingerprint: storageJob?.report?.fingerprint } : undefined,
+      });
+      setStorageJob(job);
+    } catch (e) {
+      if (!(e instanceof ApiError)) {
+        toast("No confirmation from popcornd. Checking job status…", "error");
+        setStorageOffline(true);
+        return;
+      }
+      toast(e.message, "error");
+      setStorageJob(storageJob);
+      void loadStorage();
+    }
+  };
 
   // Poll while inbox, upkeep, or library scan is busy (visibility-aware, non-overlapping)
   const upkeepBusy = Boolean(upkeep?.task?.running || upkeep?.audit?.auditing);
@@ -523,10 +543,12 @@ function StudioShell() {
   const pulseRev = useRef<number | null>(null);
   useVisibilityPoll(Boolean(user?.isAdmin) && !showSetup, 4000, async () => {
     try {
-      const [{ revision, exportConflicts: conflicts }] = await Promise.all([
-        api<{ revision: number; exportConflicts?: number }>("/api/inbox/pulse"),
+      const [{ revision, exportConflicts: conflicts, storageRunning }] = await Promise.all([
+        api<{ revision: number; exportConflicts?: number; storageRunning?: number }>("/api/inbox/pulse", { signal: AbortSignal.timeout(8000) }),
         scanBusy ? Promise.resolve() : loadScans(),
       ]);
+      setPulseOffline(false);
+      if (storageRunning && !storageJob?.running) void loadStorage();
       if (conflicts !== undefined) setExportConflicts(conflicts);
       if (pulseRev.current !== null && revision !== pulseRev.current) {
         void loadInbox();
@@ -535,7 +557,7 @@ function StudioShell() {
       }
       pulseRev.current = revision;
     } catch {
-      /* ignore transient */
+      setPulseOffline(true);
     }
   });
 
@@ -682,7 +704,7 @@ function StudioShell() {
 
   const inboxBadge = (inbox?.counts?.new || 0) + (inbox?.counts?.partial || 0) + (inbox?.counts?.review || 0);
   const healthBadge = (upkeep?.audit?.list || []).filter((t) => countMissing(t.missing) > 0).length;
-  const hygieneBusy = scanningHygiene || applyingHygiene;
+  const hygieneBusy = Boolean(storageJob?.running);
   const activeJobsCount =
     (inbox?.jobs || []).filter((j) => j.status === "queued" || j.status === "running").length +
     (upkeep?.task?.running ? 1 : 0) +
@@ -781,30 +803,6 @@ function StudioShell() {
 
         {/* Bottom status & Back to Cinnamon */}
         <div className="border-t border-line p-2 flex flex-col gap-1.5">
-          {(upkeepBusy || inboxBusy || scanBusy || hygieneBusy) && (
-            <button
-              type="button"
-              onClick={() => switchTab("activity")}
-              className="flex items-center gap-2 rounded-md border border-accent/30 bg-accent-soft px-2.5 py-1.5 text-[12.5px] text-accent cursor-pointer"
-            >
-              <Loader2 className="h-3 w-3 animate-spin shrink-0" />
-              <span className="truncate">
-                {scanBusy
-                  ? `Scanning ${catalog?.libraries?.find((l) => l.id === runningScans[0].libraryId)?.name || runningScans[0].libraryId}…`
-                  : upkeep?.task?.running
-                    ? `${upkeep.task.stage || "Working"}…`
-                    : upkeep?.audit?.auditing
-                      ? upkeep.audit.total
-                        ? `Auditing (${Math.min(100, Math.round(((upkeep.audit.done || 0) / upkeep.audit.total) * 100))}%)…`
-                        : "Auditing library…"
-                      : applyingHygiene
-                        ? "Cleaning storage…"
-                        : scanningHygiene
-                          ? "Inspecting storage…"
-                          : "Inbox active…"}
-              </span>
-            </button>
-          )}
           <ThemeSwitcher />
           <a
             href="/"
@@ -833,6 +831,9 @@ function StudioShell() {
             ))}
           </div>
         )}
+        <BackgroundProgress storage={storageJob} upkeep={upkeep} scans={runningScans} libraries={catalog?.libraries}
+          inbox={inbox} disconnected={hygieneBusy ? storageOffline : pulseOffline}
+          onJobs={tab === "activity" ? undefined : () => switchTab("activity")} />
         <div className="studio-page min-h-0 flex-1">
         {(tab === "library" || catalog) && (
           <div className="h-full" hidden={tab !== "library"} inert={tab !== "library"}>
@@ -876,14 +877,12 @@ function StudioShell() {
         )}
         {tab === "health" && (
           <HealthView
+            openStorage={openStorage}
             upkeep={upkeep}
-            hygiene={hygiene}
-            scanningHygiene={scanningHygiene}
-            applyingHygiene={applyingHygiene}
-            hygieneResult={hygieneResult}
+            storageJob={storageJob}
             onMetadataChanged={() => { void loadCatalog(); setInspectorRefreshKey(n => n + 1); }}
-            onScanHygiene={scanHygiene}
-            onApplyHygiene={applyHygiene}
+            onScanHygiene={() => startStorage()}
+            onApplyHygiene={startStorage}
             onPostUpkeep={postUpkeep}
             onOpenTitle={(id) => {
               setFocusTitleId(id);
@@ -907,13 +906,14 @@ function StudioShell() {
         />}
         {tab === "activity" && (
           <ActivityView
+            onViewStorage={() => { setOpenStorage(true); switchTab("health"); }}
             inbox={inbox}
             upkeep={upkeep}
             scans={scans}
             libraries={catalog?.libraries}
-            scanningHygiene={scanningHygiene}
-            applyingHygiene={applyingHygiene}
+            storageJob={storageJob}
             onReload={() => {
+              if (storageJob?.id !== "") void loadStorage();
               void loadInbox();
               void loadScans();
             }}
