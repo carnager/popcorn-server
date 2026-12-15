@@ -496,7 +496,14 @@ class Api(private val session: Session) {
     }
 
     suspend fun ratings(itemId: Long): ExternalRatings = withContext(Dispatchers.IO) {
-        val o = request("/api/v1/items/$itemId/ratings")
+        parseRatings(request("/api/v1/items/$itemId/ratings"))
+    }
+
+    suspend fun discoverRatings(kind: String, id: Int): ExternalRatings = withContext(Dispatchers.IO) {
+        parseRatings(request("/api/requests/ratings?kind=${enc(kind)}&tmdbId=$id"))
+    }
+
+    private fun parseRatings(o: JSONObject): ExternalRatings =
         ExternalRatings(
             imdbId = o.optString("imdbId"),
             tmdbId = o.optString("tmdbId"),
@@ -505,7 +512,6 @@ class Api(private val session: Session) {
             rottenTomatoesRating = o.optInt("rottenTomatoesRating"),
             metacriticRating = o.optInt("metacriticRating"),
         )
-    }
 
     // The compact response contains every user-specific home row and marker,
     // but skips the 300-item library samples used only by the TV client.

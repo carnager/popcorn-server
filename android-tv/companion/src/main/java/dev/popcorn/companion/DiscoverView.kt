@@ -195,6 +195,7 @@ fun DiscoverPage(
                                 imdbId = "",
                                 librarySeasons = hit.librarySeasons,
                                 status = hit.requestStatus,
+                                rating = hit.rating,
                             )
                         }
                     },
@@ -255,7 +256,7 @@ fun DiscoverPage(
                     ) {
                         items(entries, key = { it.key }) { entry ->
                             val liveReq = requestByMediaKey[entry.mediaRequestKey]
-                            val effectiveStatus = liveReq?.status ?: entry.requestStatus
+                            val effectiveStatus = liveReq?.displayStage ?: entry.requestStatus
                             val effectiveProgress = liveReq?.progress ?: 0.0
                             val canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode"
                             DiscoverRow(
@@ -269,7 +270,7 @@ fun DiscoverPage(
                                 submitting = submittingKeys.contains(entry.mediaRequestKey),
                                 onRequest = {
                                     requestDialogTarget = RequestDraft(entry.requestKind, entry.tmdbId, entry.displayTitle,
-                                        entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus)
+                                        entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus, rating = entry.rating, imdbRating = entry.imdbRating, rottenTomatoes = entry.rottenTomatoes)
                                 },
                                 onWant = { onWant(entry) },
                                 onHide = { onHide(entry) },
@@ -285,7 +286,7 @@ fun DiscoverPage(
 
     openedEntry?.let { entry ->
         val liveReq = requestByMediaKey[entry.mediaRequestKey]
-        val effectiveStatus = liveReq?.status ?: entry.requestStatus
+        val effectiveStatus = liveReq?.displayStage ?: entry.requestStatus
         DiscoverSheet(
             session = session,
             entry = entry,
@@ -295,7 +296,7 @@ fun DiscoverPage(
             onRequest = {
                 openedEntry = null
                 requestDialogTarget = RequestDraft(entry.requestKind, entry.tmdbId, entry.displayTitle,
-                    entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus)
+                    entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus, rating = entry.rating, imdbRating = entry.imdbRating, rottenTomatoes = entry.rottenTomatoes)
             },
             onWant = {
                 onWant(entry)
@@ -344,7 +345,44 @@ private data class RequestDraft(
     val imdbId: String,
     val librarySeasons: List<Int> = emptyList(),
     val status: String = "",
+    val rating: Double = 0.0,
+    val imdbRating: Double = 0.0,
+    val rottenTomatoes: Int = 0,
 )
+
+@Composable
+private fun DiscoverRatings(session: Session, kind: String, id: Int, tmdb: Double, imdb: Double, tomatoes: Int) {
+    var scores by remember(session, kind, id) { mutableStateOf<ExternalRatings?>(null) }
+    LaunchedEffect(session, kind, id) {
+        if (id > 0) {
+            try {
+                scores = Api(session).discoverRatings(kind, id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the scores already supplied by search when offline.
+            }
+        }
+    }
+    val labels = listOfNotNull(
+        (scores?.tmdbRating?.takeIf { it > 0 } ?: tmdb).takeIf { it > 0 }?.let { "TMDb %.1f/10".format(it) },
+        (scores?.imdbRating?.takeIf { it > 0 } ?: imdb).takeIf { it > 0 }?.let { "IMDb %.1f/10".format(it) },
+        (scores?.rottenTomatoesRating?.takeIf { it > 0 } ?: tomatoes).takeIf { it > 0 }?.let { "Rotten Tomatoes $it%" },
+        scores?.metacriticRating?.takeIf { it > 0 }?.let { "Metacritic $it/100" },
+    )
+    if (labels.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            labels.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { label ->
+                        Text(label, color = TextColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(Surface2).padding(10.dp))
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun RecentBrowse(
@@ -381,8 +419,8 @@ private fun RecentBrowse(
                     Text("View queue  ›", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Text(focus.title, color = TextColor, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                RequestStatusBadge(focus.status, focus.progress)
-                if (focus.status == "downloading" && focus.progress > 0) {
+                RequestStatusBadge(focus.displayStage, focus.progress)
+                if ((focus.status == "downloading" || focus.status == "copying") && focus.progress > 0) {
                     LinearProgressIndicator(progress = { (focus.progress / 100).toFloat().coerceIn(0f, 1f) },
                         modifier = Modifier.fillMaxWidth(), color = Teal, trackColor = Line)
                 }
@@ -392,7 +430,7 @@ private fun RecentBrowse(
         if (groups.isNotEmpty()) item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text("Recently available", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = TextColor)
-                Text("New releases outside your library. Tap a poster to check availability.", color = Muted, fontSize = 13.sp)
+                Text("Uploads from the last 7 days outside your library. Tap a poster for details.", color = Muted, fontSize = 13.sp)
             }
         }
         items(groups, key = { it.first }) { (name, cards) ->
@@ -406,7 +444,7 @@ private fun RecentBrowse(
                             Text(hit.title, color = TextColor, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             val req = requests[hit.mediaKey]
-                            val status = req?.status ?: hit.requestStatus
+                            val status = req?.displayStage ?: hit.requestStatus
                             if (status.isNotBlank()) RequestStatusBadge(status, req?.progress ?: 0.0)
                             else if (hit.year > 0) Text(hit.year.toString(), color = Muted, fontSize = 12.sp)
                         }
@@ -495,7 +533,7 @@ private fun RequestSearchContent(
             ) {
                 items(hits, key = { "${it.kind}:${it.tmdbId}" }) { hit ->
                     val liveReq = requestByMediaKey[hit.mediaKey]
-                    val status = liveReq?.status ?: hit.requestStatus
+                    val status = liveReq?.displayStage ?: hit.requestStatus
                     val progress = liveReq?.progress ?: 0.0
                     val isBusy = submittingKeys.contains(hit.mediaKey)
                     RequestSearchRow(
@@ -695,7 +733,7 @@ private fun RequestCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                 )
-                RequestStatusBadge(req.status, req.progress)
+                RequestStatusBadge(req.displayStage, req.progress)
             }
 
             val metaParts = buildList {
@@ -821,11 +859,12 @@ private fun RequestConfirmSheet(
                         )
                     }
                     if (existingRequest != null && existingRequest.isActive) {
-                        RequestStatusBadge(existingRequest.status, existingRequest.progress)
+                        RequestStatusBadge(existingRequest.displayStage, existingRequest.progress)
                     }
                 }
             }
 
+            DiscoverRatings(session, draft.kind, draft.tmdbId, draft.rating, draft.imdbRating, draft.rottenTomatoes)
             if (draft.overview.isNotBlank()) {
                 Text(
                     draft.overview,
@@ -900,7 +939,7 @@ private fun DiscoverSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1) {
         Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -918,8 +957,6 @@ private fun DiscoverSheet(
                     val facts = listOfNotNull(
                         entry.year.takeIf { it > 0 }?.toString(),
                         entry.runtime.takeIf { it > 0 }?.let { "$it min" },
-                        entry.scoreLabel,
-                        entry.rottenTomatoes.takeIf { it > 0 }?.let { "RT $it%" },
                     )
                     if (facts.isNotEmpty()) {
                         Text(facts.joinToString(" · "), color = Muted, fontSize = 13.sp)
@@ -934,6 +971,11 @@ private fun DiscoverSheet(
                         Text("S%02dE%02d".format(entry.season, entry.episode), color = Muted, fontSize = 13.sp)
                     }
                 }
+            }
+            if (entry.kind != "episode") {
+                DiscoverRatings(session, entry.requestKind, entry.tmdbId, entry.rating, entry.imdbRating, entry.rottenTomatoes)
+            } else {
+                entry.scoreLabel?.let { Text(it, color = Teal, fontSize = 13.sp) }
             }
             Text(
                 entry.overview.ifBlank { "No description available." },
@@ -1069,7 +1111,14 @@ private fun RequestStatusBadge(status: String, progress: Double) {
         "approved" -> "Approved" to Teal
         "searching" -> "Searching" to Teal
         "downloading" -> (if (progress > 0) "Downloading ${progress.toInt()}%" else "Downloading") to Accent
-        "copying" -> (if (progress > 0) "Copying ${progress.toInt()}%" else "Copying") to Teal
+        "copying", "transcoding", "staging", "ocr", "analyzing", "queued" -> {
+            val stage = when (status) {
+                "ocr" -> "Subtitle OCR"
+                "queued" -> "Queued for transcoding"
+                else -> status.replaceFirstChar { it.uppercase() }
+            }
+            (if (progress > 0) "$stage ${progress.toInt()}%" else stage) to Teal
+        }
         "importing" -> "Importing" to Teal
         "available" -> "Available" to Teal
         "declined" -> "Declined" to ErrorRed

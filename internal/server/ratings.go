@@ -462,3 +462,72 @@ func nullableInt(v int) any {
 	}
 	return v
 }
+
+// Discover titles have no local item ID. Resolve the provider identity on
+// demand and reuse the same IMDb cache as Trakt recommendations.
+func (a *App) discoverRatings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.requireUser(w, r); !ok {
+		return
+	}
+	q := r.URL.Query()
+	kind := q.Get("kind")
+	id, err := strconv.Atoi(q.Get("tmdbId"))
+	if err != nil || id < 1 || (kind != "movie" && kind != "tv") {
+		http.Error(w, "invalid title", 400)
+		return
+	}
+	key := fmt.Sprintf("discover-ratings:%s:%d", kind, id)
+	var out externalRatings
+	if raw, ok := a.cachedResponse(key); ok && json.Unmarshal(raw, &out) == nil {
+		writeJSON(w, 200, out)
+		return
+	}
+	out.TMDbID = strconv.Itoa(id)
+	out.TMDbConfigured = a.tmdbConfigured()
+	out.OMDbConfigured = strings.TrimSpace(a.config().OMDbAPIKey) != ""
+	if !out.TMDbConfigured {
+		writeJSON(w, 200, out)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	select {
+	case a.ratingsSlots <- struct{}{}:
+		defer func() { <-a.ratingsSlots }()
+	case <-ctx.Done():
+		http.Error(w, "ratings busy", 503)
+		return
+	}
+	var raw struct {
+		Score    float64 `json:"vote_average"`
+		IMDb     string  `json:"imdb_id"`
+		External struct {
+			IMDb string `json:"imdb_id"`
+		} `json:"external_ids"`
+	}
+	if err := a.tmdbGet(ctx, "/3/"+kind+"/"+out.TMDbID, url.Values{"append_to_response": {"external_ids"}}, &raw); err != nil {
+		http.Error(w, "ratings unavailable", 502)
+		return
+	}
+	out.TMDbRating = raw.Score
+	out.IMDbID = strings.ToLower(firstNonEmpty(raw.IMDb, raw.External.IMDb))
+	out.Source = "tmdb"
+	if out.IMDbID != "" {
+		known, _ := a.store.IMDbRatings(ctx, []string{out.IMDbID})
+		if score, ok := known[out.IMDbID]; ok {
+			out.IMDbRating = score.Rating
+			out.RottenTomatoesRating = score.RottenTomatoes
+			out.MetacriticRating = score.Metacritic
+		} else if out.OMDbConfigured {
+			a.fillRatingsFromOMDb(ctx, out.IMDbID, &out)
+			if out.IMDbRating > 0 || out.RottenTomatoesRating > 0 || out.MetacriticRating > 0 {
+				_ = a.store.SaveIMDbRating(ctx, media.IMDbRating{IMDbID: out.IMDbID, Rating: out.IMDbRating, RottenTomatoes: out.RottenTomatoesRating, Metacritic: out.MetacriticRating})
+			}
+		}
+	}
+	if ctx.Err() == nil {
+		data, _ := json.Marshal(out)
+		a.storeCachedResponse(key, data, 6*time.Hour)
+	}
+	writeJSON(w, 200, out)
+}

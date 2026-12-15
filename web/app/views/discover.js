@@ -94,6 +94,7 @@ function normalizeModalItem(item, kindOverride) {
     overview: item.overview || "",
     rating: item.rating || 0,
     imdbRating: item.imdbRating || 0,
+    rottenTomatoes: item.rottenTomatoes || 0,
     runtime: item.runtime || 0,
     genres: item.genres || "",
     reason: cleanReason(item.reason || ""),
@@ -102,6 +103,27 @@ function normalizeModalItem(item, kindOverride) {
     requestStatus: item.requestStatus || "",
     requestId: item.requestId || 0,
   };
+}
+
+function DiscoverRatings({ item }) {
+  const [scores, setScores] = useState({});
+  useEffect(() => {
+    if (!item.tmdbId) return;
+    const controller = new AbortController();
+    api(q("/api/requests/ratings", { kind: item.kind, tmdbId: item.tmdbId }), { signal: controller.signal })
+      .then(data => { if (!controller.signal.aborted && data) setScores(data); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [item.kind, item.tmdbId]);
+  const ratings = [
+    ["TMDb", scores.tmdbRating || item.rating, "/10"],
+    ["IMDb", scores.imdbRating || item.imdbRating, "/10"],
+    ["Rotten Tomatoes", scores.rottenTomatoesRating || item.rottenTomatoes, "%"],
+    ["Metacritic", scores.metacriticRating, "/100"],
+  ].filter(([, value]) => value > 0);
+  return ratings.length > 0 && html`<div class="req-tags" aria-label="Ratings">
+    ${ratings.map(([name, value, scale]) => html`<span key=${name} class="chip">${name} ${scale === "/10" ? value.toFixed(1) : value}${scale}</span>`)}
+  </div>`;
 }
 
 function AvailabilityCheck({ item, onResult }) {
@@ -402,14 +424,6 @@ export function DiscoverView({ query, user }) {
   const visibleRequests = reqFilter === "active" ? requests.filter((r) => ACTIVE_STATUSES.has(r.status)) : requests;
 
   const selectedKey = selected ? `${selected.kind}:${selected.tmdbId}` : "";
-  const selectedRating = selected
-    ? selected.imdbRating
-      ? `IMDb ${selected.imdbRating.toFixed(1)}`
-      : selected.rating > 0
-        ? `★ ${selected.rating.toFixed(1)}`
-        : ""
-    : "";
-
   return html`<main class="page list-page discover-page">
     <header class="page-head discover-head">
       <div>
@@ -431,7 +445,7 @@ export function DiscoverView({ query, user }) {
 
     ${recent.length > 0 && (tab === "upcoming" || (tab === "request" && !searchQ.trim())) && html`
       <section class="section recent-section" aria-label="Recently available">
-        <h2>Recently available <span class="count">${recent.length}</span></h2>
+        <h2>Recently available · Last 7 days <span class="count">${recent.length}</span></h2>
         <div class="recent-strip">
           ${recent.map(item => html`<button type="button" key=${item.kind + ":" + item.tmdbId} class="recent-title"
             onClick=${() => setSelected(normalizeModalItem(item))}>
@@ -691,9 +705,9 @@ export function DiscoverView({ query, user }) {
                   <span class="req-kind-chip">${selected.kind === "tv" ? "TV Show" : "Movie"}</span>
                   ${selected.releaseType && selected.releaseType !== "upcoming" && html`<span class="chip">${releaseTypeLabel(selected.releaseType)}</span>`}
                   ${selected.releaseDate && html`<span class="req-date">${formatDateFull(selected.releaseDate)}</span>`}
-                  ${selectedRating && html`<span class="req-rating">${selectedRating}</span>`}
                   ${selected.runtime > 0 && html`<span>${selected.runtime} min</span>`}
                 </div>
+                <${DiscoverRatings} key=${selectedKey} item=${selected} />
                 ${selected.genres && html`<div class="discover-modal-genres">${selected.genres}</div>`}
                 ${selected.reason && html`<div class="req-reason">${selected.reason}</div>`}
               </div>

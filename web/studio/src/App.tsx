@@ -749,7 +749,7 @@ function StudioShell() {
       </div>
       {menuOpen && <button className="fixed inset-0 z-40 bg-black/50" aria-label="Close menu" onClick={() => setMenuOpen(false)} />}
       {/* Left workstation rail */}
-      <aside data-open={menuOpen} className="studio-rail flex w-[184px] shrink-0 flex-col border-r border-line bg-rail select-none">
+      <aside data-open={menuOpen} className="studio-rail flex w-[204px] shrink-0 flex-col border-r border-line bg-rail select-none">
         <div className="flex items-center gap-2.5 border-b border-line px-3.5 py-3">
           <svg className="h-5 w-5 shrink-0 fill-none stroke-accent" strokeWidth={3.6} strokeLinecap="round" viewBox="0 0 48 48">
             <path d="M39.3 35.1a18.5 18.5 0 1 1 0-22.2" />
@@ -772,20 +772,20 @@ function StudioShell() {
                 aria-current={on ? "page" : undefined}
                 onClick={() => { if (item.id === group) setMenuOpen(false); else switchTab(item.id); }}
                 className={cx(
-                  "flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer",
+                  "flex min-w-0 items-center justify-between gap-1.5 rounded-md px-2 py-2 text-xs font-medium transition-colors cursor-pointer",
                   on
                     ? "bg-accent-soft text-accent"
                     : "text-ink-2 hover:bg-surface hover:text-ink",
                 )}
               >
-                <span className="flex items-center gap-2.5">
+                <span className="flex min-w-0 items-center gap-2 [&>svg]:shrink-0">
                   {item.icon}
-                  <span>{item.label}{item.id === "library" && draft && <span className="text-warn"> · Draft</span>}</span>
+                  <span className="truncate" title={item.label}>{item.label}{item.id === "library" && draft && <span className="text-warn"> · Draft</span>}</span>
                 </span>
                 {item.badge !== undefined && (
                   <span
                     className={cx(
-                      "rounded-full px-1.5 py-0.5 text-[11.5px] font-semibold tabular-nums leading-none",
+                      "shrink-0 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[11.5px] font-semibold tabular-nums leading-none",
                       item.pulse
                         ? "bg-accent text-accent-ink animate-pulse"
                         : on

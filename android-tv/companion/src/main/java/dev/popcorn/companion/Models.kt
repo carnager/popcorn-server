@@ -360,6 +360,21 @@ data class MediaRequest(
     val mediaKey: String get() = "$kind:$tmdbId"
     val isActive: Boolean
         get() = status in setOf("pending", "upcoming", "approved", "searching", "downloading", "copying", "importing")
+    // The bridge keeps its broad transfer status while the transcoder reports
+    // individual steps in the message. Keep queue actions on the raw status.
+    val displayStage: String
+        get() {
+            if (status != "copying") return status
+            val message = statusMessage.lowercase()
+            return when {
+                "ocr" in message || "subtitle" in message -> "ocr"
+                message.startsWith("staging") -> "staging"
+                message.startsWith("queued") || message.startsWith("waiting for desktop") -> "queued"
+                message.startsWith("analy") -> "analyzing"
+                "transcod" in message -> "transcoding"
+                else -> status
+            }
+        }
     val isInFlight: Boolean
         get() = status in setOf("approved", "searching", "downloading", "copying", "importing")
 }

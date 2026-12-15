@@ -277,6 +277,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/trakt/live/hide", a.traktLiveHide)
 	mux.HandleFunc("GET /api/calendar", a.clientCalendar)
 	mux.HandleFunc("POST /api/requests/availability", a.requestAvailability)
+	mux.HandleFunc("GET /api/requests/ratings", a.discoverRatings)
 	mux.HandleFunc("GET /api/requests/recent", a.recentTitles)
 	mux.HandleFunc("POST /api/acquisition/recent", a.acquisitionRecent)
 	mux.HandleFunc("GET /api/requests/search", a.requestsSearch)

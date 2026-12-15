@@ -151,8 +151,8 @@ In Cinnamon, use **Discover** to check a title before requesting it.
 With popcorn-fetch connected at its standard webhook URL, the check shows
 releases matching your quality settings. You can also request a title for
 later. The native Torrent-Syndikat indexer supplies recently uploaded movies
-and shows for the **Recently available** shelf. This is a sample of new
-uploads, so an absent title may still be available through search.
+and shows for the **Recently available** shelf. The shelf covers the last seven days of uploads that meet your quality
+settings, newest first. Older titles may still be available through search.
 
 ## Clients
 

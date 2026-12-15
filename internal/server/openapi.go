@@ -53,6 +53,8 @@ func apiSpec(ops []v1Operation) []byte {
 		}
 		var query []string
 		switch op.path {
+		case "/requests/ratings":
+			query = []string{"kind", "tmdbId"}
 		case "/search":
 			query = []string{"libraryId", "q", "kind", "genre", "sort", "fields", "minRating", "limit", "offset"}
 		case "/tv/seasons", "/tv/episodes":
@@ -81,7 +83,7 @@ func apiSpec(ops []v1Operation) []byte {
 		for _, name := range query {
 			typ := "string"
 			switch name {
-			case "limit", "offset", "revision", "w", "season", "fresh":
+			case "tmdbId", "limit", "offset", "revision", "w", "season", "fresh":
 				typ = "integer"
 			case "minRating":
 				typ = "number"
@@ -95,7 +97,7 @@ func apiSpec(ops []v1Operation) []byte {
 				schema["description"] = "Larger page sizes are clamped."
 				schema["maximum"] = map[string]int{"/items": 2000, "/tv/shows": 1000, "/search": 500}[op.path]
 			}
-			required := name == "id" || name == "revision" || name == "showTitle" || name == "libraryId" && (op.path == "/tv/seasons" || op.path == "/tv/episodes")
+			required := op.path == "/requests/ratings" || name == "id" || name == "revision" || name == "showTitle" || name == "libraryId" && (op.path == "/tv/seasons" || op.path == "/tv/episodes")
 			params = append(params, obj{"name": name, "in": "query", "required": required, "schema": schema})
 		}
 		if len(params) > 0 {

@@ -94,7 +94,7 @@ func (s apiSchemas) response(op v1Operation) obj {
 		model = []media.SeasonSummary{}
 	case "/items/{id}":
 		model = media.Item{}
-	case "/items/{id}/ratings":
+	case "/items/{id}/ratings", "/requests/ratings":
 		model = externalRatings{}
 	case "/items/{id}/streams":
 		model = []media.MediaStream{}

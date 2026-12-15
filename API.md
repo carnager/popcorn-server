@@ -116,9 +116,11 @@ The wanted response advertises `recentReleases` when TMDb is configured.
 With the acquisition credential, send up to 100 entries to
 `POST /api/v1/acquisition/recent` as a JSON array, each with `kind`
 (`movie` or `tv`), `tmdbId` and `added` (Unix seconds). A 204 acknowledges
-the batch. Metadata loads in the background. The server keeps up to 200
-titles per configured language for seven days. Signed-in clients can read
-the newest 40 unowned titles at `GET /api/v1/requests/recent`.
+the batch. Metadata loads in the background. Signed-in clients can read
+all matching titles outside the library from the last seven days at
+`GET /api/v1/requests/recent`, newest upload first. For details, call
+`GET /api/v1/requests/ratings?kind=movie&tmdbId=42` with `movie` or `tv`.
+Missing scores are omitted. Results are cached for six hours.
 
 Send `{"kind":"movie","tmdbId":42}` with a user session to
 `POST /api/v1/requests/availability`. The response contains `state`,

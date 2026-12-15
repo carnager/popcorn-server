@@ -51,6 +51,7 @@ func (a *App) v1Routes() http.Handler {
 		{"GET", "/acquisition/wanted", "Read active requests and monitored series", "acquisition", a.acquisitionWanted},
 		{"POST", "/acquisition/recent", "Publish recent title identifiers", "acquisition", a.acquisitionRecent},
 		{"POST", "/requests/availability", "Check a title without submitting a request", "session", a.requestAvailability},
+		{"GET", "/requests/ratings", "Look up ratings for a movie or series by TMDb ID", "session", a.discoverRatings},
 		{"GET", "/requests/recent", "List recent releases missing from the library", "session", a.recentTitles},
 		{"POST", "/acquisition/status", "Report acquisition progress", "acquisition", a.acquisitionStatus},
 		{"POST", "/acquisition/arrived", "Acknowledge a completed Inbox delivery", "acquisition", a.acquisitionArrived},

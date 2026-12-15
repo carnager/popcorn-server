@@ -47,7 +47,7 @@ func TestRecentAndCheckDoNotRequest(t *testing.T) {
 			fmt.Fprint(w, `{"results":[{"Accepted":true,"Parsed":{"resolution":"1080p","source":"web-dl"},"Release":{"Title":"private-release"}},{"Accepted":false}]}`)
 		case "/3/movie/42", "/3/movie/43", "/3/movie/44":
 			details.Add(1)
-			fmt.Fprintf(w, `{"title":"Fixture","release_date":"2025-01-02","adult":%t,"poster_path":"/test.jpg","overview":"Summary"}`, r.URL.Path == "/3/movie/44")
+			fmt.Fprintf(w, `{"title":"Fixture","release_date":"2025-01-02","adult":%t,"poster_path":"/test.jpg","overview":"Summary","vote_average":7.6,"imdb_id":"tt1234567"}`, r.URL.Path == "/3/movie/44")
 		default:
 			t.Errorf("unexpected call %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -95,4 +95,40 @@ func TestRecentAndCheckDoNotRequest(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM media_requests").Scan(&count); err != nil || count != 0 || searches.Load() != 1 {
 		t.Fatalf("requests %d searches %d error %v", count, searches.Load(), err)
 	}
+
+	t.Run("ratings reuse provider cache", func(t *testing.T) {
+		a.ratingsSlots = make(chan struct{}, 1)
+		if err := a.store.SaveIMDbRating(ctx, media.IMDbRating{IMDbID: "tt1234567", Rating: 8.1, RottenTomatoes: 83, Metacritic: 74}); err != nil {
+			t.Fatal(err)
+		}
+		before := details.Load()
+		for range 2 {
+			r := httptest.NewRequestWithContext(context.WithValue(ctx, authUserContextKey{}, admin), "GET", "/?kind=movie&tmdbId=42", nil)
+			w := httptest.NewRecorder()
+			a.discoverRatings(w, r)
+			var scores externalRatings
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &scores) != nil || scores.TMDbRating != 7.6 || scores.IMDbRating != 8.1 || scores.RottenTomatoesRating != 83 || scores.MetacriticRating != 74 {
+				t.Fatal(w.Body.String())
+			}
+		}
+		if details.Load() != before+1 {
+			t.Fatal("ratings cache miss")
+		}
+	})
+	t.Run("full week without count cap", func(t *testing.T) {
+		for page := range 3 {
+			var batch []recentTitle
+			for i := range 80 {
+				batch = append(batch, recentTitle{"movie", 1000 + page*80 + i, now - 6*86400})
+			}
+			data, _ := json.Marshal(batch)
+			run(a.acquisitionRecent, string(data), 204)
+		}
+		if _, err := db.Exec(`UPDATE recent_releases SET metadata=json_object('kind',kind,'tmdbId',tmdb_id,'title','Fixture '||tmdb_id) WHERE tmdb_id>=1000`); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(run(a.recentTitles, "", 200)), &hits); err != nil || len(hits) != 241 {
+			t.Fatalf("got %d hits, err %v", len(hits), err)
+		}
+	})
 }

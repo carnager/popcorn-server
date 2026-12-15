@@ -83,10 +83,6 @@ func (a *App) acquisitionRecent(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			break
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM recent_releases WHERE rowid IN (SELECT rowid FROM recent_releases WHERE language=? ORDER BY added DESC LIMIT -1 OFFSET 200)`, lang)
-		if err != nil {
-			break
-		}
 	}
 	if err != nil || tx.Commit() != nil {
 		http.Error(w, "cannot store recent releases", 500)
@@ -120,7 +116,7 @@ func (a *App) hydrateRecent(ctx context.Context) {
 		kind, lang string
 		id         int
 	}
-	rows, err := a.store.DB().QueryContext(ctx, `SELECT kind,language,tmdb_id FROM recent_releases WHERE metadata='' AND added>=? ORDER BY added DESC LIMIT 100`, time.Now().Add(-recentLifetime).Unix())
+	rows, err := a.store.DB().QueryContext(ctx, `SELECT kind,language,tmdb_id FROM recent_releases WHERE metadata='' AND added>=? ORDER BY added DESC`, time.Now().Add(-recentLifetime).Unix())
 	if err != nil {
 		return
 	}
@@ -160,6 +156,7 @@ func (a *App) hydrateRecent(ctx context.Context) {
 			}
 			continue
 		}
+		failures = 0
 		hit := RequestSearchHit{Kind: k.kind, TMDbID: k.id, Title: firstNonEmpty(data.Title, data.Name), OriginalTitle: firstNonEmpty(data.OriginalTitle, data.OriginalName), ReleaseDate: firstNonEmpty(data.Release, data.FirstAir), Overview: data.Overview, Rating: data.Rating}
 		if len(hit.ReleaseDate) >= 4 {
 			hit.Year, _ = strconv.Atoi(hit.ReleaseDate[:4])
@@ -226,9 +223,6 @@ func (a *App) recentTitles(w http.ResponseWriter, r *http.Request) {
 				h.RequestID = req.ID
 			}
 			hits = append(hits, h)
-			if len(hits) >= 40 {
-				break
-			}
 		}
 	}
 	writeJSON(w, 200, hits)
