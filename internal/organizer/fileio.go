@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -21,16 +20,6 @@ import (
 var copyRate int64
 
 const copyBuffer = 4 << 20
-
-// openSource opens an original without updating its access time. Originals
-// stay exactly as they were.
-func openSource(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOATIME, 0)
-	if err != nil && errors.Is(err, syscall.EPERM) {
-		return os.Open(path)
-	}
-	return f, err
-}
 
 type pacer struct {
 	start time.Time
