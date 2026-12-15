@@ -67,6 +67,37 @@ Each changed episode in `seasons[].episodes[]` can report its own
 a file changes externally, compare it against the Studio version before
 reconciling. Retain both copies until the desired result is clear.
 
+## Acquisition settings
+
+Administrators use `GET` and `PUT /api/admin/acquisition`. Omit `providers`
+to preserve the current selection. Its `provider` value is `disabled`, `fetch`,
+`bridge` or `arr`. Both `fetch` and `bridge` use the HTTP bridge below. In
+`arr` mode include the desired services together. For example, to enable
+only Sonarr, send the following body with your own URL and key.
+
+```json
+{
+  "providers": {
+    "provider": "arr",
+    "sonarr": {
+      "url": "http://localhost:8989",
+      "apiKey": "replace-me",
+      "qualityProfileId": 3,
+      "rootFolder": "/media/tv"
+    },
+    "syncMonitored": false
+  }
+}
+```
+
+The optional `radarr` object accepts the same fields. A blank or omitted key
+reuses the stored key only for the same service and URL. Responses expose
+`keySet` instead of the key. Keys are stored in the local SQLite database.
+Switching away retains configuration, while omitting a service on an
+`arr` save removes its settings. To discover choices without starting work,
+send `service` (`sonarr` or `radarr`), `url` and `apiKey` to
+`POST /api/admin/acquisition/options`. It returns `profiles` and `roots`.
+
 ## Imports and popcorn-fetch
 
 Administrator sessions can list the 30 most recent import jobs, with active

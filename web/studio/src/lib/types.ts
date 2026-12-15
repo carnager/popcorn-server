@@ -710,7 +710,21 @@ export interface ClientCalendarResponse {
   requests: MediaRequest[];
 }
 
+export interface ArrEndpoint {
+  url: string;
+  apiKey?: string;
+  keySet?: boolean;
+  qualityProfileId: number;
+  rootFolder: string;
+}
+
 export interface AcquisitionConfig {
+  providers: {
+    provider: "disabled" | "fetch" | "arr" | "bridge";
+    sonarr: ArrEndpoint;
+    radarr: ArrEndpoint;
+    syncMonitored: boolean;
+  };
   webhookUrl: string;
   apiTokenSet: boolean;
   apiTokenPreview?: string;

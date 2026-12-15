@@ -36,6 +36,9 @@ type Options struct {
 }
 
 type App struct {
+	arrWake           chan struct{}
+	arrMu             sync.Mutex
+	arrCancel         context.CancelFunc
 	storageJob        atomic.Pointer[storageJob]
 	agent             *nasagent.Agent
 	releaseWork       sync.Map
@@ -112,6 +115,7 @@ type loginAttempt struct {
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
+		arrWake:      make(chan struct{}, 1),
 		agent:        opts.Agent,
 		releaseSlots: make(chan struct{}, 4),
 		ratingsSlots: make(chan struct{}, 3),
@@ -151,6 +155,7 @@ func New(opts Options) *App {
 	go app.artworkHashWorker()
 	go app.traktCollectionWorker()
 	go app.traktLiveWorker()
+	app.restartArr()
 	return app
 }
 
@@ -277,6 +282,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/requests/monitored/{tmdbId}", a.requestsMonitoredDelete)
 	mux.HandleFunc("GET /api/admin/acquisition", a.adminAcquisitionGet)
 	mux.HandleFunc("PUT /api/admin/acquisition", a.adminAcquisitionSave)
+	mux.HandleFunc("POST /api/admin/acquisition/options", a.adminArrOptions)
 	mux.HandleFunc("POST /api/admin/acquisition/test", a.adminAcquisitionTestWebhook)
 	mux.HandleFunc("GET /api/acquisition/wanted", a.acquisitionWanted)
 	mux.HandleFunc("POST /api/acquisition/status", a.acquisitionStatus)

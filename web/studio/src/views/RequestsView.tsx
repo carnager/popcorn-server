@@ -413,7 +413,7 @@ export function RequestsView({
     setBusyId(id);
     try {
       await api(`/api/requests/${id}/approve`, { method: "POST" });
-      toast("Request approved & dispatched", "ok");
+      toast("Request approved", "ok");
       await loadRequests();
       onRequestsChanged();
     } catch (e) {
@@ -553,7 +553,7 @@ export function RequestsView({
             size="sm"
             variant="ghost"
             onClick={onOpenAcquisitionSettings}
-            title="Configure external acquisition webhook, API token, and auto-approve policy"
+            title="Configure acquisition providers and automatic approvals"
           >
             <Settings className="h-3.5 w-3.5" />
             Acquisition settings
@@ -766,7 +766,7 @@ export function RequestsView({
                 title={requests.length === 0 ? "No media requests yet" : "No matching requests"}
                 subtitle={
                   requests.length === 0
-                    ? "User requests from Cinnamon clients and Studio appear here. Approved requests are pushed to your external acquisition service."
+                    ? "User requests from Cinnamon clients and Studio appear here. Approved requests go to the configured acquisition provider."
                     : "Try clearing the filter or search."
                 }
                 action={
@@ -1096,7 +1096,7 @@ export function RequestsView({
               Monitored
             </Pill>
             <span className="text-[12px] text-ink-3 hidden lg:inline">
-              Enabled shows are exposed in <code className="font-mono">/api/acquisition/wanted</code> with their existing episodes so your external service can grab new ones.
+              The bridge shares enabled shows with your downloader. For Sonarr, enable monitored shows in Acquisition settings.
             </span>
             <label className="relative ml-auto flex items-center w-60">
               <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />

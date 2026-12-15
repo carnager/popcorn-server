@@ -7,8 +7,8 @@ You can also use the desktop mpv client or [build your own client](API.md).
 
 The server runs without a NAS helper or acquisition service. An optional
 [popcorn-watch](packaging/popcorn-watch.md) installation reports local changes
-from a storage host. The optional popcorn-fetch service handles acquisition
-through the HTTP bridge.
+from a storage host. For acquisition, popcornd can connect directly to Sonarr
+and Radarr or use the HTTP bridge with popcorn-fetch or another service.
 
 Each account has its own watch history, resume points, watchlist, and home
 layout. You can arrange shelves around what you watch: recent additions,
@@ -117,6 +117,35 @@ set `reconcileInterval = "0s"` to disable it.
 
 For media on a NAS, [popcorn-watch](packaging/popcorn-watch.md) can run on the
 storage host and notify the server when a folder changes.
+
+## Optional acquisition
+
+Open **Studio → Settings → Acquisition**. Select **Disabled** to handle
+requests manually. Choose **popcorn-fetch** or **Custom bridge** for Inbox
+delivery. Existing bridge installations continue to work under Custom bridge.
+
+For direct integration, select **Sonarr / Radarr** and enable either service
+or both. No adapter process is needed.
+
+1. Enter the service base URL as seen from popcornd, including any proxy
+   prefix, and its API key. Choose **Test and load profiles**.
+2. Select a quality profile and a root folder for new titles. Use a folder
+   that popcornd indexes. Each service can have its own mount path.
+3. Review outstanding requests before saving. Saving starts dispatching
+   approved requests. Stop the old downloader first if switching providers.
+   Changing providers leaves jobs already submitted to the previous service
+   under its control.
+
+Sonarr handles shows by TVDB ID and Radarr handles movies by TMDB ID.
+They import directly into the library, bypassing Inbox. Existing titles
+keep their paths, quality profiles and monitoring settings. The optional
+monitored shows setting adds missing series to Sonarr for future episodes
+without requesting a backfill. Turning it off leaves those series in Sonarr.
+
+Follow progress in **Inbox → Requests & discovery**. The server checks active
+queues every 30 seconds. Availability depends on a library scan. Enable
+`autoScan`, use popcorn-watch or run **Update Libraries**. For a failed
+submission, check the message and the provider before approving it again.
 
 ## Clients
 

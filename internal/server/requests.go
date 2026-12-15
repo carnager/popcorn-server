@@ -100,12 +100,13 @@ type RequestSearchHit struct {
 
 // AcquisitionConfig holds runtime settings for external acquisition integration.
 type AcquisitionConfig struct {
-	WebhookURL       string  `json:"webhookUrl"`
-	APITokenSet      bool    `json:"apiTokenSet"`
-	APITokenPreview  string  `json:"apiTokenPreview,omitempty"`
-	APIToken         string  `json:"apiToken,omitempty"` // populated only when freshly generated
-	AutoApproveMode  string  `json:"autoApproveMode"`    // "admin" (default), "all", or "users"
-	AutoApproveUsers []int64 `json:"autoApproveUsers"`
+	Providers        acquisitionProviders `json:"providers"`
+	WebhookURL       string               `json:"webhookUrl"`
+	APITokenSet      bool                 `json:"apiTokenSet"`
+	APITokenPreview  string               `json:"apiTokenPreview,omitempty"`
+	APIToken         string               `json:"apiToken,omitempty"` // populated only when freshly generated
+	AutoApproveMode  string               `json:"autoApproveMode"`    // "admin" (default), "all", or "users"
+	AutoApproveUsers []int64              `json:"autoApproveUsers"`
 }
 
 func normalizeRequestKind(raw string) string {
@@ -187,6 +188,7 @@ func (a *App) loadAcquisitionSettings(ctx context.Context) (cfg AcquisitionConfi
 	if err != nil {
 		return cfg, ""
 	}
+	cfg.Providers = storedProviders(all).public()
 	cfg.WebhookURL = strings.TrimSpace(all["acquisition.webhookUrl"])
 	rawToken = strings.TrimSpace(all["acquisition.apiToken"])
 	if rawToken != "" {
@@ -226,7 +228,10 @@ func (a *App) userCanAutoApprove(ctx context.Context, user auth.User) bool {
 // requireAcquisitionAuth authorizes external acquisition bridge requests using
 // either the configured shared bearer token or an authenticated admin session.
 func (a *App) requireAcquisitionAuth(w http.ResponseWriter, r *http.Request) bool {
-	_, rawToken := a.loadAcquisitionSettings(r.Context())
+	cfg, rawToken := a.loadAcquisitionSettings(r.Context())
+	if !cfg.Providers.bridge() {
+		rawToken = ""
+	}
 	if rawToken != "" {
 		if header := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(header), "bearer ") {
 			got := strings.TrimSpace(header[7:])
@@ -616,7 +621,14 @@ func (a *App) dispatchAcquisitionWebhook(event string, payload any) {
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
 	cfg, rawToken := a.loadAcquisitionSettings(ctx)
-	if cfg.WebhookURL == "" {
+	if cfg.Providers.Provider == "arr" {
+		select {
+		case a.arrWake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	if !cfg.Providers.bridge() || cfg.WebhookURL == "" {
 		return
 	}
 	switch p := payload.(type) {
@@ -997,6 +1009,11 @@ func (a *App) requestsApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// A repeated approval must not trigger a second provider search.
+	if existing.Status != reqStatusPending && existing.Status != reqStatusFailed && existing.Status != reqStatusDeclined {
+		writeJSON(w, http.StatusOK, existing)
+		return
+	}
 	nextStatus := reqStatusApproved
 	nextMsg := ""
 	if isUpcomingReleaseDate(existing.ReleaseDate) {
@@ -1004,10 +1021,10 @@ func (a *App) requestsApprove(w http.ResponseWriter, r *http.Request) {
 		nextMsg = "Releases " + existing.ReleaseDate
 	}
 	now := time.Now().UTC().Format("2006-01-02 15:04:05")
-	_, err = a.store.DB().ExecContext(r.Context(), `
+	result, err := a.store.DB().ExecContext(r.Context(), `
 		UPDATE media_requests
 		SET status = ?, status_message = ?, progress = 0, approved_by = ?, approved_at = ?, updated_at = CURRENT_TIMESTAMP
-		WHERE id = ?`, nextStatus, nextMsg, admin.ID, now, id)
+		WHERE id = ? AND status = ?`, nextStatus, nextMsg, admin.ID, now, id, existing.Status)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -1017,7 +1034,7 @@ func (a *App) requestsApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if updated.Status == reqStatusApproved {
+	if count, _ := result.RowsAffected(); count == 1 && updated.Status == reqStatusApproved {
 		go a.dispatchAcquisitionWebhook("request.approved", updated)
 	}
 	writeJSON(w, http.StatusOK, updated)
@@ -1272,68 +1289,86 @@ func (a *App) adminAcquisitionSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		WebhookURL       *string `json:"webhookUrl"`
-		APIToken         *string `json:"apiToken"`
-		GenerateToken    bool    `json:"generateToken"`
-		ClearToken       bool    `json:"clearToken"`
-		AutoApproveMode  *string `json:"autoApproveMode"`
-		AutoApproveUsers []int64 `json:"autoApproveUsers"`
+		Providers        *acquisitionProviders `json:"providers"`
+		WebhookURL       *string               `json:"webhookUrl"`
+		APIToken         *string               `json:"apiToken"`
+		GenerateToken    bool                  `json:"generateToken"`
+		ClearToken       bool                  `json:"clearToken"`
+		AutoApproveMode  *string               `json:"autoApproveMode"`
+		AutoApproveUsers []int64               `json:"autoApproveUsers"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "invalid json", http.StatusBadRequest)
 		return
 	}
-	if body.WebhookURL != nil {
-		rawURL := strings.TrimSpace(*body.WebhookURL)
-		if rawURL != "" {
-			u, err := url.Parse(rawURL)
-			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-				http.Error(w, "webhookUrl must be a valid http(s) URL", http.StatusBadRequest)
-				return
-			}
-		}
-		if err := a.saveAppSetting(r.Context(), "acquisition.webhookUrl", rawURL); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+	changes := map[string]string{}
+	if body.Providers != nil {
+		all, err := a.readAllAppSettings(r.Context())
+		if err != nil {
+			http.Error(w, "cannot read provider settings", 500)
 			return
 		}
+		if err := body.Providers.prepare(storedProviders(all)); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		data, _ := json.Marshal(body.Providers)
+		changes["acquisition.providers"] = string(data)
+	}
+	if body.WebhookURL != nil {
+		raw := strings.TrimSpace(*body.WebhookURL)
+		u, err := url.Parse(raw)
+		if raw != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
+			http.Error(w, "webhookUrl must be a valid http(s) URL", 400)
+			return
+		}
+		changes["acquisition.webhookUrl"] = raw
 	}
 	var generatedToken string
 	if body.ClearToken {
-		_ = a.deleteAppSetting(r.Context(), "acquisition.apiToken")
+		changes["acquisition.apiToken"] = ""
 	} else if body.GenerateToken {
 		buf := make([]byte, 32)
 		if _, err := rand.Read(buf); err != nil {
-			http.Error(w, "could not generate token", http.StatusInternalServerError)
+			http.Error(w, "could not generate token", 500)
 			return
 		}
 		generatedToken = "pop_" + hex.EncodeToString(buf)
-		if err := a.saveAppSetting(r.Context(), "acquisition.apiToken", generatedToken); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+		changes["acquisition.apiToken"] = generatedToken
 	} else if body.APIToken != nil && strings.TrimSpace(*body.APIToken) != "" {
-		if err := a.saveAppSetting(r.Context(), "acquisition.apiToken", strings.TrimSpace(*body.APIToken)); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+		changes["acquisition.apiToken"] = strings.TrimSpace(*body.APIToken)
 	}
 	if body.AutoApproveMode != nil {
 		m := strings.TrimSpace(*body.AutoApproveMode)
 		if m != "admin" && m != "all" && m != "users" {
-			http.Error(w, "autoApproveMode must be admin, all, or users", http.StatusBadRequest)
+			http.Error(w, "autoApproveMode must be admin, all, or users", 400)
 			return
 		}
-		if err := a.saveAppSetting(r.Context(), "requests.autoApproveMode", m); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
+		changes["requests.autoApproveMode"] = m
 	}
 	if body.AutoApproveUsers != nil {
-		if raw, err := json.Marshal(body.AutoApproveUsers); err == nil {
-			_ = a.saveAppSetting(r.Context(), "requests.autoApproveUsers", string(raw))
+		data, _ := json.Marshal(body.AutoApproveUsers)
+		changes["requests.autoApproveUsers"] = string(data)
+	}
+	tx, err := a.store.DB().BeginTx(r.Context(), nil)
+	if err != nil {
+		http.Error(w, "cannot save settings", 500)
+		return
+	}
+	defer tx.Rollback()
+	for key, value := range changes {
+		if _, err = tx.ExecContext(r.Context(), `INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value); err != nil {
+			http.Error(w, "cannot save settings", 500)
+			return
 		}
 	}
-
+	if err = tx.Commit(); err != nil {
+		http.Error(w, "cannot save settings", 500)
+		return
+	}
+	if body.Providers != nil {
+		a.restartArr()
+	}
 	cfg, _ := a.loadAcquisitionSettings(r.Context())
 	if generatedToken != "" {
 		cfg.APIToken = generatedToken
@@ -1346,7 +1381,7 @@ func (a *App) adminAcquisitionTestWebhook(w http.ResponseWriter, r *http.Request
 		return
 	}
 	cfg, rawToken := a.loadAcquisitionSettings(r.Context())
-	if cfg.WebhookURL == "" {
+	if !cfg.Providers.bridge() || cfg.WebhookURL == "" {
 		http.Error(w, "webhookUrl is not configured", http.StatusBadRequest)
 		return
 	}

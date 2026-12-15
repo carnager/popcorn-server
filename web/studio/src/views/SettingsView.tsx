@@ -22,6 +22,7 @@ import { api, q } from "../lib/api";
 import { cx, formatBytes } from "../lib/format";
 import type {
   AcquisitionConfig,
+  ArrEndpoint,
   AdminLibrariesResponse,
   AdminLibrary,
   AdminSettings,
@@ -107,7 +108,7 @@ export function SettingsView({
   const keywords: Record<SettingsSection, string> = {
     libraries: "folders paths nfo metadata language pause exports portraits actors",
     integrations: "tmdb tvdb trakt omdb fanart credentials keys",
-    acquisition: "popcorn-fetch requests downloads webhook token bridge",
+    acquisition: "sonarr radarr popcorn-fetch requests downloads webhook token bridge",
     transcode: "ffmpeg subtitles hardware playback youtube cookies yt-dlp",
     scanner: "scan interval schedule automatic detection",
     users: "permissions access password accounts admin",
@@ -2360,6 +2361,91 @@ function AppBuildCard({
   );
 }
 
+type ArrOptions = { profiles: { id: number; name: string }[]; roots: { path: string }[] };
+const emptyEndpoint: ArrEndpoint = { url: "", qualityProfileId: 0, rootFolder: "" };
+
+function ArrSettings({ service, value, onChange }: {
+  service: "sonarr" | "radarr";
+  value: ArrEndpoint;
+  onChange: (patch: Partial<ArrEndpoint>) => void;
+}) {
+  const name = service === "sonarr" ? "Sonarr" : "Radarr";
+  const [enabled, setEnabled] = useState(Boolean(value.url));
+  const [options, setOptions] = useState<ArrOptions>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const connect = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<ArrOptions>("/api/admin/acquisition/options", {
+        method: "POST", body: { service, url: value.url, apiKey: value.apiKey },
+      });
+      setOptions(result);
+      onChange({
+        qualityProfileId: result.profiles.some(p => p.id === value.qualityProfileId) ? value.qualityProfileId : 0,
+        rootFolder: result.roots.some(r => r.path === value.rootFolder) ? value.rootFolder : "",
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <fieldset disabled={busy} className="flex flex-col gap-3 rounded-lg border border-line p-3 text-xs">
+      <label className="flex items-center gap-2 font-semibold text-ink">
+        <input type="checkbox" className="accent-accent" checked={enabled} onChange={e => {
+          setEnabled(e.target.checked);
+          if (!e.target.checked) {
+            onChange({ ...emptyEndpoint, apiKey: "", keySet: false });
+            setOptions(undefined);
+            setError("");
+          }
+        }} />
+        {name} · {service === "sonarr" ? "TV shows" : "Movies"}
+      </label>
+      {enabled && <>
+        <label className="flex flex-col gap-1">Base URL
+          <input className={inputCls} placeholder={service === "sonarr" ? "http://localhost:8989" : "http://localhost:7878"}
+            value={value.url} onChange={e => {
+              setOptions(undefined);
+              setError("");
+              onChange({ ...emptyEndpoint, url: e.target.value, apiKey: "", keySet: false });
+            }} />
+        </label>
+        <label className="flex flex-col gap-1">API key
+          <input type="password" autoComplete="new-password" className={inputCls} placeholder={value.keySet ? "Saved · Leave blank to keep" : "Paste API key"}
+            value={value.apiKey || ""} onChange={e => {
+              setOptions(undefined);
+              setError("");
+              onChange({ apiKey: e.target.value, rootFolder: "", qualityProfileId: 0 });
+            }} />
+        </label>
+        <Button size="sm" loading={busy} disabled={!value.url || (!value.apiKey && !value.keySet)} onClick={() => void connect()}>
+          Test and load profiles
+        </Button>
+        {error && <span role="alert" className="text-warn">{error}</span>}
+        {options ? <>
+          <span role="status" className="text-ok">Connected to {name}</span>
+          <label className="flex flex-col gap-1">Quality profile
+            <select className={inputCls} value={value.qualityProfileId} onChange={e => onChange({ qualityProfileId: Number(e.target.value) })}>
+              <option value={0}>Choose profile</option>
+              {options.profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col gap-1">Root folder
+            <select className={inputCls} value={value.rootFolder} onChange={e => onChange({ rootFolder: e.target.value })}>
+              <option value="">Choose folder</option>
+              {options.roots.map(r => <option key={r.path}>{r.path}</option>)}
+            </select>
+          </label>
+        </> : value.rootFolder && <span className="break-all text-ink-2">Profile #{value.qualityProfileId} · {value.rootFolder}</span>}
+      </>}
+    </fieldset>
+  );
+}
+
 function AcquisitionPanel({ users }: { users: User[] }) {
   const { toast } = useToast();
   const [cfg, setCfg] = useState<AcquisitionConfig | null>(null);
@@ -2394,8 +2480,9 @@ function AcquisitionPanel({ users }: { users: User[] }) {
       const res = await api<AcquisitionConfig>("/api/admin/acquisition", {
         method: "PUT",
         body: {
-          webhookUrl,
-          apiToken: tokenInput.trim() || undefined,
+          providers: cfg?.providers,
+          webhookUrl: bridge ? webhookUrl : undefined,
+          apiToken: bridge ? tokenInput.trim() || undefined : undefined,
           generateToken: extra?.generateToken || false,
           clearToken: extra?.clearToken || false,
           autoApproveMode: autoMode,
@@ -2445,6 +2532,8 @@ function AcquisitionPanel({ users }: { users: User[] }) {
     setAutoUsers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const provider = cfg?.providers.provider;
+  const bridge = provider === "fetch" || provider === "bridge";
   const nonAdminUsers = users.filter((u) => !u.isAdmin);
 
   return (
@@ -2452,13 +2541,44 @@ function AcquisitionPanel({ users }: { users: User[] }) {
       <div>
         <h2 className="text-sm font-semibold text-ink">Acquisition</h2>
         <p className="mt-0.5 text-xs text-ink-3">
-          Connect popcorn-fetch or another service to deliver approved requests and monitored shows to the Inbox.
+          Choose how popcornd handles approved requests.
         </p>
       </div>
 
-      {/* Webhook & Shared Token */}
+
       <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {cfg && <label className="flex flex-col gap-1 text-xs font-medium">Acquisition provider
+          <select className={inputCls} value={provider} onChange={e => {
+            const next = e.target.value as AcquisitionConfig["providers"]["provider"];
+            setCfg({ ...cfg, providers: { ...cfg.providers, provider: next } });
+            setTestResult(undefined);
+          }}>
+            <option value="disabled">Disabled</option>
+            <option value="fetch">popcorn-fetch</option>
+            <option value="arr">Sonarr / Radarr</option>
+            <option value="bridge">Custom bridge</option>
+          </select>
+        </label>}
+        {provider === "disabled" && <p className="text-xs text-ink-2">Requests stay in popcornd for manual handling.</p>}
+        {cfg && provider === "arr" && <>
+          <p className="text-xs text-ink-2">
+            Saving sends approved requests to each enabled service. Choose folders that popcornd scans.
+            Sonarr and Radarr import directly into their libraries. Stop any previous downloader first.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+            {(["sonarr", "radarr"] as const).map(service => (
+              <ArrSettings key={service} service={service} value={cfg.providers[service]} onChange={patch =>
+                setCfg(prev => prev && ({ ...prev, providers: { ...prev.providers, [service]: { ...prev.providers[service], ...patch } } }))
+              } />
+            ))}
+          </div>
+          {cfg.providers.sonarr.url && <label className="flex items-start gap-2 text-xs">
+            <input type="checkbox" className="accent-accent" checked={cfg.providers.syncMonitored}
+              onChange={e => setCfg({ ...cfg, providers: { ...cfg.providers, syncMonitored: e.target.checked } })} />
+            Add monitored shows missing from Sonarr for future episodes. Existing Sonarr settings stay unchanged.
+          </label>}
+        </>}
+        {bridge && <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="flex flex-col gap-1.5">
             <label className="text-[11.5px] font-semibold uppercase tracking-wider text-ink-3">
               Outbound Webhook URL
@@ -2531,7 +2651,7 @@ function AcquisitionPanel({ users }: { users: User[] }) {
               </div>
             )}
           </div>
-        </div>
+        </div>}
 
         {/* Auto-approve policy */}
         <div className="pt-3 border-t border-line flex flex-col gap-2">
@@ -2584,15 +2704,14 @@ function AcquisitionPanel({ users }: { users: User[] }) {
         </div>
 
         <div className="flex justify-end pt-2 border-t border-line">
-          <Button size="sm" variant="primary" loading={saving} onClick={() => void save()}>
+          <Button size="sm" variant="primary" disabled={!cfg} loading={saving} onClick={() => void save()}>
             <Save className="h-3.5 w-3.5" />
             Save settings
           </Button>
         </div>
       </div>
 
-      {/* Bridge API Reference */}
-      <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-2.5 text-xs">
+      {bridge && <div className="rounded-lg border border-line bg-surface p-4 flex flex-col gap-2.5 text-xs">
         <div className="font-semibold text-ink">Bridge API Endpoints</div>
         <p className="text-ink-3">
           Authenticate external service requests with <code className="font-mono text-ink-2">Authorization: Bearer &lt;token&gt;</code> or{" "}
@@ -2624,7 +2743,7 @@ function AcquisitionPanel({ users }: { users: User[] }) {
             </div>
           </div>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
