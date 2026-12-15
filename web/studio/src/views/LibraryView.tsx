@@ -13,6 +13,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   Download,
   Film,
   FolderEdit,
@@ -147,6 +148,7 @@ export function LibraryView({
   const { toast } = useToast();
   const [kindFilter, setKindFilter] = useState<"all" | "movie" | "tv">("all");
   const [libFilter, setLibFilter] = useState<string>("all");
+  const [metadataOpen, setMetadataOpen] = useState(false);
   const [facet, setFacet] = useState<Facet>("all");
   const [search, setSearch] = useState("");
   const [sorting, setSorting] = useState<SortingState>([{ id: "title", desc: false }]);
@@ -763,68 +765,84 @@ export function LibraryView({
           <Pill active={facet === "all"} count={counts.total} onClick={() => setFacet("all")}>
             All
           </Pill>
-          <Pill active={facet === "complete"} count={counts.complete} tone="ok" onClick={() => setFacet(facet === "complete" ? "all" : "complete")}>
-            Complete
-          </Pill>
-          {counts.incomplete > 0 && (
-            <Pill active={facet === "incomplete"} count={counts.incomplete} tone="warn" onClick={() => setFacet(facet === "incomplete" ? "all" : "incomplete")}>
-              Incomplete
-            </Pill>
-          )}
-          {counts.missingNfo > 0 && (
-            <Pill active={facet === "missing_nfo"} count={counts.missingNfo} tone="warn" onClick={() => setFacet(facet === "missing_nfo" ? "all" : "missing_nfo")}>
-              No NFO
-            </Pill>
-          )}
-          {counts.missingPoster > 0 && (
-            <Pill active={facet === "missing_poster"} count={counts.missingPoster} tone="warn" onClick={() => setFacet(facet === "missing_poster" ? "all" : "missing_poster")}>
-              No Poster
-            </Pill>
-          )}
-          {counts.missingFanart > 0 && (
-            <Pill active={facet === "missing_fanart"} count={counts.missingFanart} tone="warn" onClick={() => setFacet(facet === "missing_fanart" ? "all" : "missing_fanart")}>
-              No Backdrop
-            </Pill>
-          )}
-          {counts.missingLogo > 0 && (
-            <Pill active={facet === "missing_logo"} count={counts.missingLogo} tone="warn" onClick={() => setFacet(facet === "missing_logo" ? "all" : "missing_logo")}>
-              No Logo
-            </Pill>
-          )}
-          {counts.missingTheme > 0 && (
-            <Pill active={facet === "missing_theme"} count={counts.missingTheme} onClick={() => setFacet(facet === "missing_theme" ? "all" : "missing_theme")}>
-              No Theme
-            </Pill>
-          )}
-          {counts.missingTrailer > 0 && (
-            <Pill active={facet === "missing_trailer"} count={counts.missingTrailer} onClick={() => setFacet(facet === "missing_trailer" ? "all" : "missing_trailer")}>
-              No Trailer
-            </Pill>
-          )}
-          {counts.missingActors > 0 && (
-            <Pill active={facet === "missing_actors"} count={counts.missingActors} onClick={() => setFacet(facet === "missing_actors" ? "all" : "missing_actors")}>
-              Missing Actors
-            </Pill>
-          )}
-          {counts.missingSeasons > 0 && (
-            <Pill active={facet === "missing_seasons"} count={counts.missingSeasons} onClick={() => setFacet(facet === "missing_seasons" ? "all" : "missing_seasons")}>
-              Missing Seasons
-            </Pill>
-          )}
-          {counts.missingStills > 0 && (
-            <Pill active={facet === "missing_stills"} count={counts.missingStills} onClick={() => setFacet(facet === "missing_stills" ? "all" : "missing_stills")}>
-              Missing Stills
-            </Pill>
-          )}
-          {counts.unmatched > 0 && (
-            <Pill active={facet === "unmatched"} count={counts.unmatched} tone="warn" onClick={() => setFacet(facet === "unmatched" ? "all" : "unmatched")}>
-              Unmatched
-            </Pill>
-          )}
           {counts.uhd > 0 && (
             <Pill active={facet === "4k"} count={counts.uhd} onClick={() => setFacet(facet === "4k" ? "all" : "4k")}>
               4K UHD
             </Pill>
+          )}
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-expanded={metadataOpen}
+            onClick={() => {
+              if (metadataOpen && facet !== "4k") setFacet("all");
+              setMetadataOpen(!metadataOpen);
+            }}
+          >
+            Metadata filters
+            <ChevronDown className={cx("h-3.5 w-3.5", metadataOpen && "rotate-180")} />
+          </Button>
+          {metadataOpen && (
+            <>
+              <Pill active={facet === "complete"} count={counts.complete} tone="ok" onClick={() => setFacet(facet === "complete" ? "all" : "complete")}>
+                Complete
+              </Pill>
+              {counts.incomplete > 0 && (
+                <Pill active={facet === "incomplete"} count={counts.incomplete} tone="warn" onClick={() => setFacet(facet === "incomplete" ? "all" : "incomplete")}>
+                  Incomplete
+                </Pill>
+              )}
+              {counts.missingNfo > 0 && (
+                <Pill active={facet === "missing_nfo"} count={counts.missingNfo} tone="warn" onClick={() => setFacet(facet === "missing_nfo" ? "all" : "missing_nfo")}>
+                  No NFO
+                </Pill>
+              )}
+              {counts.missingPoster > 0 && (
+                <Pill active={facet === "missing_poster"} count={counts.missingPoster} tone="warn" onClick={() => setFacet(facet === "missing_poster" ? "all" : "missing_poster")}>
+                  No Poster
+                </Pill>
+              )}
+              {counts.missingFanart > 0 && (
+                <Pill active={facet === "missing_fanart"} count={counts.missingFanart} tone="warn" onClick={() => setFacet(facet === "missing_fanart" ? "all" : "missing_fanart")}>
+                  No Backdrop
+                </Pill>
+              )}
+              {counts.missingLogo > 0 && (
+                <Pill active={facet === "missing_logo"} count={counts.missingLogo} tone="warn" onClick={() => setFacet(facet === "missing_logo" ? "all" : "missing_logo")}>
+                  No Logo
+                </Pill>
+              )}
+              {counts.missingTheme > 0 && (
+                <Pill active={facet === "missing_theme"} count={counts.missingTheme} onClick={() => setFacet(facet === "missing_theme" ? "all" : "missing_theme")}>
+                  No Theme
+                </Pill>
+              )}
+              {counts.missingTrailer > 0 && (
+                <Pill active={facet === "missing_trailer"} count={counts.missingTrailer} onClick={() => setFacet(facet === "missing_trailer" ? "all" : "missing_trailer")}>
+                  No Trailer
+                </Pill>
+              )}
+              {counts.missingActors > 0 && (
+                <Pill active={facet === "missing_actors"} count={counts.missingActors} onClick={() => setFacet(facet === "missing_actors" ? "all" : "missing_actors")}>
+                  Missing Actors
+                </Pill>
+              )}
+              {counts.missingSeasons > 0 && (
+                <Pill active={facet === "missing_seasons"} count={counts.missingSeasons} onClick={() => setFacet(facet === "missing_seasons" ? "all" : "missing_seasons")}>
+                  Missing Seasons
+                </Pill>
+              )}
+              {counts.missingStills > 0 && (
+                <Pill active={facet === "missing_stills"} count={counts.missingStills} onClick={() => setFacet(facet === "missing_stills" ? "all" : "missing_stills")}>
+                  Missing Stills
+                </Pill>
+              )}
+              {counts.unmatched > 0 && (
+                <Pill active={facet === "unmatched"} count={counts.unmatched} tone="warn" onClick={() => setFacet(facet === "unmatched" ? "all" : "unmatched")}>
+                  Unmatched
+                </Pill>
+              )}
+            </>
           )}
         </div>
 
