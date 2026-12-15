@@ -28,6 +28,7 @@ const de: Record<string, string> = {
   Movie: "Film",
   Series: "Serie",
   Watched: "Gesehen",
+  "In your library": "In deiner Mediathek",
   Started: "Angefangen",
   "New movies": "Neue Filme",
   "New series": "Neue Serien",

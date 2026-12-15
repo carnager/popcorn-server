@@ -1,3 +1,4 @@
+import { LibraryBadge } from "./LibraryBadge";
 import { appPath, routePath } from "./paths";
 import { tr, german } from "./language";
 import {
@@ -610,6 +611,7 @@ export function Recent() {
           <article className="card" key={p.id}>
             <Link path={playPath(p.target)} id={"recent" + p.id}>
               <Poster file={p.poster} target={p.target} />
+              <LibraryBadge target={p.target} />
               <PlayTitle play={p} />
               <small>{pretty(p.watched)}</small>
             </Link>

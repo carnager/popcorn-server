@@ -78,6 +78,20 @@ try {
   await page.route("**/caramel/api/v1/tmdb/**", (route) =>
     route.fulfill({ json: { results: [] } }),
   );
+  const lookups = [];
+  await page.route("**/api/caramel/library", (route) => {
+    const { kind, ids } = route.request().postDataJSON();
+    lookups.push({ kind, ids });
+    return route.fulfill({ json: kind === "movie" ? { 42: { libraryItemId: 7 } } : { 77: { libraryTitle: "Series" } } });
+  });
+  await page.route("**/caramel/api/v1/tmdb/search?**", (route) =>
+    route.fulfill({ json: { results: [
+      { id: 42, media_type: "movie", title: "Local movie" },
+      { id: 77, media_type: "movie", title: "Missing movie" },
+      { id: 77, media_type: "tv", name: "Local show" },
+      { id: 42, media_type: "tv", name: "Missing show" },
+    ] } }),
+  );
   await page.route("**/api/v1/libraries", (route) =>
     route.fulfill({ json: ["Movies", "TV shows", "Family", "Documentaries"].map(
       (name, id) => ({ id: String(id), name }),
@@ -99,6 +113,16 @@ try {
   await expect(page).toHaveURL(origin + "/caramel/search?q=Berlin");
   await expect(page.getByRole("searchbox")).toHaveCount(1);
   await expect(search).toHaveValue("Berlin");
+  const badge = page.getByRole("img", { name: "In your library" });
+  await expect(badge).toHaveCount(2);
+  for (const name of ["Local movie", "Local show"]) {
+    const card = page.locator("article.card").filter({ hasText: name });
+    await expect(card.locator(".library-badge")).toBeVisible();
+    await expect(card.locator(".pin")).toHaveAttribute("aria-pressed", "false");
+    await expect(card).not.toContainText(/Watched|Started/);
+  }
+  expect(lookups).toHaveLength(2);
+  expect(lookups.every(({ ids }) => ids.length === 2)).toBe(true);
   await search.fill("Vienna");
   await expect(page).toHaveURL(origin + "/caramel/search?q=Vienna");
   for (const width of [1440, 860, 390, 320]) {

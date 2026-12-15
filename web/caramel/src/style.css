@@ -313,6 +313,19 @@ a:hover b,
 .card small {
   font-size: 13px;
 }
+.library-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  color: #7ce6b2;
+  background: #101114e6;
+  border-radius: 50%;
+  backdrop-filter: blur(8px);
+}
 .pin {
   position: absolute;
   top: 8px;
