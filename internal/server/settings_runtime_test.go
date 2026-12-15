@@ -148,6 +148,35 @@ func TestAdminSettingsLiveReloadAndPersistence(t *testing.T) {
 		}
 	}
 
+	// A second library, then reorder so it comes first.
+	showsDir := t.TempDir()
+	libReq = httptest.NewRequest(http.MethodPost, "/api/admin/libraries", bytes.NewBufferString(`{"name":"Shows","type":"tv","path":`+jsonString(showsDir)+`}`))
+	libReq.Header.Set("Authorization", "Bearer "+adminTok)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, libReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST second library = %d: %s", rec.Code, rec.Body.String())
+	}
+	for _, body := range []string{`{"ids":["shows"]}`, `{"ids":["shows","shows"]}`, `{"ids":["shows","nope"]}`} {
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/libraries/reorder", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer "+adminTok)
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("reorder %s = %d, want 400", body, rec.Code)
+		}
+	}
+	reorder := httptest.NewRequest(http.MethodPost, "/api/admin/libraries/reorder", bytes.NewBufferString(`{"ids":["shows","movies"]}`))
+	reorder.Header.Set("Authorization", "Bearer "+adminTok)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, reorder)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reorder = %d: %s", rec.Code, rec.Body.String())
+	}
+	if libs := app.CurrentConfig().Libraries; len(libs) != 2 || libs[0].ID != "shows" || libs[1].ID != "movies" {
+		t.Fatalf("libraries after reorder = %+v", libs)
+	}
+
 	// Restarting App with same DB reloads persisted settings and libraries.
 	app2 := New(Options{
 		Config: baseCfg,
@@ -157,7 +186,7 @@ func TestAdminSettingsLiveReloadAndPersistence(t *testing.T) {
 	})
 	defer app2.Close()
 	cfg2 := app2.CurrentConfig()
-	if cfg2.LogLevel != "debug" || cfg2.TMDbAPIKey != "my-tmdb-secret-9999" || len(cfg2.Libraries) != 1 || !cfg2.Libraries[0].PauseNFOExports {
+	if cfg2.LogLevel != "debug" || cfg2.TMDbAPIKey != "my-tmdb-secret-9999" || len(cfg2.Libraries) != 2 || cfg2.Libraries[0].ID != "shows" || cfg2.Libraries[1].ID != "movies" || !cfg2.Libraries[1].PauseNFOExports {
 		t.Fatalf("restarted config did not persist runtime settings: %+v", cfg2)
 	}
 }

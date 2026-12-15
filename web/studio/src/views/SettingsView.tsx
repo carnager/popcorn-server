@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Copy,
   Cpu,
@@ -436,6 +438,26 @@ function LibrariesPanel({
   const libs = data?.libraries || [];
   const locked = Boolean(data?.lockedByEnv);
 
+  // Library order is the order Popcorn shows them in: navigation, home and every client.
+  const moveLibrary = async (index: number, delta: number) => {
+    const ids = libs.map((l) => l.id);
+    const target = index + delta;
+    if (target < 0 || target >= ids.length) return;
+    [ids[index], ids[target]] = [ids[target], ids[index]];
+    setSaving(true);
+    try {
+      const next = await api<AdminLibrariesResponse>("/api/admin/libraries/reorder", {
+        method: "POST",
+        body: { ids },
+      });
+      onUpdated(next);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -445,7 +467,8 @@ function LibrariesPanel({
             <EnvLockBadge locked={locked} />
           </h2>
           <p className="text-xs text-ink-3">
-            Changes apply immediately across Cinnamon, Cinnamon Studio, and the background scanner.
+            Changes apply immediately across Cinnamon, Cinnamon Studio, and the background scanner. Use the arrows to
+            set the order libraries appear in.
           </p>
         </div>
         <Button size="sm" variant="secondary" loading={scanning} onClick={() => void triggerScan()}>
@@ -459,7 +482,7 @@ function LibrariesPanel({
         {libs.length > 0 && (
           <div
             className="hidden xl:grid items-center gap-3 border-b border-line bg-rail px-4 py-2 text-[11.5px] font-semibold uppercase tracking-wider text-ink-3 select-none"
-            style={{ gridTemplateColumns: "minmax(150px,1.1fr) 88px minmax(180px,1.6fr) 76px 90px 168px" }}
+            style={{ gridTemplateColumns: "minmax(150px,1.1fr) 88px minmax(180px,1.6fr) 76px 90px 224px" }}
           >
             <div>Library</div>
             <div>Type</div>
@@ -473,7 +496,7 @@ function LibrariesPanel({
           {libs.length === 0 ? (
             <div className="p-6 text-center text-xs text-ink-3">No libraries configured yet. Add one below.</div>
           ) : (
-            libs.map((lib) => {
+            libs.map((lib, index) => {
               const isEditing = editingId === lib.id;
               return (
                 <div key={lib.id} className="px-4 py-2.5">
@@ -527,7 +550,7 @@ function LibrariesPanel({
                     </div>
                   ) : (
                     <div
-                      className="grid grid-cols-1 xl:grid-cols-[minmax(150px,1.1fr)_88px_minmax(180px,1.6fr)_76px_90px_168px] items-center gap-2 md:gap-3"
+                      className="grid grid-cols-1 xl:grid-cols-[minmax(150px,1.1fr)_88px_minmax(180px,1.6fr)_76px_90px_224px] items-center gap-2 md:gap-3"
                     >
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-[13px] text-ink">{lib.name}</div>
@@ -566,6 +589,30 @@ function LibrariesPanel({
                           <RefreshCw className="h-3 w-3" />
                           Scan
                         </Button>
+                        {!locked && libs.length > 1 && (
+                          <>
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={saving || index === 0}
+                              onClick={() => void moveLibrary(index, -1)}
+                              title={`Move ${lib.name} up`}
+                              aria-label={`Move ${lib.name} up`}
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={saving || index === libs.length - 1}
+                              onClick={() => void moveLibrary(index, 1)}
+                              title={`Move ${lib.name} down`}
+                              aria-label={`Move ${lib.name} down`}
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </Button>
+                          </>
+                        )}
                         {!locked && (
                           <>
                             <Button

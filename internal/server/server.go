@@ -204,6 +204,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/libraries", a.adminListLibraries)
 	mux.HandleFunc("POST /api/admin/libraries", a.adminCreateLibrary)
 	mux.HandleFunc("PUT /api/admin/libraries/{id}", a.adminUpdateLibrary)
+	mux.HandleFunc("POST /api/admin/libraries/reorder", a.adminReorderLibraries)
 	mux.HandleFunc("DELETE /api/admin/libraries/{id}", a.adminDeleteLibrary)
 	mux.HandleFunc("GET /api/libraries", a.libraries)
 	mux.HandleFunc("GET /api/home", a.home)
