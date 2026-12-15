@@ -118,11 +118,15 @@ try {
   await expect(page).toHaveURL(origin + "/caramel/search?q=Berlin");
   await expect(page.getByRole("searchbox")).toHaveCount(1);
   await expect(search).toHaveValue("Berlin");
-  const badge = page.getByRole("img", { name: "In your library" });
-  await expect(badge).toHaveCount(2);
+  const availability = page.getByText("In your library", { exact: true });
+  await expect(availability).toHaveCount(2);
   for (const name of ["Local movie", "Local show"]) {
     const card = page.locator("article.card").filter({ hasText: name });
-    await expect(card.locator(".library-badge")).toBeVisible();
+    const label = card.getByText("In your library", { exact: true });
+    await expect(label).toBeVisible();
+    await expect(card.locator(".marks .mark")).toHaveCount(0);
+    const poster = await card.locator(".art").boundingBox();
+    expect((await label.boundingBox()).y).toBeGreaterThanOrEqual(poster.y + poster.height);
     await expect(card.locator(".pin")).toHaveAttribute("aria-pressed", "false");
     await expect(card).not.toContainText(/Watched|Started/);
   }
@@ -131,10 +135,9 @@ try {
   const marks = movie.locator(".marks");
   const pin = movie.locator(".pin");
   await expect(marks).toHaveCSS("right", "8px");
-  await expect(movie.locator(".library-badge")).toHaveCSS("height", "24px");
-  await expect(movie.locator(".library-badge")).toHaveCSS("background-color", "rgb(73, 196, 143)");
   await movie.hover();
   await expect(marks).toHaveCSS("opacity", "0");
+  await expect(movie.locator(".library-label")).toHaveCSS("opacity", "1");
   await expect(movie.locator(".card-actions")).toHaveCSS("opacity", "1");
   await expect(pin).toHaveCSS("height", "34px");
   await pin.click();

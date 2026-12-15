@@ -312,6 +312,19 @@ a:hover b,
 .card small {
   font-size: 13px;
 }
+.library-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  color: #92bff4;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.library-label svg {
+  flex: none;
+}
 .cover-actions {
   position: absolute;
   inset: 0 0 auto;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Eye } from "lucide-react";
+import { Library } from "lucide-react";
 import { catalog } from "./catalog";
 import { tr } from "./language";
 
@@ -57,15 +57,11 @@ export function useLibraryMatch(target: string) {
   return result?.target === target ? result.match : undefined;
 }
 
-export function LibraryBadge({ target }: { target: string }) {
-  return useLibraryMatch(target) ? <LibraryMark /> : null;
-}
-
-export function LibraryMark() {
-  const label = tr("In your library");
+export function LibraryLabel() {
   return (
-    <span className="library-badge mark mark-seen" role="img" aria-label={label} title={label}>
-      <Eye size={14} aria-hidden="true" />
+    <span className="library-label">
+      <Library size={14} aria-hidden="true" />
+      {tr("In your library")}
     </span>
   );
 }

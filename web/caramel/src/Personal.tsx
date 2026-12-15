@@ -1,4 +1,4 @@
-import { LibraryBadge } from "./LibraryBadge";
+import { LibraryLabel, useLibraryMatch } from "./LibraryMatch";
 import { appPath, routePath } from "./paths";
 import { tr, german } from "./language";
 import {
@@ -586,6 +586,10 @@ function PlayTitle({ play }: { play: Play }) {
     </>
   );
 }
+function RecentAvailability({ target }: { target: string }) {
+  return useLibraryMatch(target) ? <LibraryLabel /> : null;
+}
+
 export function Recent() {
   const { plays } = useActivity();
   const seen = new Set<string>();
@@ -611,9 +615,9 @@ export function Recent() {
           <article className="card" key={p.id}>
             <Link path={playPath(p.target)} id={"recent" + p.id}>
               <Poster file={p.poster} target={p.target} />
-              <div className="marks"><LibraryBadge target={p.target} /></div>
               <PlayTitle play={p} />
               <small>{pretty(p.watched)}</small>
+              <RecentAvailability target={p.target} />
             </Link>
           </article>
         ))}

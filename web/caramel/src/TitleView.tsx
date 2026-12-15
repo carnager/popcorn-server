@@ -1,4 +1,4 @@
-import type { IMDbScore } from "./LibraryBadge";
+import type { IMDbScore } from "./LibraryMatch";
 import { appPath } from "./paths";
 import { tr, german, locale } from "./language";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";

@@ -1,4 +1,4 @@
-import { useLibraryMatch } from "./LibraryBadge";
+import { LibraryLabel, useLibraryMatch } from "./LibraryMatch";
 import { createPortal } from "react-dom";
 import { appPath, routePath } from "./paths";
 import { RequestButton, RequestLink, Requests } from "./Requests";
@@ -400,7 +400,6 @@ function Card({
         <Artwork item={item} lookup={prefix === "saved"} />
         <CoverMarks
           target={key}
-          inLibrary={!!match}
           watched={kindOf(item) === "movie" && seen.has(key)}
           rating={ratings[key]}
         />
@@ -434,6 +433,7 @@ function Card({
             </span>
           )}
         </small>
+        {match && <LibraryLabel />}
         {(seen.has(key) || ratings[key]) && (
           <small className="gold">
             {[
