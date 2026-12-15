@@ -518,6 +518,15 @@ CREATE TABLE IF NOT EXISTS user_libraries (
 	library_id TEXT NOT NULL,
 	PRIMARY KEY(user_id, library_id)
 );
+CREATE TABLE IF NOT EXISTS recent_releases (
+ kind TEXT NOT NULL,
+ tmdb_id INTEGER NOT NULL,
+ language TEXT NOT NULL,
+ added INTEGER NOT NULL,
+ metadata TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(kind, tmdb_id, language)
+);
+CREATE INDEX IF NOT EXISTS recent_releases_order ON recent_releases(language, added DESC);
 CREATE TABLE IF NOT EXISTS media_requests (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

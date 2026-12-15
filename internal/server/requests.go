@@ -1448,6 +1448,7 @@ func (a *App) acquisitionWanted(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"recentReleases": a.tmdbConfigured(),
 		"requests":       reqs,
 		"monitoredShows": monitored,
 		"generatedAt":    time.Now().UTC().Format(time.RFC3339),

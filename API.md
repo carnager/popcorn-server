@@ -110,6 +110,25 @@ The bridge uses its own credential for `GET /api/v1/acquisition/wanted`,
 Keep the same delivery ID on retries. popcorn-fetch learns v1 support from
 the wanted response. It never retries a failed write on a different route.
 
+## Recent releases and availability
+
+The wanted response advertises `recentReleases` when TMDb is configured.
+With the acquisition credential, send up to 100 entries to
+`POST /api/v1/acquisition/recent` as a JSON array, each with `kind`
+(`movie` or `tv`), `tmdbId` and `added` (Unix seconds). A 204 acknowledges
+the batch. Metadata loads in the background. The server keeps up to 200
+titles per configured language for seven days. Signed-in clients can read
+the newest 40 unowned titles at `GET /api/v1/requests/recent`.
+
+Send `{"kind":"movie","tmdbId":42}` with a user session to
+`POST /api/v1/requests/availability`. The response contains `state`,
+`message`, `matches`, `total`, `partial`, optional `quality`, and `autoApprove`.
+A result can be `available`, `filtered`, `missing`, `unreachable`, `unsupported`
+or `busy`. A TV result covers the series and can include individual episodes.
+This read-only check uses popcorn-fetch's search alongside its configured
+`/webhook`. Successful checks are cached for three minutes. Only an explicit
+request submission can add the title to the queue.
+
 ## Library events
 
 Use `GET /api/v1/events` with a session cookie or Bearer header. Events use

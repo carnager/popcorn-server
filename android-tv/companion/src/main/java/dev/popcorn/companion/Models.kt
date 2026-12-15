@@ -384,7 +384,7 @@ data class RequestSearchHit(
 }
 
 enum class DiscoverChip(val label: String) {
-    Search("Request"),
+    Search("Browse"),
     Requests("Requests"),
     Upcoming("Upcoming"),
     ForYou("For you"),
@@ -428,3 +428,5 @@ fun Page.stateKey(): String = when (this) {
 // The bottom-navigation destinations (and search), whose state lasts the
 // session rather than until the page is left.
 fun Page.isTabRoot(): Boolean = this == Page.Home || this == Page.Movies || this == Page.Shows || this == Page.Discover || this == Page.Search
+
+data class ReleaseAvailability(val state: String, val message: String, val autoApprove: Boolean?)

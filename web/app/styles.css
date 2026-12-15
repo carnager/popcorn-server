@@ -1051,3 +1051,18 @@ a.person:hover strong { color: var(--accent); }
   .discover-modal-hero { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; }
   .discover-modal-poster { width: 96px; height: 144px; }
 }
+
+/* Discover keeps release suggestions independent of Trakt recommendations. */
+.recent-strip { display: flex; gap: 16px; overflow-x: auto; padding: 4px 3px 14px; scroll-snap-type: x proximity; }
+.recent-title {
+  flex: 0 0 clamp(126px, 12vw, 168px); min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 5px; background: none; border: 0; padding: 0; text-align: left; color: var(--text-2); cursor: pointer;
+  font: inherit; font-size: 13px; scroll-snap-align: start;
+}
+.recent-title strong { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-size: 14px; }
+.recent-cover { display: grid; width: 100%; aspect-ratio: 2 / 3; place-items: center; background: var(--surface-2); border-radius: var(--radius); overflow: hidden; margin-bottom: 4px; }
+.recent-cover img { width: 100%; height: 100%; object-fit: cover; }
+.recent-title:is(:hover, :focus-visible) .recent-cover { outline: 2px solid var(--accent); }
+.availability-check { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; background: var(--surface-2); border-radius: var(--radius); color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.availability-check strong { display: block; font-size: 14px; margin-bottom: 3px; }
+.availability-found { color: var(--accent); }

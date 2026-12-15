@@ -36,6 +36,8 @@ type Options struct {
 }
 
 type App struct {
+	availabilitySlots chan struct{}
+	recentWake        chan struct{}
 	arrWake           chan struct{}
 	arrMu             sync.Mutex
 	arrCancel         context.CancelFunc
@@ -115,26 +117,28 @@ type loginAttempt struct {
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
-		arrWake:      make(chan struct{}, 1),
-		agent:        opts.Agent,
-		releaseSlots: make(chan struct{}, 4),
-		ratingsSlots: make(chan struct{}, 3),
-		baseCfg:      opts.Config.Clone(),
-		cfg:          opts.Config.Clone(),
-		log:          opts.Log,
-		logLevelVar:  opts.LogLevelVar,
-		store:        opts.Store,
-		auth:         opts.Auth,
-		ctx:          ctx,
-		cancel:       cancel,
-		hlsSessions:  map[string]*hlsSession{},
-		plans:        map[string]PlaybackPlan{},
-		failHints:    map[string]time.Time{},
-		loginFails:   map[string]loginAttempt{},
-		cache:        responseCache{entries: map[string]cachedResponse{}},
-		history:      map[int64]historyCacheEntry{},
-		similar:      map[int64]similarCacheEntry{},
-		similarWork:  map[int64]bool{},
+		availabilitySlots: make(chan struct{}, 2),
+		recentWake:        make(chan struct{}, 1),
+		arrWake:           make(chan struct{}, 1),
+		agent:             opts.Agent,
+		releaseSlots:      make(chan struct{}, 4),
+		ratingsSlots:      make(chan struct{}, 3),
+		baseCfg:           opts.Config.Clone(),
+		cfg:               opts.Config.Clone(),
+		log:               opts.Log,
+		logLevelVar:       opts.LogLevelVar,
+		store:             opts.Store,
+		auth:              opts.Auth,
+		ctx:               ctx,
+		cancel:            cancel,
+		hlsSessions:       map[string]*hlsSession{},
+		plans:             map[string]PlaybackPlan{},
+		failHints:         map[string]time.Time{},
+		loginFails:        map[string]loginAttempt{},
+		cache:             responseCache{entries: map[string]cachedResponse{}},
+		history:           map[int64]historyCacheEntry{},
+		similar:           map[int64]similarCacheEntry{},
+		similarWork:       map[int64]bool{},
 
 		scopedPending: map[string]map[string]bool{},
 		scopedRunning: map[string]bool{},
@@ -156,6 +160,7 @@ func New(opts Options) *App {
 	go app.traktCollectionWorker()
 	go app.traktLiveWorker()
 	app.restartArr()
+	go app.recentWorker()
 	return app
 }
 
@@ -271,6 +276,9 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/trakt/live/watchlist", a.traktLiveWatchlistRemove)
 	mux.HandleFunc("POST /api/trakt/live/hide", a.traktLiveHide)
 	mux.HandleFunc("GET /api/calendar", a.clientCalendar)
+	mux.HandleFunc("POST /api/requests/availability", a.requestAvailability)
+	mux.HandleFunc("GET /api/requests/recent", a.recentTitles)
+	mux.HandleFunc("POST /api/acquisition/recent", a.acquisitionRecent)
 	mux.HandleFunc("GET /api/requests/search", a.requestsSearch)
 	mux.HandleFunc("GET /api/requests", a.requestsList)
 	mux.HandleFunc("POST /api/requests", a.requestsCreate)

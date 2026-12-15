@@ -1,5 +1,12 @@
 package dev.popcorn.companion
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -111,6 +118,7 @@ fun DiscoverPage(
 ) {
     var openedEntry by remember { mutableStateOf<TraktEntry?>(null) }
     var requestDialogTarget by remember { mutableStateOf<RequestDraft?>(null) }
+    var recentVersion by remember { mutableStateOf(0) }
     var requestFilter by remember { mutableStateOf("active") }
 
     val activeRequestCount = remember(requests) { requests.count { it.isActive } }
@@ -150,7 +158,9 @@ fun DiscoverPage(
                 }
             }
             Box(Modifier.padding(end = 16.dp)) {
-                DiscoverPill("↻", false, small = true, onClick = onRefresh)
+                androidx.compose.material3.IconButton(onClick = { recentVersion++; onRefresh() }) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Discover", tint = Muted)
+                }
             }
         }
 
@@ -167,22 +177,10 @@ fun DiscoverPage(
                     error = requestSearchError,
                     requestByMediaKey = requestByMediaKey,
                     submittingKeys = submittingKeys,
-                    onRequest = { hit ->
-                        if (hit.kind == "tv") {
-                            requestDialogTarget = RequestDraft(
-                                kind = "tv",
-                                tmdbId = hit.tmdbId,
-                                title = hit.title,
-                                year = hit.year,
-                                posterUrl = hit.posterUrl,
-                                overview = hit.overview,
-                                imdbId = "",
-                                librarySeasons = hit.librarySeasons,
-                            )
-                        } else {
-                            onRequestTitle(hit.kind, hit.tmdbId, hit.title, hit.year, hit.posterUrl, hit.overview, "", emptyList(), "")
-                        }
-                    },
+                    recentVersion = recentVersion,
+                    onRequests = { onChip(DiscoverChip.Requests) },
+                    onRefresh = { recentVersion++ },
+                    onForYou = { onChip(DiscoverChip.ForYou) },
                     onOpenHit = { hit ->
                         if (hit.inLibrary && hit.libraryItemId > 0) {
                             onOpenLibraryItemId(hit.libraryItemId)
@@ -196,6 +194,7 @@ fun DiscoverPage(
                                 overview = hit.overview,
                                 imdbId = "",
                                 librarySeasons = hit.librarySeasons,
+                                status = hit.requestStatus,
                             )
                         }
                     },
@@ -269,29 +268,8 @@ fun DiscoverPage(
                                 requestProgress = effectiveProgress,
                                 submitting = submittingKeys.contains(entry.mediaRequestKey),
                                 onRequest = {
-                                    if (entry.requestKind == "tv") {
-                                        requestDialogTarget = RequestDraft(
-                                            kind = "tv",
-                                            tmdbId = entry.tmdbId,
-                                            title = entry.displayTitle,
-                                            year = entry.year,
-                                            posterUrl = entry.posterUrl,
-                                            overview = entry.overview,
-                                            imdbId = entry.imdbId,
-                                        )
-                                    } else {
-                                        onRequestTitle(
-                                            entry.requestKind,
-                                            entry.tmdbId,
-                                            entry.displayTitle,
-                                            entry.year,
-                                            entry.posterUrl,
-                                            entry.overview,
-                                            entry.imdbId,
-                                            emptyList(),
-                                            "",
-                                        )
-                                    }
+                                    requestDialogTarget = RequestDraft(entry.requestKind, entry.tmdbId, entry.displayTitle,
+                                        entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus)
                                 },
                                 onWant = { onWant(entry) },
                                 onHide = { onHide(entry) },
@@ -316,29 +294,8 @@ fun DiscoverPage(
             requestStatus = effectiveStatus,
             onRequest = {
                 openedEntry = null
-                if (entry.requestKind == "tv") {
-                    requestDialogTarget = RequestDraft(
-                        kind = "tv",
-                        tmdbId = entry.tmdbId,
-                        title = entry.displayTitle,
-                        year = entry.year,
-                        posterUrl = entry.posterUrl,
-                        overview = entry.overview,
-                        imdbId = entry.imdbId,
-                    )
-                } else {
-                    onRequestTitle(
-                        entry.requestKind,
-                        entry.tmdbId,
-                        entry.displayTitle,
-                        entry.year,
-                        entry.posterUrl,
-                        entry.overview,
-                        entry.imdbId,
-                        emptyList(),
-                        "",
-                    )
-                }
+                requestDialogTarget = RequestDraft(entry.requestKind, entry.tmdbId, entry.displayTitle,
+                    entry.year, entry.posterUrl, entry.overview, entry.imdbId, status = effectiveStatus)
             },
             onWant = {
                 onWant(entry)
@@ -386,7 +343,89 @@ private data class RequestDraft(
     val overview: String,
     val imdbId: String,
     val librarySeasons: List<Int> = emptyList(),
+    val status: String = "",
 )
+
+@Composable
+private fun RecentBrowse(
+    session: Session,
+    titles: List<RequestSearchHit>,
+    kind: String,
+    busy: Boolean,
+    failed: Boolean,
+    requests: Map<String, MediaRequest>,
+    onOpen: (RequestSearchHit) -> Unit,
+    onRequests: () -> Unit,
+    onRefresh: () -> Unit,
+    onForYou: () -> Unit,
+) {
+    val active = requests.values.filter { it.isActive }
+    val focus = active.firstOrNull { it.isInFlight } ?: active.firstOrNull()
+    val groups = listOf("movie" to "Movies", "tv" to "TV shows")
+        .filter { kind == "all" || kind == it.first }
+        .map { (type, name) -> name to titles.filter { it.kind == type } }
+        .filter { it.second.isNotEmpty() }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        if (focus != null) item {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(14.dp))
+                    .background(Surface2).clickable(onClick = onRequests).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Your requests · ${active.size}", color = Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text("View queue  ›", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(focus.title, color = TextColor, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RequestStatusBadge(focus.status, focus.progress)
+                if (focus.status == "downloading" && focus.progress > 0) {
+                    LinearProgressIndicator(progress = { (focus.progress / 100).toFloat().coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(), color = Teal, trackColor = Line)
+                }
+            }
+        }
+        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = Accent) }
+        if (groups.isNotEmpty()) item {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                Text("Recently available", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = TextColor)
+                Text("New releases outside your library. Tap a poster to check availability.", color = Muted, fontSize = 13.sp)
+            }
+        }
+        items(groups, key = { it.first }) { (name, cards) ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(name, Modifier.padding(horizontal = 16.dp), color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(cards, key = { it.mediaKey }) { hit ->
+                        Column(Modifier.width(136.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(hit) },
+                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            PosterImage(session, hit.posterUrl, Modifier.fillMaxWidth(), rating = hit.rating)
+                            Text(hit.title, color = TextColor, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val req = requests[hit.mediaKey]
+                            val status = req?.status ?: hit.requestStatus
+                            if (status.isNotBlank()) RequestStatusBadge(status, req?.progress ?: 0.0)
+                            else if (hit.year > 0) Text(hit.year.toString(), color = Muted, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+        if (failed || (!busy && groups.isEmpty())) item {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text(if (failed) "Recent releases unavailable" else "Find your next watch", color = TextColor, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                Text("Search by title above or explore your recommendations.", color = Muted, fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DiscoverAction("For you", Icons.Default.PlayArrow, true, onForYou)
+                    if (failed) DiscoverAction("Retry", Icons.Default.Refresh, onClick = onRefresh)
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun RequestSearchContent(
@@ -400,15 +439,39 @@ private fun RequestSearchContent(
     error: String,
     requestByMediaKey: Map<String, MediaRequest>,
     submittingKeys: Set<String>,
-    onRequest: (RequestSearchHit) -> Unit,
+    recentVersion: Int,
+    onRequests: () -> Unit,
+    onRefresh: () -> Unit,
+    onForYou: () -> Unit,
     onOpenHit: (RequestSearchHit) -> Unit,
 ) {
+    var recent by remember(session) { mutableStateOf<List<RequestSearchHit>>(emptyList()) }
+    var loadingRecent by remember { mutableStateOf(true) }
+    var recentFailed by remember { mutableStateOf(false) }
+    LaunchedEffect(session, recentVersion) {
+        loadingRecent = true
+        recentFailed = false
+        try {
+            recent = Api(session).recentTitles()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            recentFailed = true
+        } finally {
+            loadingRecent = false
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PopTextField(query, onQuery, "Search TMDb for movies & TV shows")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PopTextField(query, onQuery, "Search movies and TV shows", Modifier.weight(1f))
+                if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onQuery("") }) {
+                    Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Muted)
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DiscoverPill("All", kind == "all", small = true) { onKind("all") }
                 DiscoverPill("Movies", kind == "movie", small = true) { onKind("movie") }
@@ -418,11 +481,10 @@ private fun RequestSearchContent(
         Spacer(Modifier.height(10.dp))
 
         when {
-            query.trim().length < 2 -> DiscoverNotice(
-                "Request a movie or show",
-                "Search TMDb by title. Anything already in your library is marked; tap Request to add it to the queue.",
-            )
-            loading && hits.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            query.isBlank() -> RecentBrowse(session, recent, kind, loadingRecent, recentFailed, requestByMediaKey,
+                onOpenHit, onRequests, onRefresh, onForYou)
+            query.trim().length < 2 -> DiscoverNotice("Keep typing", "Enter at least two characters to search.")
+            loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
             }
             error.isNotBlank() -> DiscoverNotice("Search failed", error)
@@ -442,7 +504,7 @@ private fun RequestSearchContent(
                         status = status,
                         progress = progress,
                         submitting = isBusy,
-                        onRequest = { onRequest(hit) },
+                        onRequest = { onOpenHit(hit) },
                         onOpen = { onOpenHit(hit) },
                     )
                 }
@@ -527,8 +589,8 @@ private fun RequestSearchRow(
                     RequestStatusBadge(status, progress)
                 } else {
                     DiscoverAction(
-                        if (submitting) "Requesting…" else "Request",
-                        Icons.Default.Add,
+                        if (submitting) "Sending…" else "Check availability",
+                        Icons.Default.Search,
                         primary = true,
                         onClick = { if (!submitting) onRequest() },
                     )
@@ -715,9 +777,23 @@ private fun RequestConfirmSheet(
     var seasonsText by remember(draft) { mutableStateOf("") }
     var noteText by remember(draft) { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1) {
+    val alreadyRequested = existingRequest?.isActive ?: (draft.status !in setOf("", "failed", "declined"))
+    var attempt by remember(draft) { mutableStateOf(0) }
+    var result by remember(draft) { mutableStateOf<ReleaseAvailability?>(null) }
+    LaunchedEffect(draft, attempt, alreadyRequested) {
+        if (alreadyRequested) return@LaunchedEffect
+        result = try {
+            Api(session).availability(draft.kind, draft.tmdbId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            ReleaseAvailability("unreachable", "Couldn’t check availability. You can still send a request.", null)
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -761,37 +837,49 @@ private fun RequestConfirmSheet(
                 )
             }
 
-            if (draft.kind == "tv") {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Seasons (leave blank for all)", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    PopTextField(seasonsText, { seasonsText = it }, "e.g. 1 or 2, 3")
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Note (optional)", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                PopTextField(noteText, { noteText = it }, "Any preference or comment")
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DiscoverAction(
-                    if (existingRequest != null && existingRequest.isActive) "Already requested" else "Send Request",
-                    if (existingRequest != null && existingRequest.isActive) Icons.Default.Check else Icons.Default.Add,
-                    primary = existingRequest == null || !existingRequest.isActive,
-                    onClick = {
-                        if (existingRequest == null || !existingRequest.isActive) {
-                            val parsedSeasons = seasonsText
-                                .split(',', ' ', ';')
-                                .mapNotNull { it.trim().removePrefix("S").removePrefix("s").toIntOrNull() }
-                                .filter { it > 0 }
-                                .distinct()
-                                .sorted()
-                            onSubmit(parsedSeasons, noteText)
+            if (!alreadyRequested) {
+                val check = result
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface2).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (check == null) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent)
+                        Text("Checking availability…", color = TextColor, fontWeight = FontWeight.SemiBold)
+                        Text("Nothing has been requested yet.", color = Muted, fontSize = 13.sp)
+                    } else {
+                        Text(check.message, color = if (check.state == "available") Teal else TextColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        check.autoApprove?.let { auto ->
+                            Text(if (auto) "Requests are approved automatically." else "An admin will review your request.", color = Muted, fontSize = 13.sp)
                         }
-                    },
-                )
-                DiscoverAction("Close", Icons.Default.Close, onClick = onDismiss)
+                        if (check.state == "unreachable" || check.state == "busy") {
+                            DiscoverAction("Retry check", Icons.Default.Refresh, onClick = { result = null; attempt++ })
+                        }
+                    }
+                }
+                val tokens = seasonsText.split(',', ' ', ';').filter { it.isNotBlank() }
+                val seasons = tokens.mapNotNull { it.removePrefix("S").removePrefix("s").toIntOrNull()?.takeIf { n -> n > 0 } }
+                val valid = seasons.size == tokens.size && (seasonsText.isBlank() || seasons.isNotEmpty())
+                if (draft.kind == "tv") {
+                    PopTextField(seasonsText, { seasonsText = it }, "Seasons · blank for all")
+                    Text(if (valid) "Enter season numbers, for example 1, 2, 4." else "Check the season numbers before sending.",
+                        color = if (valid) Muted else Accent, fontSize = 12.sp)
+                }
+                PopTextField(noteText, { noteText = it }, "Note (optional)")
+                val label = when (check?.state) {
+                    null -> "Request without waiting"
+                    "missing", "filtered" -> "Request for later"
+                    "available" -> "Send request"
+                    else -> "Request anyway"
+                }
+                androidx.compose.material3.Button(
+                    onClick = { onSubmit(seasons.distinct().sorted(), noteText.trim()) },
+                    enabled = valid,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) { Text(label, fontWeight = FontWeight.SemiBold) }
+            } else {
+                Text("Already requested", color = Teal, fontWeight = FontWeight.SemiBold)
             }
+            DiscoverAction("Close", Icons.Default.Close, onClick = onDismiss)
         }
     }
 }
@@ -862,7 +950,7 @@ private fun DiscoverSheet(
                     if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
                         RequestStatusBadge(requestStatus, 0.0)
                     } else {
-                        DiscoverAction("Request", Icons.Default.Add, primary = true, onClick = onRequest)
+                        DiscoverAction("Check", Icons.Default.Search, primary = true, onClick = onRequest)
                     }
                 }
                 DiscoverAction(
@@ -951,7 +1039,7 @@ private fun DiscoverRow(
                             RequestStatusBadge(requestStatus, requestProgress)
                         } else {
                             DiscoverAction(
-                                if (submitting) "Sending…" else "Request",
+                                if (submitting) "Sending…" else "Check",
                                 Icons.Default.Add,
                                 primary = true,
                                 onClick = { if (!submitting) onRequest() },

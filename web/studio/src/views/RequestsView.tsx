@@ -674,10 +674,7 @@ export function RequestsView({
                               {statusLabel(hit.requestStatus)}
                             </span>
                           ) : !hit.inLibrary ? (
-                            <Button
-                              size="xs"
-                              variant="primary"
-                              loading={requestingKey === key}
+                            <CheckRequest kind={hit.kind} tmdbId={hit.tmdbId} sending={requestingKey === key}
                               onClick={() =>
                                 void submitRequest({
                                   kind: hit.kind,
@@ -688,10 +685,7 @@ export function RequestsView({
                                   overview: hit.overview,
                                 })
                               }
-                            >
-                              <Plus className="h-3 w-3" />
-                              Request
-                            </Button>
+                             />
                           ) : null}
                         </div>
                       </div>
@@ -1052,11 +1046,8 @@ export function RequestsView({
                                 {statusLabel(entry.requestStatus)}
                               </span>
                             ) : (entry.tmdbId || 0) > 0 ? (
-                              <Button
-                                size="xs"
-                                variant="primary"
-                                loading={requestingKey === key}
-                                onClick={() =>
+                              <CheckRequest kind={reqKind} tmdbId={entry.tmdbId!} sending={requestingKey === key}
+                              onClick={() =>
                                   void submitRequest({
                                     kind: reqKind,
                                     tmdbId: entry.tmdbId!,
@@ -1068,10 +1059,7 @@ export function RequestsView({
                                     overview: entry.overview,
                                   })
                                 }
-                              >
-                                <Plus className="h-3 w-3" />
-                                Request
-                              </Button>
+                               />
                             ) : null}
                           </div>
                         </div>
@@ -1173,4 +1161,35 @@ export function RequestsView({
       )}
     </div>
   );
+}
+
+type Availability = { state: string; message: string };
+
+function CheckRequest({ kind, tmdbId, sending, onClick }: {
+  kind: string; tmdbId: number; sending: boolean; onClick: () => void;
+}) {
+  const [result, setResult] = useState<Availability>();
+  const [busy, setBusy] = useState(false);
+  const check = async () => {
+    setBusy(true);
+    try {
+      setResult(await api<Availability>("/api/requests/availability", { method: "POST", body: { kind, tmdbId } }));
+    } catch {
+      setResult({ state: "unreachable", message: "Couldn’t check availability. You can still send a request." });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <div className="flex flex-col items-start gap-1.5 text-xs">
+    {result && <span role="status" className={result.state === "available" ? "text-ok" : "text-ink-2"}>{result.message}</span>}
+    <div className="flex flex-wrap gap-2">
+      {(!result || ["unreachable", "busy"].includes(result.state)) &&
+        <Button size="xs" loading={busy} onClick={() => void check()}>
+          <Search className="h-3 w-3" />{busy ? "Checking…" : result ? "Retry" : "Check availability"}
+        </Button>}
+      {result && <Button size="xs" variant="primary" loading={sending} disabled={busy} onClick={onClick}>
+        <Plus className="h-3 w-3" />{result.state === "available" ? "Request" : ["missing", "filtered"].includes(result.state) ? "Request for later" : "Request anyway"}
+      </Button>}
+    </div>
+  </div>;
 }

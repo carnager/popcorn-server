@@ -121,8 +121,12 @@ func (s apiSchemas) response(op v1Operation) obj {
 		model = obj{"id": 0, "token": ""}
 	case "/inbox/jobs":
 		model = []organizer.JobView{}
+	case "/requests/recent":
+		model = []RequestSearchHit{}
+	case "/requests/availability":
+		model = Availability{}
 	case "/acquisition/wanted":
-		model = obj{"requests": []MediaRequest{}, "monitoredShows": []MonitoredShow{}, "generatedAt": ""}
+		model = obj{"recentReleases": false, "requests": []MediaRequest{}, "monitoredShows": []MonitoredShow{}, "generatedAt": ""}
 	case "/acquisition/status":
 		model = MediaRequest{}
 	case "/acquisition/arrived":

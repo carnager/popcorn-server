@@ -15,7 +15,7 @@ func apiSpec(ops []v1Operation) []byte {
 		if op.path == "/tokens" {
 			status = "201"
 		}
-		if op.method == "DELETE" || op.path == "/auth/logout" || op.path == "/inbox/jobs/{id}/cancel" {
+		if op.path == "/acquisition/recent" || op.method == "DELETE" || op.path == "/auth/logout" || op.path == "/inbox/jobs/{id}/cancel" {
 			status = "204"
 		}
 		if op.path == "/scan/path" || op.path == "/acquisition/arrived" || op.path == "/scan" && op.method == "POST" {
@@ -101,13 +101,17 @@ func apiSpec(ops []v1Operation) []byte {
 		if len(params) > 0 {
 			spec["parameters"] = params
 		}
-		var example obj
+		var example any
 		if op.path == "/studio/title/export" && op.method == "POST" {
 			example = obj{"revision": 1, "fingerprint": "from review", "choice": "saved"}
 		}
 		switch op.path {
 		case "/studio/title/rescrape", "/studio/title/rescrape/preview":
 			example = obj{"id": "m:7", "sections": []string{"metadata", "ratings"}, "tmdbId": 42}
+		case "/acquisition/recent":
+			example = []recentTitle{{Kind: "movie", TMDbID: 42, Added: 1797299048}}
+		case "/requests/availability":
+			example = obj{"kind": "movie", "tmdbId": 42}
 		case "/acquisition/status":
 			example = obj{"requestId": 1, "status": "downloading", "progress": 42.5, "message": "Downloading", "externalId": "release-id"}
 		case "/acquisition/arrived":

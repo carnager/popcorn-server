@@ -255,8 +255,21 @@ class Api(private val session: Session) {
     }
 
     suspend fun requestsSearch(query: String, kind: String = "all"): List<RequestSearchHit> = withContext(Dispatchers.IO) {
-        val arr = requestArray("/api/requests/search?q=${enc(query)}&kind=${enc(kind)}")
-        (0 until arr.length()).map { index ->
+        parseRequestHits(requestArray("/api/requests/search?q=${enc(query)}&kind=${enc(kind)}"))
+    }
+
+    suspend fun recentTitles(): List<RequestSearchHit> = withContext(Dispatchers.IO) {
+        parseRequestHits(requestArray("/api/requests/recent"))
+    }
+
+    suspend fun availability(kind: String, id: Int): ReleaseAvailability = withContext(Dispatchers.IO) {
+        val body = JSONObject().put("kind", kind).put("tmdbId", id)
+        val result = request("/api/requests/availability", "POST", body.toString())
+        ReleaseAvailability(result.getString("state"), result.getString("message"), result.optBoolean("autoApprove"))
+    }
+
+    private fun parseRequestHits(arr: JSONArray): List<RequestSearchHit> {
+        return (0 until arr.length()).map { index ->
             val o = arr.getJSONObject(index)
             val seasonsArr = o.optJSONArray("librarySeasons")
             val seasons = if (seasonsArr != null) (0 until seasonsArr.length()).map { seasonsArr.optInt(it) }.filter { it > 0 } else emptyList()
@@ -779,7 +792,8 @@ class Api(private val session: Session) {
             .method(method, requestBody)
             .apply { if (session.token.isNotBlank()) header("Authorization", "Bearer ${session.token}") }
             .build()
-        Http.client.newCall(request).execute().use { response ->
+        val client = if (path == "/api/requests/availability") Http.client.newBuilder().readTimeout(40, TimeUnit.SECONDS).build() else Http.client
+        client.newCall(request).execute().use { response ->
             supportsV1 = response.header("Popcornd-API") == "v1"
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) error(text.ifBlank { "HTTP ${response.code}" })

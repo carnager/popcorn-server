@@ -104,10 +104,49 @@ function normalizeModalItem(item, kindOverride) {
   };
 }
 
+function AvailabilityCheck({ item, onResult }) {
+  const [attempt, retry] = useState(0);
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult(null);
+    onResult(null);
+    api("/api/requests/availability", {
+      method: "POST", body: { kind: item.kind, tmdbId: item.tmdbId }, signal: controller.signal,
+    }).catch(() => ({ state: "unreachable", message: "Couldn’t check availability. You can still send a request." }))
+      .then(value => {
+        if (controller.signal.aborted) return;
+        setResult(value);
+        onResult(value);
+      });
+    return () => controller.abort();
+  }, [item.kind, item.tmdbId, attempt]);
+  return html`<div class="availability-check" role="status" aria-live="polite">
+    <div>
+      <strong class=${result?.state === "available" ? "availability-found" : ""}>${result?.message || "Checking availability…"}</strong>
+      <div>${!result ? "Searching releases using your server’s quality settings. Nothing has been requested."
+        : result.autoApprove === false ? "Your request will go to an admin for approval."
+        : result.autoApprove ? "Your request will be approved automatically." : ""}</div>
+    </div>
+    ${["unreachable", "busy"].includes(result?.state) && html`<button type="button" class="btn" onClick=${() => retry(n => n + 1)}>Retry</button>`}
+  </div>`;
+}
+
 export function DiscoverView({ query, user }) {
   const initialTab = ["upcoming", "request", "requests"].includes(query.get("tab")) ? query.get("tab") : "upcoming";
   const [tab, setTab] = useState(initialTab);
   const [kind, setKind] = useState("all");
+
+  const [recent, setRecent] = useState([]);
+  const [availability, setAvailability] = useState(null);
+  useEffect(() => {
+    if (tab !== "upcoming" && tab !== "request") return;
+    let active = true;
+    api("/api/requests/recent").then(items => {
+      if (active && Array.isArray(items)) setRecent(items);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [tab]);
 
   // Upcoming state (hydrated from client cache for instant navigation)
   const [calendar, setCalendar] = useState(() => peek(R.calendar(21).key) || null);
@@ -305,6 +344,8 @@ export function DiscoverView({ query, user }) {
             ? `Requested & approved: ${created.title}`
             : `Requested: ${created.title} (pending approval)`,
       );
+      setRecent(prev => prev.map(item => item.kind === payload.kind && item.tmdbId === payload.tmdbId
+        ? { ...item, requestStatus: created.status, requestId: created.id } : item));
       setHits((prev) =>
         prev.map((h) =>
           h.kind === payload.kind && h.tmdbId === payload.tmdbId
@@ -387,6 +428,21 @@ export function DiscoverView({ query, user }) {
         </button>
       </div>
     </header>
+
+    ${recent.length > 0 && (tab === "upcoming" || (tab === "request" && !searchQ.trim())) && html`
+      <section class="section recent-section" aria-label="Recently available">
+        <h2>Recently available <span class="count">${recent.length}</span></h2>
+        <div class="recent-strip">
+          ${recent.map(item => html`<button type="button" key=${item.kind + ":" + item.tmdbId} class="recent-title"
+            onClick=${() => setSelected(normalizeModalItem(item))}>
+            <span class="recent-cover">${item.posterUrl ? html`<img src=${item.posterUrl} loading="lazy" alt="" />` : html`<${Icon} name="film" size=${22} />`}</span>
+            <strong>${item.title}</strong>
+            <span>${item.kind === "tv" ? "TV" : "Movie"}${item.year ? " · " + item.year : ""}</span>
+            ${item.requestStatus && html`<span class=${cx("req-pill",statusClass(item.requestStatus))}>${statusLabel(item.requestStatus)}</span>`}
+          </button>`)}
+        </div>
+      </section>
+    `}
 
     ${tab === "upcoming" && html`
       <div class="discover-body">
@@ -478,18 +534,8 @@ export function DiscoverView({ query, user }) {
                             <span class="req-more-hint">Details</span>
                             ${entry.requestStatus
                               ? html`<span class=${cx("req-pill", statusClass(entry.requestStatus))}>${statusLabel(entry.requestStatus)}</span>`
-                              : entry.tmdbId > 0 && html`<button type="button" class="btn req-btn" disabled=${busyKey === key} onClick=${(e) => void submitRequest({
-                                  kind: rk,
-                                  tmdbId: entry.tmdbId,
-                                  imdbId: entry.imdbId,
-                                  tvdbId: entry.tvdbId,
-                                  title: entry.title,
-                                  year: entry.year,
-                                  releaseDate: entry.releaseDate,
-                                  posterUrl: entry.posterUrl,
-                                  overview: entry.overview,
-                                }, e)}>
-                                  <${Icon} name="plus" size=${15} /> ${busyKey === key ? "Requesting…" : "Request"}
+                              : entry.tmdbId > 0 && html`<button type="button" class="btn req-btn" onClick=${(e) => { e.stopPropagation(); openPreview(); }}>
+                                  <${Icon} name="search" size=${15} /> Check availability
                                 </button>`}
                           </div>
                         </div>
@@ -563,16 +609,8 @@ export function DiscoverView({ query, user }) {
                             ? html`<span class="req-pill is-ok"><${Icon} name="check" size=${14} /> ${hit.kind === "tv" && hit.librarySeasons?.length ? `In library (${hit.librarySeasons.length}S)` : "In library"}</span>`
                             : hit.requestStatus
                               ? html`<span class=${cx("req-pill", statusClass(hit.requestStatus))}>${statusLabel(hit.requestStatus)}</span>`
-                              : html`<button type="button" class="btn req-btn" disabled=${busyKey === key} onClick=${(e) => void submitRequest({
-                                  kind: hit.kind,
-                                  tmdbId: hit.tmdbId,
-                                  title: hit.title,
-                                  year: hit.year,
-                                  releaseDate: hit.releaseDate,
-                                  posterUrl: hit.posterUrl,
-                                  overview: hit.overview,
-                                }, e)}>
-                                  <${Icon} name="plus" size=${15} /> ${busyKey === key ? "Requesting…" : "Request"}
+                              : html`<button type="button" class="btn req-btn" onClick=${(e) => { e.stopPropagation(); openPreview(); }}>
+                                  <${Icon} name="search" size=${15} /> Check availability
                                 </button>`}
                         </div>
                       </div>
@@ -665,6 +703,9 @@ export function DiscoverView({ query, user }) {
               ${selected.overview || "No synopsis available yet."}
             </p>
 
+            ${!selected.inLibrary && !selected.requestStatus && selected.tmdbId > 0 && html`
+              <${AvailabilityCheck} key=${selectedKey} item=${selected} onResult=${setAvailability} />
+            `}
             <div class="discover-modal-foot">
               <div class="discover-modal-links">
                 ${selected.tmdbId > 0 && html`<a
@@ -696,7 +737,9 @@ export function DiscoverView({ query, user }) {
                         posterUrl: selected.posterUrl,
                         overview: selected.overview,
                       })}>
-                        <${Icon} name="plus" size=${16} /> ${busyKey === selectedKey ? "Requesting…" : "Request title"}
+                        <${Icon} name="plus" size=${16} /> ${busyKey === selectedKey ? "Requesting…" : !availability ? "Request without waiting" :
+                          ["filtered", "missing"].includes(availability.state) ? "Request for later" :
+                          availability.state === "available" ? "Request title" : "Request anyway"}
                       </button>`}
               </div>
             </div>
