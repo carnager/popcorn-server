@@ -128,18 +128,19 @@ type StudioAssetStatus struct {
 
 // StudioTitleDetail is returned by GET /api/studio/titles/{id}.
 type StudioTitleDetail struct {
-	Revision    int64                        `json:"revision"`
-	ExportState string                       `json:"exportState,omitempty"`
-	ExportError string                       `json:"exportError,omitempty"`
-	Title       StudioTitle                  `json:"title"`
-	NFOPath     string                       `json:"nfoPath"`
-	HasNFO      bool                         `json:"hasNfo"`
-	NFO         StudioNFO                    `json:"nfo"`
-	Assets      map[string]StudioAssetStatus `json:"assets"`
-	Files       []StudioFile                 `json:"files"`
-	Seasons     []StudioSeason               `json:"seasons,omitempty"`
-	Missing     MissingCounts                `json:"missing"`
-	Unavail     MissingCounts                `json:"unavailable"`
+	MultiEpisode bool                         `json:"multiEpisode,omitempty"`
+	Revision     int64                        `json:"revision"`
+	ExportState  string                       `json:"exportState,omitempty"`
+	ExportError  string                       `json:"exportError,omitempty"`
+	Title        StudioTitle                  `json:"title"`
+	NFOPath      string                       `json:"nfoPath"`
+	HasNFO       bool                         `json:"hasNfo"`
+	NFO          StudioNFO                    `json:"nfo"`
+	Assets       map[string]StudioAssetStatus `json:"assets"`
+	Files        []StudioFile                 `json:"files"`
+	Seasons      []StudioSeason               `json:"seasons,omitempty"`
+	Missing      MissingCounts                `json:"missing"`
+	Unavail      MissingCounts                `json:"unavailable"`
 }
 
 // StudioArtworkCandidate is one selectable artwork image from TMDb or Fanart.tv.
@@ -994,8 +995,12 @@ func (s *Service) resolveStudioTitle(ctx context.Context, id string) (*upkeepTit
 // StudioTitleDetail returns full NFO metadata, asset statuses, folder files, and
 // (for TV shows) seasons and episodes for a single title.
 func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitleDetail, error) {
+	if strings.HasPrefix(id, "e:") {
+		_, d, _, err := s.editableEpisode(ctx, id)
+		return d, err
+	}
 	if d, _, err := s.savedDetail(ctx, id); err == nil {
-		t, _, err := s.resolveStudioTitleLite(ctx, id)
+		t, items, err := s.resolveStudioTitleLite(ctx, id)
 		if err != nil {
 			return StudioTitleDetail{}, err
 		}
@@ -1004,6 +1009,9 @@ func (s *Service) StudioTitleDetail(ctx context.Context, id string) (StudioTitle
 				return d, err
 			}
 			return s.studioTitleDetail(ctx, id, false)
+		}
+		if t.Kind == "tv" {
+			syncSeasonFiles(&d, items)
 		}
 		if err := s.overlayEpisodes(ctx, &d); err != nil {
 			return d, err

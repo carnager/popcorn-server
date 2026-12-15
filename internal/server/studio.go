@@ -95,6 +95,7 @@ func (a *App) studioSaveNFO(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	a.invalidateResponseCache()
 	writeJSON(w, http.StatusOK, detail)
 }
 

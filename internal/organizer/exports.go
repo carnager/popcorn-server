@@ -140,6 +140,9 @@ func (s *Service) StudioSaveNFO(ctx context.Context, id string, in StudioNFO) (S
 }
 
 func (s *Service) SaveMetadata(ctx context.Context, id string, in StudioNFO, expected *int64) (StudioTitleDetail, error) {
+	if strings.HasPrefix(id, "e:") {
+		return s.saveEpisode(ctx, id, in, expected)
+	}
 	t, _, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
 		return StudioTitleDetail{}, err

@@ -38,6 +38,7 @@ function jobActive(j: JobView) {
 function formatUpkeepResult(t: UpkeepTask): string {
   if (t.error) return t.error;
   if (t.cancelled) return "Stopped";
+  if (t.kind === "season-scan") return "Rescan finished";
   if (t.kind === "ratings") {
     return `${(t.changed || 0).toLocaleString()} ratings updated · ${(t.unchanged || 0).toLocaleString()} unchanged`;
   }
@@ -56,6 +57,7 @@ function formatUpkeepResult(t: UpkeepTask): string {
 }
 
 function upkeepKindLabel(t: UpkeepTask): string {
+  if (t.kind === "season-scan") return t.stage || t.subject || "Season rescan";
   if (t.kind === "ratings") return t.dry ? "Ratings dry-run" : "Ratings update";
   if (t.kind === "rescrape") return t.stage || "Batch re-scrape";
   return "Library upkeep fill";
@@ -165,7 +167,7 @@ export function ActivityView({
       out.push({
         key: `upkeep-${t.id}`,
         category: "upkeep",
-        typeLabel: t.kind === "ratings" ? "Ratings" : t.kind === "rescrape" ? "Re-scrape" : "Upkeep",
+        typeLabel: t.kind === "season-scan" ? "Rescan" : t.kind === "ratings" ? "Ratings" : t.kind === "rescrape" ? "Re-scrape" : "Upkeep",
         title: upkeepKindLabel(t),
         summary: formatUpkeepResult(t),
         status: t.error ? "error" : t.failed > 0 || t.cancelled ? "warn" : "ok",

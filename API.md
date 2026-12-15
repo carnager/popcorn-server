@@ -244,3 +244,20 @@ Approval and monitoring notifications get up to three attempts for transport
 errors, HTTP 408, 429 and 5xx within a 15-second deadline. Retries reuse the
 delivery ID and body. A wanted poll reconciles missed notifications after a
 restart. The reverse arrival callback has a separate persistent delivery ID.
+
+## Studio episodes and season scans
+
+In Studio, open a show in Library and select Episodes. Use Details & edit
+to open an episode. With an admin session, read `GET /api/v1/studio/title?id=e:42`
+using the episode item ID, then send the full `nfo` object to
+`PUT /api/v1/studio/title/nfo?id=e:42&revision=0` using the returned revision.
+The editor supports title, plot, air date (premiered), runtime in minutes,
+directors and writers. Multi-episode documents are read-only.
+
+Rescan season submits `POST /api/inbox/upkeep/season-scan` with the show's
+Studio ID and numeric season, for example `{"id":"s:/media/TV/Lost","season":1}`.
+Season zero selects specials. The server resolves paths from the index.
+Dedicated season folders include new files. For episodes in the show root or
+shared folders, only existing indexed paths for the selected season are checked.
+The 202 response includes the running task. Follow its ID in
+`GET /api/inbox/upkeep` or Studio Activity.

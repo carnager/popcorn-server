@@ -60,25 +60,26 @@ type rawNFOSet struct {
 }
 
 type rawStudioNFO struct {
-	XMLName        xml.Name `xml:""`
-	Title          string   `xml:"title"`
-	OriginalTitle  string   `xml:"originaltitle"`
-	SortTitle      string   `xml:"sorttitle"`
-	Year           string   `xml:"year"`
-	Premiered      string   `xml:"premiered"`
-	Runtime        string   `xml:"runtime"`
-	Tagline        string   `xml:"tagline"`
-	Plot           string   `xml:"plot"`
-	Outline        string   `xml:"outline"`
-	MPAA           string   `xml:"mpaa"`
-	Certification  string   `xml:"certification"`
-	Set            rawNFOSet `xml:"set"`
-	Status         string   `xml:"status"`
-	ID             string   `xml:"id"`
-	TMDbID         string   `xml:"tmdbid"`
-	IMDbID         string   `xml:"imdbid"`
-	TVDbID         string   `xml:"tvdbid"`
-	UniqueIDs      []struct {
+	Aired         string    `xml:"aired"`
+	XMLName       xml.Name  `xml:""`
+	Title         string    `xml:"title"`
+	OriginalTitle string    `xml:"originaltitle"`
+	SortTitle     string    `xml:"sorttitle"`
+	Year          string    `xml:"year"`
+	Premiered     string    `xml:"premiered"`
+	Runtime       string    `xml:"runtime"`
+	Tagline       string    `xml:"tagline"`
+	Plot          string    `xml:"plot"`
+	Outline       string    `xml:"outline"`
+	MPAA          string    `xml:"mpaa"`
+	Certification string    `xml:"certification"`
+	Set           rawNFOSet `xml:"set"`
+	Status        string    `xml:"status"`
+	ID            string    `xml:"id"`
+	TMDbID        string    `xml:"tmdbid"`
+	IMDbID        string    `xml:"imdbid"`
+	TVDbID        string    `xml:"tvdbid"`
+	UniqueIDs     []struct {
 		Type    string `xml:"type,attr"`
 		Default bool   `xml:"default,attr"`
 		Value   string `xml:",chardata"`
@@ -150,6 +151,9 @@ func parseStudioNFO(data []byte, dir string, findActor func(name, actorDir strin
 		Countries:      cleanStrings(raw.Countries),
 		Directors:      cleanStrings(raw.Directors),
 		Writers:        cleanStrings(raw.Writers),
+	}
+	if nfo.Premiered == "" {
+		nfo.Premiered = strings.TrimSpace(raw.Aired)
 	}
 	if nfo.Plot == "" {
 		nfo.Plot = strings.TrimSpace(raw.Outline)

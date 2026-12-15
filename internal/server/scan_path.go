@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"popcorn/internal/inventory"
 	"popcorn/internal/media"
 	"popcorn/internal/nasagent"
+	"popcorn/internal/organizer"
 )
 
 // scanPath runs a targeted incremental scan of specific directories, intended
@@ -223,4 +225,65 @@ func (a *App) agentChanges(change nasagent.Changes) error {
 	}
 	a.enqueueScanWithInventory(library, paths, hints)
 	return nil
+}
+
+func (a *App) studioSeasonScan(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	var in struct {
+		ID     string `json:"id"`
+		Season *int   `json:"season"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil || in.Season == nil || *in.Season < 0 || !strings.HasPrefix(in.ID, "s:") {
+		http.Error(w, "Choose a show and season", 400)
+		return
+	}
+	initial, err := a.organizer.RescanSeason(r.Context(), in.ID, *in.Season, a.scanSeasonPaths)
+	if err != nil {
+		switch {
+		case errors.Is(err, organizer.ErrUpkeepBusy):
+			http.Error(w, "Another maintenance task is running. Try again when it finishes.", 409)
+		case errors.Is(err, os.ErrNotExist):
+			http.Error(w, "Season no longer indexed", 404)
+		default:
+			http.Error(w, err.Error(), 500)
+		}
+		return
+	}
+	writeJSON(w, http.StatusAccepted, initial)
+}
+
+func (a *App) scanSeasonPaths(parent context.Context, lib config.Library, paths []string) (err error) {
+	cfg := a.config()
+	ctx, cancel := context.WithTimeout(parent, cfg.ScanTimeout)
+	defer cancel()
+	a.log.Info("season rescan requested", "library", lib.ID, "paths", paths)
+	defer func() {
+		if err != nil {
+			a.log.Warn("season rescan failed", "library", lib.ID, "error", err)
+		}
+	}()
+	scanner := media.NewScanner(cfg, a.store, a.log)
+	scanner.OnItemsAdded = a.ItemsAdded
+	for {
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		for _, p := range paths {
+			if _, err = os.Stat(p); err != nil {
+				return err
+			}
+		}
+		err = scanner.ScanPaths(ctx, lib, paths)
+		if !errors.Is(err, media.ErrScanAlreadyRunning) {
+			a.invalidateLibraryCache()
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
 }

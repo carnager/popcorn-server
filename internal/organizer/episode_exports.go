@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -194,4 +195,99 @@ func patchEpisode(doc string, epData tmdbEpisode, showTitle string) string {
 		doc, _ = setRating(doc, reTMDbBlock, "themoviedb", &ratingValue{Value: epData.VoteAverage, Votes: epData.VoteCount})
 	}
 	return doc
+}
+
+// Episode metadata uses the same revision and export queue as a show, but
+// never exposes show-wide operations such as rename or artwork deletion.
+func (s *Service) editableEpisode(ctx context.Context, id string) (*upkeepTitle, StudioTitleDetail, string, error) {
+	t, _, err := s.resolveDocument(ctx, id)
+	if err != nil {
+		return nil, StudioTitleDetail{}, "", err
+	}
+	it := t.item
+	ep := episodeRef{it.SeasonNumber, it.EpisodeNumber, it.Path, it.ID}
+	target, d, raw, err := s.episodeInput(ctx, t, ep)
+	if err != nil {
+		return nil, d, "", err
+	}
+	target.item = it
+	parts, err := episodeParts(raw, ep)
+	if err != nil {
+		return nil, d, "", err
+	}
+	if parts[0].number != ep.episode {
+		return nil, d, "", errors.New("episode number differs from index")
+	}
+	d.MultiEpisode = len(parts) > 1
+	if strings.TrimSpace(raw) != "" {
+		var ok bool
+		d.NFO, ok = parseStudioNFO([]byte(raw), target.dir, nil)
+		if !ok {
+			return nil, d, "", errors.New("invalid episode metadata")
+		}
+	} else {
+		d.NFO.Plot = it.Overview
+		d.NFO.Premiered = it.Premiered
+		d.NFO.Runtime = int((it.DurationMS + 30000) / 60000)
+	}
+	if d.NFO.Title == "" {
+		d.NFO.Title = it.EpisodeTitle
+	}
+	if d.NFO.Title == "" {
+		d.NFO.Title = it.Title
+	}
+	d.Title.Title = d.NFO.Title
+	d.Title.Width, d.Title.Height, d.Title.VideoCodec, d.Title.AudioCodec, d.Title.SizeBytes = it.Width, it.Height, it.VideoCodec, it.AudioCodec, it.SizeBytes
+	return target, d, raw, nil
+}
+
+func (s *Service) saveEpisode(ctx context.Context, id string, in StudioNFO, expected *int64) (StudioTitleDetail, error) {
+	t, d, raw, err := s.editableEpisode(ctx, id)
+	if err != nil {
+		return d, err
+	}
+	if expected == nil || *expected != d.Revision {
+		return d, ErrStaleMetadata
+	}
+	if d.MultiEpisode {
+		return d, errors.New("editing multi-episode files is not supported")
+	}
+	if strings.TrimSpace(in.Title) == "" || in.Runtime < 0 {
+		return d, errors.New("enter an episode title and a valid runtime")
+	}
+	if d.ExportState == "conflict" {
+		return d, errors.New("review the episode NFO conflict before editing")
+	}
+	const root = "episodedetails"
+	create := strings.TrimSpace(raw) == ""
+	if create {
+		raw = "<episodedetails>\n</episodedetails>\n"
+		raw = patchXMLSingleTag(raw, root, "season", strconv.Itoa(t.item.SeasonNumber))
+		raw = patchXMLSingleTag(raw, root, "episode", strconv.Itoa(t.item.EpisodeNumber))
+		raw = patchXMLSingleTag(raw, root, "showtitle", t.item.ShowTitle)
+	}
+	if create || in.Title != d.NFO.Title {
+		raw = patchXMLSingleTag(raw, root, "title", strings.TrimSpace(in.Title))
+	}
+	if create || in.Plot != d.NFO.Plot {
+		raw = patchXMLSingleTag(raw, root, "plot", strings.TrimSpace(in.Plot))
+	}
+	if create || in.Premiered != d.NFO.Premiered || (in.Premiered != "" && !strings.Contains(raw, "<premiered>")) {
+		raw = patchXMLSingleTag(raw, root, "aired", strings.TrimSpace(in.Premiered))
+		raw = patchXMLSingleTag(raw, root, "premiered", strings.TrimSpace(in.Premiered))
+	}
+	if create || in.Runtime != d.NFO.Runtime {
+		runtime := ""
+		if in.Runtime > 0 {
+			runtime = strconv.Itoa(in.Runtime)
+		}
+		raw = patchXMLSingleTag(raw, root, "runtime", runtime)
+	}
+	if !slices.Equal(in.Directors, d.NFO.Directors) {
+		raw = patchXMLListTag(raw, root, "director", in.Directors)
+	}
+	if !slices.Equal(in.Writers, d.NFO.Writers) {
+		raw = patchXMLListTag(raw, root, "credits", in.Writers)
+	}
+	return s.commitDocument(ctx, t, d, raw, nil, false)
 }

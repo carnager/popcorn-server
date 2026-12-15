@@ -430,6 +430,19 @@ function StudioShell() {
     if (tab === "library" && user?.isAdmin && !showSetup && !catalogRef.current) void loadCatalog();
   }, [tab, user?.isAdmin, showSetup, loadCatalog]);
 
+  const [startingScan, setStartingScan] = useState(false);
+  const rescanSeason = async (id: string, season: number) => {
+    setStartingScan(true);
+    try {
+      const initial = await api<UpkeepState>("/api/inbox/upkeep/season-scan", { method: "POST", body: { id, season } });
+      setUpkeep(initial);
+    } catch (e) {
+      toast((e as Error).message, "error");
+    } finally {
+      setStartingScan(false);
+    }
+  };
+
   const postUpkeep = useCallback(
     async (action: string, body: unknown = {}) => {
       try {
@@ -620,7 +633,10 @@ function StudioShell() {
       const t = upkeep?.task;
       if (t && !t.running && !t.cancelled && !t.dry) {
         if (t.error) toast(t.error, "error");
-        else if (t.kind === "extras") {
+        else if (t.kind === "season-scan") {
+          setInspectorRefreshKey(v => v + 1);
+          toast(`Rescan finished · ${t.subject}`, "ok");
+        } else if (t.kind === "extras") {
           const added = t.added || 0;
           const unavail = t.unavailable || 0;
           const failed = t.failed || 0;
@@ -855,6 +871,8 @@ function StudioShell() {
             }}
             refreshKey={inspectorRefreshKey}
             onReload={loadCatalog}
+            onRescanSeason={rescanSeason}
+            scanDisabled={startingScan || upkeepBusy}
             onFillTitles={fillTitles}
             onBatchRescrape={batchRescrape}
             onSendToRenamer={(ids) => {

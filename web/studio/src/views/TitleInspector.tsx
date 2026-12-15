@@ -15,6 +15,7 @@ import {
   Loader2,
   Music,
   Pause,
+  RefreshCw,
   Play,
   Save,
   Search,
@@ -30,6 +31,8 @@ import { countMissing, cx, formatBytes, formatMissingSummary, resolutionTag } fr
 import type { Candidate, StudioNFO, StudioRescrapePreviewResult, StudioTitleDetail } from "../lib/types";
 import { AssetChip, Button } from "../components/ui";
 import { useToast } from "../components/Toast";
+import { EpisodeDetails } from "./EpisodeDetails";
+import type { StudioEpisode } from "../lib/types";
 import { ArtworkPicker } from "./ArtworkPicker";
 
 type InspectorTab = "overview" | "nfo" | "artwork" | "files";
@@ -75,6 +78,8 @@ export function TitleInspector({
   onMutated,
   onDeleted,
   onClose,
+  onRescanSeason,
+  scanDisabled,
   onFillOne,
   onSendToRenamer,
   onDirtyChange,
@@ -86,6 +91,8 @@ export function TitleInspector({
   onMutated: () => void;
   onDeleted?: (id: string) => void;
   onClose?: () => void;
+  onRescanSeason: (id: string, season: number) => void;
+  scanDisabled: boolean;
   onFillOne: (id: string, kinds?: string[]) => void;
   onSendToRenamer: (ids: string[]) => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -162,6 +169,7 @@ export function TitleInspector({
   const [searchResults, setSearchResults] = useState<Candidate[]>([]);
   const [searching, setSearching] = useState(false);
 
+  const [episode, setEpisode] = useState<StudioEpisode | null>(null);
   const [openSeasons, setOpenSeasons] = useState<Record<number, boolean>>({ 1: true });
   const [themePlaying, setThemePlaying] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -1694,16 +1702,19 @@ export function TitleInspector({
                 <div className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
                   Seasons & Episodes
                 </div>
+                {episode && <EpisodeDetails key={episode.id} show={t.title} episode={episode}
+                  onClose={() => setEpisode(null)}
+                  onSaved={() => { setEpisode(null); void load(true); onMutated(); }} />}
                 {seasons.map((sec) => {
                   const open = Boolean(openSeasons[sec.number]);
                   const secEps = sec.episodes || [];
                   return (
                     <div key={sec.number} className="overflow-hidden rounded-lg border border-line bg-surface">
-                      <div className="flex items-center gap-2 px-2.5 py-2 hover:bg-surface-2">
+                      <div className="flex flex-wrap items-center gap-2 px-2.5 py-2 hover:bg-surface-2">
                         <button
                           type="button"
                           onClick={() => setOpenSeasons((p) => ({ ...p, [sec.number]: !p[sec.number] }))}
-                          className="flex flex-1 items-center gap-2 text-left cursor-pointer"
+                          className="flex min-w-0 flex-auto flex-wrap items-center gap-2 text-left cursor-pointer"
                         >
                           {open ? (
                             <ChevronDown className="h-3.5 w-3.5 text-ink-3" />
@@ -1717,6 +1728,11 @@ export function TitleInspector({
                             {secEps.length} ep · {sec.folder || "root"}
                           </span>
                         </button>
+                        <Button size="xs" disabled={scanDisabled || dirty || saving}
+                          title={sec.folder ? "Check this season for new and changed files" : "Check the indexed files for this season"}
+                          onClick={() => onRescanSeason(t.id, sec.number)}>
+                          <RefreshCw size={12} /> Rescan season
+                        </Button>
                         <button
                           type="button"
                           onClick={() => openArt("season", sec.number)}
@@ -1729,23 +1745,26 @@ export function TitleInspector({
                       {open && (
                         <div className="divide-y divide-line border-t border-line bg-panel">
                           {secEps.map((ep) => (
-                            <div key={ep.id} className="flex items-center gap-2 px-3 py-1.5 text-xs">
+                            <div key={ep.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs">
                               <span className="w-14 shrink-0 font-mono text-[12.5px] text-ink-3">
                                 S{String(ep.season).padStart(2, "0")}E{String(ep.episode).padStart(2, "0")}
                               </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="truncate text-ink">{ep.title || ep.file}</div>
+                              <div className="min-w-0 flex-1 basis-36">
+                                <button type="button" className="block w-full truncate text-left font-medium text-accent hover:underline cursor-pointer"
+                                  disabled={dirty || saving} onClick={() => setEpisode(ep)}>{ep.title || ep.file}</button>
                                 {ep.exportState === "paused" && <span>NFO exports paused</span>}
                                 {ep.exportState === "pending" && <span role="status">{ep.exportError ? "NFO export will retry" : "NFO export pending"}</span>}
                                 {ep.exportState === "conflict" && <Button size="xs" disabled={dirty || saving} onClick={() => void reviewExport(undefined, ep)}>Review NFO conflict</Button>}
                                 <div className="truncate font-mono text-[11.5px] text-ink-3">{ep.file}</div>
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
+                                <span className="text-ink-2">{[resolutionTag(ep.width, ep.height), ep.videoCodec?.toUpperCase()].filter(Boolean).join(" ")}</span>
                                 <AssetChip label="NFO" present={ep.hasNfo} title="Episode NFO" />
                                 <AssetChip label="IMG" present={ep.hasThumb} title="Episode still" />
                                 <span className="ml-1 w-14 text-right text-[11.5px] text-ink-3 tabular-nums">
                                   {formatBytes(ep.sizeBytes)}
                                 </span>
+                                <Button size="xs" disabled={dirty || saving} onClick={() => setEpisode(ep)}>Details &amp; edit</Button>
                               </div>
                             </div>
                           ))}

@@ -189,6 +189,7 @@ export interface StudioRescrapePreviewResult {
 }
 
 export interface StudioTitleDetail {
+  multiEpisode?: boolean;
   revision?: number;
   exportState?: "pending" | "synced" | "conflict" | "paused";
   exportError?: string;
@@ -411,7 +412,8 @@ export interface UpkeepTitle {
 
 export interface UpkeepTask {
   id: number;
-  kind: "extras" | "ratings" | "rescrape";
+  kind: "extras" | "ratings" | "rescrape" | "season-scan";
+  subject?: string;
   dry?: boolean;
   running: boolean;
   stage?: string;

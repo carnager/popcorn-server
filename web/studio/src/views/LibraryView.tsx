@@ -122,6 +122,8 @@ export function LibraryView({
   onConsumeIdRemap,
   refreshKey = 0,
   onReload,
+  onRescanSeason,
+  scanDisabled,
   onFillTitles,
   onBatchRescrape,
   onSendToRenamer,
@@ -136,6 +138,8 @@ export function LibraryView({
   onConsumeIdRemap?: (oldId: string) => void;
   refreshKey?: number;
   onReload: (fresh?: boolean) => void;
+  onRescanSeason: (id: string, season: number) => void;
+  scanDisabled: boolean;
   onFillTitles: (ids: string[], kinds?: string[]) => void;
   onBatchRescrape: (ids: string[], sections: string[]) => Promise<void>;
   onSendToRenamer: (ids: string[]) => void;
@@ -1034,6 +1038,8 @@ export function LibraryView({
                 setSelectedId(fallback);
                 onReload(true);
               }}
+              onRescanSeason={onRescanSeason}
+              scanDisabled={scanDisabled}
               onFillOne={(id, kinds) => onFillTitles([id], kinds)}
               onSendToRenamer={onSendToRenamer}
               onDirtyChange={setInspectorDirty}

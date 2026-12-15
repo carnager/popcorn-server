@@ -95,6 +95,7 @@ type UpkeepIssue struct {
 
 // UpkeepTask is the running or last finished action.
 type UpkeepTask struct {
+	Subject     string        `json:"subject,omitempty"`
 	ID          int64         `json:"id,omitempty"`
 	Kind        string        `json:"kind"`
 	Running     bool          `json:"running"`
@@ -749,7 +750,7 @@ func (s *Service) startTask(kind string, dry bool) (context.Context, error) {
 	if s.upkeep.audit.Auditing || (s.upkeep.task != nil && s.upkeep.task.Running) {
 		return nil, ErrUpkeepBusy
 	}
-	if s.tmdb == nil && s.tvdbClient() == nil {
+	if kind != "season-scan" && s.tmdb == nil && s.tvdbClient() == nil {
 		return nil, fmt.Errorf("TMDb is not configured")
 	}
 	ctx, cancel := context.WithCancel(s.baseCtx)
