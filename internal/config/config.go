@@ -23,29 +23,32 @@ type Config struct {
 	NFOLanguage         string          `json:"nfoLanguage" toml:"nfoLanguage"`
 	NFOFallbackLanguage string          `json:"nfoFallbackLanguage" toml:"nfoFallbackLanguage"`
 	Libraries           []Library       `json:"libraries" toml:"libraries"`
-	FFmpegPath        string          `json:"ffmpegPath" toml:"ffmpegPath"`
-	FFprobePath       string          `json:"ffprobePath" toml:"ffprobePath"`
-	YtDlpPath         string          `json:"ytDlpPath" toml:"ytDlpPath"`
-	YtDlpCookiesPath  string          `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
-	DownloadTrailers  bool            `json:"downloadTrailers" toml:"downloadTrailers"`
-	DownloadThemes    bool            `json:"downloadThemes" toml:"downloadThemes"`
-	HWAccel           string          `json:"hwAccel" toml:"hwAccel"`
-	HWDevice          string          `json:"hwDevice" toml:"hwDevice"`
-	TraktClientID     string          `json:"traktClientId" toml:"traktClientId"`
-	TraktClientSecret string          `json:"traktClientSecret" toml:"traktClientSecret"`
-	TraktAPIURL       string          `json:"traktApiUrl" toml:"traktApiUrl"`
-	TMDbAPIKey        string          `json:"tmdbApiKey" toml:"tmdbApiKey"`
-	TMDbReadToken     string          `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
-	FanartAPIKey      string          `json:"fanartApiKey" toml:"fanartApiKey"`
-	OMDbAPIKey        string          `json:"omdbApiKey" toml:"omdbApiKey"`
-	TVDbAPIKey        string          `json:"tvdbApiKey" toml:"tvdbApiKey"`
-	ScanOnStart       bool            `json:"scanOnStart" toml:"scanOnStart"`
-	AutoScan          bool            `json:"autoScan" toml:"autoScan"`
-	AppUpdate         AppUpdate       `json:"appUpdate" toml:"appUpdate"`
-	AutoScanInterval  time.Duration   `json:"-"`
-	ScanTimeout       time.Duration   `json:"-"`
-	ReconcileInterval time.Duration   `json:"-"`
-	EnvOverrides      map[string]bool `json:"-" toml:"-"`
+	FFmpegPath          string          `json:"ffmpegPath" toml:"ffmpegPath"`
+	FFprobePath         string          `json:"ffprobePath" toml:"ffprobePath"`
+	YtDlpPath           string          `json:"ytDlpPath" toml:"ytDlpPath"`
+	YtDlpCookiesPath    string          `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
+	DownloadTrailers    bool            `json:"downloadTrailers" toml:"downloadTrailers"`
+	DownloadThemes      bool            `json:"downloadThemes" toml:"downloadThemes"`
+	HWAccel             string          `json:"hwAccel" toml:"hwAccel"`
+	HWDevice            string          `json:"hwDevice" toml:"hwDevice"`
+	TraktClientID       string          `json:"traktClientId" toml:"traktClientId"`
+	TraktClientSecret   string          `json:"traktClientSecret" toml:"traktClientSecret"`
+	TraktAPIURL         string          `json:"traktApiUrl" toml:"traktApiUrl"`
+	TMDbAPIKey          string          `json:"tmdbApiKey" toml:"tmdbApiKey"`
+	TMDbReadToken       string          `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
+	FanartAPIKey        string          `json:"fanartApiKey" toml:"fanartApiKey"`
+	OMDbAPIKey          string          `json:"omdbApiKey" toml:"omdbApiKey"`
+	TVDbAPIKey          string          `json:"tvdbApiKey" toml:"tvdbApiKey"`
+	OpenSubtitles       OpenSubtitles   `json:"-" toml:"openSubtitles"`
+	Seerr               Seerr           `json:"-" toml:"seerr"`
+	WatchLog            WatchLog        `json:"-" toml:"watchLog"`
+	ScanOnStart         bool            `json:"scanOnStart" toml:"scanOnStart"`
+	AutoScan            bool            `json:"autoScan" toml:"autoScan"`
+	AppUpdate           AppUpdate       `json:"appUpdate" toml:"appUpdate"`
+	AutoScanInterval    time.Duration   `json:"-"`
+	ScanTimeout         time.Duration   `json:"-"`
+	ReconcileInterval   time.Duration   `json:"-"`
+	EnvOverrides        map[string]bool `json:"-" toml:"-"`
 }
 
 // Clone returns a deep copy of Config safe for concurrent readers.
@@ -82,11 +85,11 @@ func (c Config) EffectiveActorsDir() string {
 }
 
 type Library struct {
-	PauseNFOExports bool `json:"pauseNfoExports,omitempty" toml:"pauseNfoExports"`
-	ID   string `json:"id" toml:"id"`
-	Name string `json:"name" toml:"name"`
-	Path string `json:"path" toml:"path"`
-	Type string `json:"type" toml:"type"`
+	PauseNFOExports bool   `json:"pauseNfoExports,omitempty" toml:"pauseNfoExports"`
+	ID              string `json:"id" toml:"id"`
+	Name            string `json:"name" toml:"name"`
+	Path            string `json:"path" toml:"path"`
+	Type            string `json:"type" toml:"type"`
 }
 
 type AppUpdate struct {
@@ -129,14 +132,16 @@ type scannerSection struct {
 }
 
 type integrationsSection struct {
-	TraktClientID     string `json:"traktClientId" toml:"traktClientId"`
-	TraktClientSecret string `json:"traktClientSecret" toml:"traktClientSecret"`
-	TraktAPIURL       string `json:"traktApiUrl" toml:"traktApiUrl"`
-	TMDbAPIKey        string `json:"tmdbApiKey" toml:"tmdbApiKey"`
-	TMDbReadToken     string `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
-	FanartAPIKey      string `json:"fanartApiKey" toml:"fanartApiKey"`
-	OMDbAPIKey        string `json:"omdbApiKey" toml:"omdbApiKey"`
-	TVDbAPIKey        string `json:"tvdbApiKey" toml:"tvdbApiKey"`
+	TraktClientID     string        `json:"traktClientId" toml:"traktClientId"`
+	TraktClientSecret string        `json:"traktClientSecret" toml:"traktClientSecret"`
+	TraktAPIURL       string        `json:"traktApiUrl" toml:"traktApiUrl"`
+	TMDbAPIKey        string        `json:"tmdbApiKey" toml:"tmdbApiKey"`
+	TMDbReadToken     string        `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
+	FanartAPIKey      string        `json:"fanartApiKey" toml:"fanartApiKey"`
+	OMDbAPIKey        string        `json:"omdbApiKey" toml:"omdbApiKey"`
+	TVDbAPIKey        string        `json:"tvdbApiKey" toml:"tvdbApiKey"`
+	OpenSubtitles     OpenSubtitles `json:"-" toml:"openSubtitles"`
+	Seerr             Seerr         `json:"-" toml:"seerr"`
 }
 
 type diskConfig struct {
@@ -147,35 +152,38 @@ type diskConfig struct {
 	Integrations integrationsSection `json:"integrations" toml:"integrations"`
 
 	// Legacy flat format (kept for full backwards compatibility)
-	Listen              string    `json:"listen" toml:"listen"`
-	LogLevel            string    `json:"logLevel" toml:"logLevel"`
-	DatabasePath        string    `json:"databasePath" toml:"databasePath"`
-	ActorsDir           string    `json:"actorsDir" toml:"actorsDir"`
-	NFOLanguage         string    `json:"nfoLanguage" toml:"nfoLanguage"`
-	NFOFallbackLanguage *string   `json:"nfoFallbackLanguage" toml:"nfoFallbackLanguage"`
-	Libraries           []Library `json:"libraries" toml:"libraries"`
-	FFmpegPath        string    `json:"ffmpegPath" toml:"ffmpegPath"`
-	FFprobePath       string    `json:"ffprobePath" toml:"ffprobePath"`
-	YtDlpPath         string    `json:"ytDlpPath" toml:"ytDlpPath"`
-	YtDlpCookiesPath  string    `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
-	DownloadTrailers  *bool     `json:"downloadTrailers" toml:"downloadTrailers"`
-	DownloadThemes    *bool     `json:"downloadThemes" toml:"downloadThemes"`
-	HWAccel           string    `json:"hwAccel" toml:"hwAccel"`
-	HWDevice          string    `json:"hwDevice" toml:"hwDevice"`
-	TraktClientID     string    `json:"traktClientId" toml:"traktClientId"`
-	TraktClientSecret string    `json:"traktClientSecret" toml:"traktClientSecret"`
-	TraktAPIURL       string    `json:"traktApiUrl" toml:"traktApiUrl"`
-	TMDbAPIKey        string    `json:"tmdbApiKey" toml:"tmdbApiKey"`
-	TMDbReadToken     string    `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
-	FanartAPIKey      string    `json:"fanartApiKey" toml:"fanartApiKey"`
-	OMDbAPIKey        string    `json:"omdbApiKey" toml:"omdbApiKey"`
-	TVDbAPIKey        string    `json:"tvdbApiKey" toml:"tvdbApiKey"`
-	ScanOnStart       *bool     `json:"scanOnStart" toml:"scanOnStart"`
-	AutoScan          *bool     `json:"autoScan" toml:"autoScan"`
-	AppUpdate         AppUpdate `json:"appUpdate" toml:"appUpdate"`
-	AutoScanInterval  string    `json:"autoScanInterval" toml:"autoScanInterval"`
-	ScanTimeout       string    `json:"scanTimeout" toml:"scanTimeout"`
-	ReconcileInterval string    `json:"reconcileInterval" toml:"reconcileInterval"`
+	Listen              string        `json:"listen" toml:"listen"`
+	LogLevel            string        `json:"logLevel" toml:"logLevel"`
+	DatabasePath        string        `json:"databasePath" toml:"databasePath"`
+	ActorsDir           string        `json:"actorsDir" toml:"actorsDir"`
+	NFOLanguage         string        `json:"nfoLanguage" toml:"nfoLanguage"`
+	NFOFallbackLanguage *string       `json:"nfoFallbackLanguage" toml:"nfoFallbackLanguage"`
+	Libraries           []Library     `json:"libraries" toml:"libraries"`
+	FFmpegPath          string        `json:"ffmpegPath" toml:"ffmpegPath"`
+	FFprobePath         string        `json:"ffprobePath" toml:"ffprobePath"`
+	YtDlpPath           string        `json:"ytDlpPath" toml:"ytDlpPath"`
+	YtDlpCookiesPath    string        `json:"ytDlpCookiesPath" toml:"ytDlpCookiesPath"`
+	DownloadTrailers    *bool         `json:"downloadTrailers" toml:"downloadTrailers"`
+	DownloadThemes      *bool         `json:"downloadThemes" toml:"downloadThemes"`
+	HWAccel             string        `json:"hwAccel" toml:"hwAccel"`
+	HWDevice            string        `json:"hwDevice" toml:"hwDevice"`
+	TraktClientID       string        `json:"traktClientId" toml:"traktClientId"`
+	TraktClientSecret   string        `json:"traktClientSecret" toml:"traktClientSecret"`
+	TraktAPIURL         string        `json:"traktApiUrl" toml:"traktApiUrl"`
+	TMDbAPIKey          string        `json:"tmdbApiKey" toml:"tmdbApiKey"`
+	TMDbReadToken       string        `json:"tmdbReadAccessToken" toml:"tmdbReadAccessToken"`
+	FanartAPIKey        string        `json:"fanartApiKey" toml:"fanartApiKey"`
+	OMDbAPIKey          string        `json:"omdbApiKey" toml:"omdbApiKey"`
+	TVDbAPIKey          string        `json:"tvdbApiKey" toml:"tvdbApiKey"`
+	ScanOnStart         *bool         `json:"scanOnStart" toml:"scanOnStart"`
+	AutoScan            *bool         `json:"autoScan" toml:"autoScan"`
+	AppUpdate           AppUpdate     `json:"appUpdate" toml:"appUpdate"`
+	AutoScanInterval    string        `json:"autoScanInterval" toml:"autoScanInterval"`
+	ScanTimeout         string        `json:"scanTimeout" toml:"scanTimeout"`
+	ReconcileInterval   string        `json:"reconcileInterval" toml:"reconcileInterval"`
+	OpenSubtitles       OpenSubtitles `json:"-" toml:"openSubtitles"`
+	Seerr               Seerr         `json:"-" toml:"seerr"`
+	WatchLog            WatchLog      `json:"-" toml:"watchLog"`
 }
 
 func Load(path string) (Config, error) {
@@ -242,19 +250,19 @@ func defaults() Config {
 		NFOLanguage:         "de-DE",
 		NFOFallbackLanguage: "en-US",
 		DownloadTrailers:    true,
-		DownloadThemes:    true,
-		FFmpegPath:        "ffmpeg",
-		FFprobePath:       "ffprobe",
-		YtDlpPath:         "yt-dlp",
-		HWAccel:           "auto",
-		HWDevice:          "/dev/dri/renderD128",
-		TraktAPIURL:       "https://api.trakt.tv",
-		ScanOnStart:       false,
-		AutoScan:          false,
-		AutoScanInterval:  6 * time.Hour,
-		ScanTimeout:       2 * time.Hour,
-		ReconcileInterval: time.Hour,
-		EnvOverrides:      map[string]bool{},
+		DownloadThemes:      true,
+		FFmpegPath:          "ffmpeg",
+		FFprobePath:         "ffprobe",
+		YtDlpPath:           "yt-dlp",
+		HWAccel:             "auto",
+		HWDevice:            "/dev/dri/renderD128",
+		TraktAPIURL:         "https://api.trakt.tv",
+		ScanOnStart:         false,
+		AutoScan:            false,
+		AutoScanInterval:    6 * time.Hour,
+		ScanTimeout:         2 * time.Hour,
+		ReconcileInterval:   time.Hour,
+		EnvOverrides:        map[string]bool{},
 	}
 }
 
@@ -394,6 +402,15 @@ func merge(cfg *Config, raw diskConfig) error {
 	}
 	if raw.Integrations.TVDbAPIKey != "" {
 		cfg.TVDbAPIKey = raw.Integrations.TVDbAPIKey
+	}
+	cfg.OpenSubtitles = raw.OpenSubtitles
+	cfg.Seerr = raw.Seerr
+	cfg.WatchLog = raw.WatchLog
+	if raw.Integrations.Seerr.Enabled() {
+		cfg.Seerr = raw.Integrations.Seerr
+	}
+	if raw.Integrations.OpenSubtitles.Enabled() {
+		cfg.OpenSubtitles = raw.Integrations.OpenSubtitles
 	}
 	if raw.ScanOnStart != nil {
 		cfg.ScanOnStart = *raw.ScanOnStart
@@ -547,6 +564,24 @@ func applyEnv(cfg *Config) error {
 	if v := os.Getenv("POPCORN_TVDB_API_KEY"); v != "" {
 		cfg.TVDbAPIKey = v
 		mark("tvdbApiKey")
+	}
+	if v := os.Getenv("POPCORN_WATCH_LOG"); v != "" {
+		cfg.WatchLog.Path = v
+	}
+	if v := os.Getenv("POPCORN_SEERR_URL"); v != "" {
+		cfg.Seerr.URL = v
+	}
+	if v := os.Getenv("POPCORN_SEERR_API_KEY"); v != "" {
+		cfg.Seerr.APIKey = v
+	}
+	if v := os.Getenv("POPCORN_OPENSUBTITLES_API_KEY"); v != "" {
+		cfg.OpenSubtitles.APIKey = v
+	}
+	if v := os.Getenv("POPCORN_OPENSUBTITLES_USERNAME"); v != "" {
+		cfg.OpenSubtitles.Username = v
+	}
+	if v := os.Getenv("POPCORN_OPENSUBTITLES_PASSWORD"); v != "" {
+		cfg.OpenSubtitles.Password = v
 	}
 	if v := os.Getenv("POPCORN_SCAN_ON_START"); v != "" {
 		b, err := parseStrictBool(v)
@@ -806,3 +841,36 @@ func parseStrictBool(v string) (bool, error) {
 		return false, fmt.Errorf("expected boolean value")
 	}
 }
+
+// OpenSubtitles holds credentials for the opensubtitles.com REST API. The API
+// key comes from a consumer registered at opensubtitles.com/consumers; the
+// account is needed for downloads. Set it as [openSubtitles] or
+// [integrations.openSubtitles].
+type OpenSubtitles struct {
+	APIKey   string `json:"-" toml:"apiKey"`
+	Username string `json:"-" toml:"username"`
+	Password string `json:"-" toml:"password"`
+}
+
+func (o OpenSubtitles) Enabled() bool {
+	return o.APIKey != "" && o.Username != "" && o.Password != ""
+}
+
+// Seerr is an Overseerr/Jellyseerr-compatible request server. Cinnamon uses it
+// for requests and, without a TMDb key, for people, credits and ratings.
+type Seerr struct {
+	URL    string `json:"-" toml:"url"`
+	APIKey string `json:"-" toml:"apiKey"`
+}
+
+func (s Seerr) Enabled() bool { return s.URL != "" && s.APIKey != "" }
+
+// WatchLog appends each movie or episode popcornd marks watched to a Markdown
+// file, the same "# Watched" journal the Jellyfin webhook listener writes.
+// Path empty = off. Users limits it to those usernames; empty = every user.
+type WatchLog struct {
+	Path  string   `json:"-" toml:"path"`
+	Users []string `json:"-" toml:"users"`
+}
+
+func (w WatchLog) Enabled() bool { return w.Path != "" }
