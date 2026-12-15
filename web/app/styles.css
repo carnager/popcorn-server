@@ -1,4 +1,5 @@
 @import "./topbar.css";
+@import "./cover-badges.css";
 /* Cinnamon web client.
    One token set; every component is built from it. */
 
@@ -97,35 +98,9 @@ kbd { font: 600 11px/1 var(--font); padding: 3px 6px; border-radius: 5px; border
   opacity: 0; transition: opacity var(--fast);
 }
 .card:hover .card-score, .card:focus-visible .card-score { opacity: 1; }
-.marks { position: absolute; right: 8px; top: 8px; display: flex; gap: 5px; }
-.mark {
-  display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px;
-  font-size: 11.5px; font-weight: 700; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
-}
-.mark-seen { background: var(--seen); color: #04140c; }
-.mark-watchlist { background: var(--accent); color: var(--accent-ink); }
-.mark-rating { background: rgba(6, 9, 13, 0.86); color: #ffcf6b; }
-.card:hover .marks, .card:focus-within .marks { opacity: 0; }
-.marks { transition: opacity var(--fast); }
-.card-actions {
-  position: absolute; right: 8px; top: 8px; display: flex; gap: 6px;
-  opacity: 0; transform: translateY(-4px);
-  transition: opacity var(--fast), transform var(--med) var(--ease);
-}
-.card:hover .card-actions, .card:focus-within .card-actions { opacity: 1; transform: none; }
-.quick {
-  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
-  border: 0; cursor: pointer; color: var(--text);
-  background: rgba(6, 9, 13, 0.84);
-  transition: background var(--fast), transform var(--fast) var(--ease), color var(--fast);
-}
-.quick:hover { background: rgba(6, 9, 13, 0.92); transform: scale(1.08); }
-.quick.is-active { color: var(--accent); }
-.quick.is-active:nth-child(2) { color: var(--seen); }
 .card-progress { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(0, 0, 0, 0.55); }
 .card-progress span { display: block; height: 100%; background: var(--accent); border-radius: 0 2px 2px 0; }
 @media (hover: none) {
-  .card-actions { opacity: 1; transform: none; top: auto; bottom: 10px; }
   .card:hover { transform: none; }
 }
 

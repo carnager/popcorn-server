@@ -1,3 +1,4 @@
+import { LibraryBadge } from "./LibraryBadge";
 import { appPath, routePath } from "./paths";
 import { tr, german } from "./language";
 import { createContext, useContext, type ReactNode } from "react";
@@ -7,6 +8,7 @@ import {
   Compass,
   Search,
   Bookmark,
+  Check,
   History,
   ArrowLeft,
   ChevronLeft,
@@ -116,6 +118,35 @@ function Back() {
     </button>
   );
 }
+export function CoverMarks({
+  target,
+  watched,
+  rating,
+}: {
+  target: string;
+  watched: boolean;
+  rating?: number;
+}) {
+  const saved = useContext(wishlist).keys.includes(target);
+  return (
+    <div className="marks">
+      <LibraryBadge target={target} />
+      {watched ? (
+        <span className="mark mark-seen" title={tr("Watched")}>
+          <Check size={14} aria-hidden="true" />
+        </span>
+      ) : saved && (
+        <span className="mark mark-watchlist" title={tr("Saved")}>
+          <Bookmark size={13} fill="currentColor" aria-hidden="true" />
+        </span>
+      )}
+      {!!rating && (
+        <span className="mark mark-rating" title={tr("You rated")}>★ {rating}</span>
+      )}
+    </div>
+  );
+}
+
 function Save({
   t,
   compact = false,
@@ -125,18 +156,23 @@ function Save({
 }) {
   const { keys, busy, toggle } = useContext(wishlist),
     saved = keys.includes(t.key);
-  return (
+  const button = (
     <button
       aria-pressed={saved}
       aria-label={(saved ? tr("Remove") + " " : tr("Save") + " ") + t.name}
       disabled={busy}
-      className={compact ? "pin" : "btn"}
+      className={compact ? "pin quick" + (saved ? " is-active" : "") : "btn"}
       onClick={() => toggle(t.key, t.snapshot)}
     >
-      <Bookmark size={20} fill={saved ? "currentColor" : "none"} />
+      <Bookmark size={compact ? 18 : 20} fill={saved ? "currentColor" : "none"} />
       {!compact && (saved ? (german ? "Gemerkt" : "Saved") : tr("Save"))}
     </button>
   );
+  return compact ? (
+    <div className="cover-actions">
+      <div className="card-actions">{button}</div>
+    </div>
+  ) : button;
 }
 function Filters({
   options,

@@ -59,8 +59,8 @@ function Match({ kind, id }: { kind: Kind; id: number }) {
 
   const label = tr("In your library");
   return present ? (
-    <span className="library-badge" role="img" aria-label={label} title={label}>
-      <Eye size={19} aria-hidden="true" />
+    <span className="library-badge mark mark-seen" role="img" aria-label={label} title={label}>
+      <Eye size={14} aria-hidden="true" />
     </span>
   ) : null;
 }

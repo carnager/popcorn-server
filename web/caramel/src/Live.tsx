@@ -1,7 +1,6 @@
 import { createPortal } from "react-dom";
 import { appPath, routePath } from "./paths";
 import { RequestButton, RequestLink, Requests } from "./Requests";
-import { LibraryBadge } from "./LibraryBadge";
 import { GlobalSearch } from "./Popcorn";
 import { ForYou, editTaste } from "./ForYou";
 import { Trakt } from "./Trakt";
@@ -42,6 +41,7 @@ import {
   type Snapshot,
   Link,
   Back,
+  CoverMarks,
   Save,
   Filters,
   Pager,
@@ -393,7 +393,11 @@ function Card({
     <article className="card">
       <Link path={"/" + keyOf(item)} id={prefix + keyOf(item)}>
         <Artwork item={item} lookup={prefix === "saved"} />
-        <LibraryBadge target={key} />
+        <CoverMarks
+          target={key}
+          watched={kindOf(item) === "movie" && seen.has(key)}
+          rating={ratings[key]}
+        />
         <b>{nameOf(item)}</b>
         {item.alternate_title && <small>{item.alternate_title}</small>}
         <small>

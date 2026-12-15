@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../../app/cover-badges.css";
 :root {
   color-scheme: dark;
   --gold: #ffbc5f;
@@ -251,13 +252,11 @@ i {
   border-radius: 10px;
   font-size: 14px;
 }
-.primary,
-.pin[aria-pressed="true"] {
+.primary {
   background: var(--gold);
   color: #241705;
 }
-.primary:hover,
-.pin:hover {
+.primary:hover {
   background: #ffd28a;
   color: #261a0b;
 }
@@ -313,28 +312,16 @@ a:hover b,
 .card small {
   font-size: 13px;
 }
-.library-badge {
+.cover-actions {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  color: #7ce6b2;
-  background: #101114e6;
-  border-radius: 50%;
-  backdrop-filter: blur(8px);
+  inset: 0 0 auto;
+  aspect-ratio: 2/3;
+  pointer-events: none;
 }
-.pin {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  background: #101114d9;
-  color: white;
-  width: 44px;
-  border-radius: 50%;
-  backdrop-filter: blur(8px);
+.cover-actions .quick {
+  pointer-events: auto;
+  min-height: 0;
+  padding: 0;
 }
 .posters {
   grid-template-columns: repeat(auto-fill, minmax(min(175px, 100%), 1fr));

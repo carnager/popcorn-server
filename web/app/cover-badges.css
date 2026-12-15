@@ -1,0 +1,28 @@
+.marks { position: absolute; right: 8px; top: 8px; display: flex; gap: 5px; }
+.mark {
+  display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+.mark-seen { background: var(--seen, #49c48f); color: #04140c; }
+.mark-watchlist { background: var(--accent, #f47b35); color: var(--accent-ink, #1a0c04); }
+.mark-rating { background: rgba(6, 9, 13, 0.86); color: #ffcf6b; }
+.card:has(.card-actions):is(:hover, :focus-within) .marks { opacity: 0; }
+.marks { transition: opacity var(--fast, 140ms); }
+.card-actions {
+  position: absolute; right: 8px; top: 8px; display: flex; gap: 6px;
+  opacity: 0; transform: translateY(-4px);
+  transition: opacity var(--fast, 140ms), transform var(--med, 240ms) var(--ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+}
+.card:hover .card-actions, .card:focus-within .card-actions { opacity: 1; transform: none; }
+.quick {
+  display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  border: 0; cursor: pointer; color: var(--text, #f2efec);
+  background: rgba(6, 9, 13, 0.84);
+  transition: background var(--fast, 140ms), transform var(--fast, 140ms) var(--ease, cubic-bezier(0.2, 0.8, 0.2, 1)), color var(--fast, 140ms);
+}
+.quick:hover { background: rgba(6, 9, 13, 0.92); transform: scale(1.08); }
+.quick.is-active { color: var(--accent, #f47b35); }
+.quick.is-active:nth-child(2) { color: var(--seen, #49c48f); }
+@media (hover: none) {
+  .card-actions { opacity: 1; transform: none; top: auto; bottom: 10px; }
+}

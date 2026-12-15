@@ -36,6 +36,14 @@ test("follow the director, save, return and reload", async ({ page }, info) => {
   await activate("Saved");
   await page.reload();
   await expect(page.getByText("Midnight Line")).toBeVisible();
+  const card = page.locator("article.card").filter({ hasText: "Midnight Line" });
+  await expect(card.locator(".mark-watchlist")).toHaveCount(1);
+  if (mobile) {
+    await expect(card.locator(".card-actions")).toHaveCSS("opacity", "1");
+    const poster = await card.locator(".art").boundingBox();
+    const pin = await card.locator(".pin").boundingBox();
+    expect(poster!.y + poster!.height - pin!.y - pin!.height).toBeCloseTo(10, 0);
+  }
   await page.getByRole("button", { name: "Remove Midnight Line" }).click();
   await expect(page.getByText(/Nothing saved/)).toBeVisible();
 });

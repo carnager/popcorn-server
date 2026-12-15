@@ -121,6 +121,26 @@ try {
     await expect(card.locator(".pin")).toHaveAttribute("aria-pressed", "false");
     await expect(card).not.toContainText(/Watched|Started/);
   }
+  const movie = page.locator("article.card").filter({ hasText: "Local movie" });
+  const marks = movie.locator(".marks");
+  const pin = movie.locator(".pin");
+  await expect(marks).toHaveCSS("right", "8px");
+  await expect(movie.locator(".library-badge")).toHaveCSS("height", "24px");
+  await expect(movie.locator(".library-badge")).toHaveCSS("background-color", "rgb(73, 196, 143)");
+  await movie.hover();
+  await expect(marks).toHaveCSS("opacity", "0");
+  await expect(movie.locator(".card-actions")).toHaveCSS("opacity", "1");
+  await expect(pin).toHaveCSS("height", "34px");
+  await pin.click();
+  await expect(pin).toHaveAttribute("aria-pressed", "true");
+  await search.focus();
+  await search.hover();
+  await expect(marks).toHaveCSS("opacity", "1");
+  await expect(marks.locator(".mark-watchlist")).toHaveCSS("background-color", "rgb(244, 123, 53)");
+  await pin.focus();
+  await expect(movie.locator(".card-actions")).toHaveCSS("opacity", "1");
+  await pin.press("Enter");
+  await expect(marks.locator(".mark-watchlist")).toHaveCount(0);
   expect(lookups).toHaveLength(2);
   expect(lookups.every(({ ids }) => ids.length === 2)).toBe(true);
   await search.fill("Vienna");

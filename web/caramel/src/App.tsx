@@ -11,6 +11,7 @@ import {
   wishlist,
   Link,
   Back,
+  CoverMarks,
   Save,
   Filters,
   updateParam,
@@ -61,6 +62,7 @@ function Card({ t, prefix }: { t: Title; prefix: string }) {
     <article className="card">
       <Link id={prefix + t.key} path={"/" + t.key}>
         <Art t={t} />
+        <CoverMarks target={t.key} watched={!t.seasons && watched(t)} />
         <b>{t.name}</b>
         <small>
           {t.year} · {t.release ? tr(t.release) : kind(t)}{" "}
