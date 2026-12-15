@@ -56,7 +56,7 @@ func (a *App) watchHistory(w http.ResponseWriter, r *http.Request) {
 	account, err := a.traktAccountForRequest(r.Context(), user.ID)
 	if err == nil && account.AccessToken != "" {
 		if cached, exists := a.cachedWatchHistory(user.ID); exists && time.Since(cached.RefreshedAt) < 5*time.Minute {
-			writeJSON(w, http.StatusOK, filterHistoryForUser(user, cached.Response))
+			a.writeHistory(w, r, user, cached.Response, limit)
 			return
 		}
 		cached, cachedExists := a.cachedWatchHistory(user.ID)
@@ -79,7 +79,7 @@ func (a *App) watchHistory(w http.ResponseWriter, r *http.Request) {
 			a.log.Warn("trakt watch history unavailable; using local history", "user", user.ID, "error", traktErr)
 		}
 	}
-	writeJSON(w, http.StatusOK, filterHistoryForUser(user, response))
+	a.writeHistory(w, r, user, response, limit)
 }
 
 func (a *App) localWatchHistory(r *http.Request, userID int64, limit int) (watchHistoryResponse, error) {

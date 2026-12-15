@@ -2524,7 +2524,8 @@ ON CONFLICT(user_id, watch_key) DO UPDATE SET
 }
 
 func (s *Store) DeleteItemWatchlist(ctx context.Context, userID, itemID int64) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM user_watchlist WHERE user_id = ? AND watch_key = ?`, userID, itemWatchKey(itemID))
+	_, err := s.db.ExecContext(ctx, `DELETE FROM user_watchlist WHERE user_id = ? AND
+ (watch_key = ? OR watch_key = (SELECT 'tmdb:movie/'||tmdb_id FROM media_items WHERE id=? AND kind='movie'))`, userID, itemWatchKey(itemID), itemID)
 	return err
 }
 
@@ -2541,7 +2542,8 @@ ON CONFLICT(user_id, watch_key) DO UPDATE SET
 }
 
 func (s *Store) DeleteShowWatchlist(ctx context.Context, userID int64, libraryID, showTitle string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM user_watchlist WHERE user_id = ? AND watch_key = ?`, userID, showWatchKey(libraryID, showTitle))
+	_, err := s.db.ExecContext(ctx, `DELETE FROM user_watchlist WHERE user_id = ? AND
+ (watch_key = ? OR watch_key = (SELECT 'tmdb:tv/'||tmdb_id FROM media_shows WHERE library_id=? AND show_title=?))`, userID, showWatchKey(libraryID, showTitle), libraryID, showTitle)
 	return err
 }
 
@@ -2754,7 +2756,7 @@ func (s *Store) ListWatchlist(ctx context.Context, userID int64, limit int) (Wat
 
 func (s *Store) listWatchlistItems(ctx context.Context, userID int64, limit int) ([]Item, error) {
 	rows, err := s.db.QueryContext(ctx, itemSelectMI+`
-FROM user_watchlist w
+FROM library_watchlist w
 JOIN media_items mi ON mi.id = w.item_id
 WHERE w.user_id = ? AND w.item_id IS NOT NULL
 ORDER BY w.updated_at DESC
@@ -2797,7 +2799,7 @@ SELECT mi.library_id,
 	COALESCE(ms.rating, MAX(mi.rating), 0),
 	COALESCE(ms.premiered, MAX(NULLIF(mi.premiered, '')), ''),
 	MAX(w.updated_at)
-FROM user_watchlist w
+FROM library_watchlist w
 JOIN media_items mi ON mi.library_id = w.library_id AND mi.show_title = w.show_title
 LEFT JOIN media_shows ms ON ms.library_id = mi.library_id AND ms.show_title = mi.show_title
 WHERE w.user_id = ? AND w.kind = 'show' AND mi.kind = 'episode'
@@ -3021,7 +3023,7 @@ func (s *Store) ListWatchlistItemsByAge(ctx context.Context, userID int64, limit
 		limit = 24
 	}
 	rows, err := s.db.QueryContext(ctx, itemSelectMI+`
-FROM user_watchlist w
+FROM library_watchlist w
 JOIN media_items mi ON mi.id = w.item_id
 LEFT JOIN playback_progress pp ON pp.user_id = ? AND pp.item_id = mi.id
 WHERE w.user_id = ? AND w.item_id IS NOT NULL

@@ -10,15 +10,15 @@ import (
 
 const traktSchema = `
 CREATE TABLE IF NOT EXISTS trakt_links(
- user TEXT PRIMARY KEY,external TEXT NOT NULL,name TEXT NOT NULL,tokens BLOB NOT NULL,
+ ` + ownerColumn + ` PRIMARY KEY,external TEXT NOT NULL,name TEXT NOT NULL,tokens BLOB NOT NULL,
  phase TEXT DEFAULT '',page INTEGER DEFAULT 1,skipped INTEGER DEFAULT 0,last INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS trakt_stage(
- user TEXT REFERENCES trakt_links(user) ON DELETE CASCADE,source TEXT,rkey TEXT,target TEXT,
+ user INTEGER REFERENCES trakt_links(user) ON DELETE CASCADE,source TEXT,rkey TEXT,target TEXT,
  stamp TEXT,name TEXT,year TEXT,score INTEGER,PRIMARY KEY(user,source,rkey));
-CREATE TABLE IF NOT EXISTS trakt_seen(user TEXT,external TEXT,source TEXT,rkey TEXT,
+CREATE TABLE IF NOT EXISTS trakt_seen(` + ownerColumn + `,external TEXT,source TEXT,rkey TEXT,
  PRIMARY KEY(user,external,source,rkey));
 CREATE TABLE IF NOT EXISTS trakt_queue(
- id INTEGER PRIMARY KEY AUTOINCREMENT,user TEXT REFERENCES trakt_links(user) ON DELETE CASCADE,
+ id INTEGER PRIMARY KEY AUTOINCREMENT,user INTEGER REFERENCES trakt_links(user) ON DELETE CASCADE,
  target TEXT,wanted INTEGER,due INTEGER DEFAULT 0,UNIQUE(user,target));
 CREATE VIEW IF NOT EXISTS trakt_new AS
  SELECT s.*,s.rowid AS position FROM trakt_stage s JOIN trakt_links l ON l.user=s.user
@@ -166,7 +166,7 @@ func mergeTrakt(db *sql.DB, user, action string) error {
 			`INSERT OR IGNORE INTO plays(user,target,watched,nonce) SELECT user,target,stamp,rkey FROM trakt_new WHERE user=? AND source='history' ORDER BY stamp`,
 			`INSERT OR IGNORE INTO play_info SELECT user,target,name,'',unixepoch() FROM trakt_stage WHERE user=? AND source='history'`,
 			`INSERT OR IGNORE INTO ratings SELECT user,target,score FROM trakt_new WHERE user=? AND source='ratings'`,
-			`INSERT OR IGNORE INTO wishlist SELECT user,target FROM trakt_new WHERE user=? AND source='watchlist' ORDER BY position DESC`,
+			`INSERT OR IGNORE INTO wishlist(user,title) SELECT user,target FROM trakt_new WHERE user=? AND source='watchlist' ORDER BY position DESC`,
 			`INSERT OR IGNORE INTO summaries SELECT s.user,s.target,s.name,'',s.year,unixepoch() FROM trakt_stage s JOIN wishlist w ON w.user=s.user AND w.title=s.target WHERE s.user=? AND source='watchlist'`,
 			`INSERT OR IGNORE INTO trakt_seen SELECT s.user,l.external,s.source,s.rkey FROM trakt_stage s JOIN trakt_links l ON l.user=s.user WHERE s.user=?`,
 			`UPDATE trakt_links SET last=unixepoch() WHERE user=?`,

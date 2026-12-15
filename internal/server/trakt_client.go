@@ -516,9 +516,14 @@ func (a *App) traktRequest(ctx context.Context, bearer, method, path string, bod
 
 var traktHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
+// CaramelTraktConfigured reports whether local completions should be used
+// even if a Trakt account is still stored from an older configuration.
+func (a *App) CaramelTraktConfigured() bool { return a.traktConfigured() }
+
 func (a *App) traktConfigured() bool {
-	cfg := a.config()
-	return strings.TrimSpace(cfg.TraktClientID) != ""
+	a.cfgMu.RLock()
+	defer a.cfgMu.RUnlock()
+	return strings.TrimSpace(a.cfg.TraktClientID) != ""
 }
 
 // CaramelTrakt resolves a live account through the same refresh path as the

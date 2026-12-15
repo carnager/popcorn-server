@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -13,6 +12,7 @@ import (
 	"testing"
 
 	"popcorn/internal/auth"
+	legacyserver "popcorn/internal/caramel/server"
 	"popcorn/internal/config"
 	"popcorn/internal/database"
 	"popcorn/internal/media"
@@ -55,13 +55,8 @@ func TestSharedSession(t *testing.T) {
 	app := server.New(server.Options{Config: cfg, Store: media.NewStore(db), Auth: store, Log: slog.New(slog.DiscardHandler)})
 	defer app.Close()
 	api := app.Routes()
-	h, closeMount, err := mount(t.Context(), cfg, store, app, api)
-	if err != nil {
-		t.Fatal(err)
-	}
-	closeMount()
 	// Simulate a pre-existing, differently numbered standalone profile.
-	legacy, err := sql.Open("sqlite", cfg.DatabasePath+".caramel.db")
+	legacy, err := legacyserver.Open(cfg.DatabasePath + ".caramel.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +72,7 @@ func TestSharedSession(t *testing.T) {
 	if err = os.WriteFile(*caramelConfig, []byte(fmt.Sprintf("database='popcorn.db.caramel.db'\n[popcorn_profiles]\n%d=17\n", admin.ID)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	h, closeMount, err = mount(t.Context(), cfg, store, app, api)
+	h, closeMount, err := mount(t.Context(), cfg, db, store, app, api)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,6 +160,59 @@ func TestSharedSession(t *testing.T) {
 	if strings.Contains(history(), "tv/343/1/2") {
 		t.Fatal("unwatched episode remained in history")
 	}
+	// A catalogue save should become playable automatically, and either
+	// client can remove it. Only one entry appears for overlapping saves.
+	var itemID int64
+	if err := db.QueryRow("SELECT id FROM media_items WHERE tmdb_id='42'").Scan(&itemID); err != nil {
+		t.Fatal(err)
+	}
+	saved := func() string { return call("GET", base+"wishlist", "", 200).Body.String() }
+	library := func() media.Watchlist {
+		t.Helper()
+		w, err := media.NewStore(db).ListWatchlist(t.Context(), admin.ID, 200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	call("PUT", base+"wishlist/movie/42", `{"name":"Test"}`, 204)
+	call("PUT", base+"wishlist/tv/343", `{"name":"Series"}`, 204)
+	call("PUT", base+"wishlist/movie/900", `{"name":"Later"}`, 204)
+	if w := library(); len(w.Items) != 1 || len(w.Shows) != 1 || w.Items[0].ID != itemID || w.Shows[0].Title != "Series" {
+		t.Fatalf("shared watchlist: %+v", w)
+	}
+	if err := media.NewStore(db).UpsertItem(t.Context(), media.Item{LibraryID: "movies", Path: filepath.Join(dir, "later.mp4"), Kind: "movie", Title: "Later", TMDbID: "900"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(library().Items) != 2 {
+		t.Fatal("newly available title did not appear")
+	}
+	itemPath := fmt.Sprintf("/api/items/%d/watchlist", itemID)
+	call("DELETE", itemPath, "", 204)
+	if strings.Contains(saved(), "movie/42") {
+		t.Fatal("library removal not reflected in Saved")
+	}
+	call("PUT", itemPath, "", 200)
+	if !strings.Contains(saved(), "movie/42") {
+		t.Fatal("missing local bookmark")
+	}
+	call("DELETE", base+"wishlist/movie/42", "", 204)
+	if len(library().Items) != 1 {
+		t.Fatal("catalogue removal not reflected in library")
+	}
+	call("DELETE", base+"wishlist/tv/343", "", 204)
+	if len(library().Shows) != 0 {
+		t.Fatal("series remained on watchlist")
+	}
+	call("PUT", base+"ratings", `{"target":"movie/42","score":7}`, 204)
+	call("PUT", base+"taste", `{"genre":18,"affinity":1}`, 200)
+	if !strings.Contains(history(), `"movie/42":7`) {
+		t.Fatal("rating lost")
+	}
+	call("POST", base+"history", `{"target":"movie/808","name":"Manual play","nonce":"manualplaytesting01"}`, 200)
+	if !strings.Contains(call("GET", "/api/history", "", 200).Body.String(), "Manual play") {
+		t.Fatal("missing manual play in Popcorn history")
+	}
 	link := func(value string) {
 		if err := media.NewStore(db).SaveTraktAccount(t.Context(), media.TraktAccount{UserID: admin.ID, AccessToken: value, RefreshToken: "fixture", ExpiresAt: "2099-01-01T00:00:00Z"}); err != nil {
 			t.Fatal(err)
@@ -176,6 +224,26 @@ func TestSharedSession(t *testing.T) {
 	}
 	if !strings.Contains(native(cookie.Value, 200), `"name":"alice"`) {
 		t.Fatal("shared Trakt link missing")
+	}
+	// A managed Trakt preview imports through the same watchlist view,
+	// with no upload queued for the change that came from Trakt itself.
+	if _, err := db.Exec(`UPDATE trakt_links SET phase='preview' WHERE user=?`, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO trakt_stage(user,source,rkey,target,stamp,name,year,score)
+    VALUES(?,'watchlist','movie/88','movie/88','','Eighty Eight','2024',0)`, admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	call("POST", base+"trakt/apply", "", 200)
+	if !strings.Contains(saved(), "movie/88") {
+		t.Fatal("missing imported Trakt bookmark")
+	}
+	var queued int
+	if err := db.QueryRow("SELECT count(*) FROM trakt_queue WHERE user=?", admin.ID).Scan(&queued); err != nil || queued != 0 {
+		t.Fatal("Trakt import echoed", err, queued)
+	}
+	if !strings.Contains(call("GET", base+"tmdb/saved", "", 200).Body.String(), "Eighty Eight") {
+		t.Fatal("missing saved summary")
 	}
 	call("POST", base+"trakt/disconnect", "", 403)
 	link("changed")

@@ -1,55 +1,75 @@
 package server
 
 import (
-	"context"
-	"database/sql"
-	"errors"
+	"fmt"
+	"net/http"
+	"strings"
 	"time"
 
 	"popcorn/internal/auth"
-	"popcorn/internal/caramel"
 )
 
-// CaramelHistory reads completed items at request time so unwatches and
-// changes to library access take effect without importing or syncing plays.
-func (a *App) CaramelHistory(ctx context.Context, user auth.User) ([]caramel.Play, error) {
-	account, err := a.store.TraktAccount(ctx, user.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+// Merge saved plays after fetching the live feed. Never put personal edits
+// into the Trakt cache. A delete must be visible on the next request.
+func (a *App) writeHistory(w http.ResponseWriter, r *http.Request, user auth.User, resp watchHistoryResponse, limit int) {
+	resp = filterHistoryForUser(user, resp)
+	if !a.caramel {
+		writeJSON(w, http.StatusOK, resp)
+		return
 	}
-	if account.AccessToken != "" && a.traktConfigured() {
-		return nil, nil
-	}
-	// Episode TMDb IDs identify episodes, whereas Caramel targets use show IDs.
-	rows, err := a.store.DB().QueryContext(ctx, `
- SELECT i.library_id, -i.id,
- CASE i.kind WHEN 'movie' THEN 'movie/'||i.tmdb_id
- ELSE 'tv/'||s.tmdb_id||'/'||i.season_number||'/'||i.episode_number END AS target,
- CASE i.kind WHEN 'movie' THEN i.title ELSE i.show_title END,
- unixepoch(p.updated_at)
- FROM playback_progress p JOIN media_items i ON i.id=p.item_id
- LEFT JOIN media_shows s ON i.kind='episode' AND s.library_id=i.library_id AND s.show_title=i.show_title
- WHERE p.user_id=? AND p.completed=1 AND i.kind IN ('movie','episode')
- AND target IS NOT NULL AND unixepoch(p.updated_at) IS NOT NULL ORDER BY p.updated_at DESC,i.id DESC`, user.ID)
+	rows, err := a.store.DB().QueryContext(r.Context(), `
+ SELECT id,target,watched,name FROM discovery_events e
+ WHERE user=? AND (? OR imported=0)
+ AND (? OR (target,watched) NOT IN (SELECT target,watched FROM discovery_progress
+   WHERE user=?1 AND target IS NOT NULL))
+ ORDER BY watched DESC,id DESC LIMIT ?`, user.ID, resp.Source != "trakt", resp.Source == "trakt", 2*limit)
 	if err != nil {
-		return nil, err
+		http.Error(w, "history unavailable", 500)
+		return
 	}
 	defer rows.Close()
-	var plays []caramel.Play
+	var events []watchHistoryEntry
 	for rows.Next() {
-		var p caramel.Play
-		var library string
-		var stamp int64
-		if err := rows.Scan(&library, &p.ID, &p.Target, &p.Name, &stamp); err != nil {
-			return nil, err
+		var id int64
+		var target string
+		var e watchHistoryEntry
+		if err := rows.Scan(&id, &target, &e.WatchedAt, &e.Title); err != nil {
+			http.Error(w, "history unavailable", 500)
+			return
 		}
-		if !user.CanAccessLibrary(library) {
-			continue
+		e.ID = fmt.Sprintf("caramel:%d", id)
+		e.Source = "local"
+		e.Kind = "movie"
+		if e.Title == "" {
+			e.Title = target
 		}
-		// Negative IDs keep these read-only rows distinct from Caramel's own plays.
-		p.Local = true
-		p.Watched = time.Unix(stamp, 0).UTC()
-		plays = append(plays, p)
+		if parts := strings.Split(target, "/"); len(parts) == 4 && parts[0] == "tv" {
+			e.Kind = "episode"
+			if !strings.Contains(e.Title, " · S") {
+				e.Subtitle = "S" + parts[2] + "E" + parts[3]
+			}
+		}
+		events = append(events, e)
 	}
-	return plays, rows.Err()
+	if rows.Err() != nil {
+		http.Error(w, "history unavailable", 500)
+		return
+	}
+	if len(events) > 0 {
+		for i, e := range resp.Items {
+			if parsed, err := time.Parse(time.DateTime, e.WatchedAt); err == nil {
+				resp.Items[i].WatchedAt = parsed.UTC().Format(time.RFC3339)
+			}
+		}
+		merged := mergeHistoryEntries(events, resp.Items)
+		resp.Items = make([]watchHistoryEntry, 0, len(merged))
+		counts := map[string]int{}
+		for _, e := range merged {
+			if counts[e.Kind] < limit {
+				resp.Items = append(resp.Items, e)
+				counts[e.Kind]++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

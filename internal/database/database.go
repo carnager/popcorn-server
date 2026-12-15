@@ -710,6 +710,7 @@ CREATE INDEX IF NOT EXISTS idx_app_updates_updated ON app_updates(updated_at);`)
 		`ALTER TABLE recent_releases ADD COLUMN available INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE media_requests ADD COLUMN episode INTEGER`,
 		`ALTER TABLE media_requests ADD COLUMN release_date TEXT NOT NULL DEFAULT ''`,
+		watchlistViews,
 		`CREATE INDEX IF NOT EXISTS idx_media_kind_tmdb ON media_items(kind, tmdb_id) WHERE tmdb_id IS NOT NULL AND tmdb_id != ''`,
 		`CREATE INDEX IF NOT EXISTS idx_media_kind_imdb ON media_items(kind, imdb_id) WHERE imdb_id IS NOT NULL AND imdb_id != ''`,
 	} {

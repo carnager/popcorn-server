@@ -309,8 +309,8 @@ func (t *Trakt) fetch(ctx context.Context, db *sql.DB, user, path string, body p
 
 func (t *Trakt) routes(mux *http.ServeMux, db *sql.DB) {
 	handle := func(w http.ResponseWriter, r *http.Request) {
-		user := current(r).ID
-		if !strings.HasPrefix(user, "user-") {
+		user := dbUser(r)
+		if !strings.HasPrefix(current(r).ID, "user-") {
 			problem(w, 401, "Sign in first.")
 			return
 		}

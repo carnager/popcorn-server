@@ -1,19 +1,38 @@
 package server
 
 import (
-	"popcorn/internal/caramel/tmdb"
 	"database/sql"
 	_ "embed"
 	"encoding/json"
 	"io/fs"
 	_ "modernc.org/sqlite"
 	"net/http"
+	"popcorn/internal/caramel/tmdb"
 	"strings"
 )
 
 //go:embed catalog.json
 var catalog []byte
 
+// Production tables belong to Popcorn users. Only the standalone browser
+// fixtures and legacy migration tests use string profile keys.
+const ownerColumn = "user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE"
+const standaloneWishlist = `
+ CREATE TABLE IF NOT EXISTS wishlist(user TEXT,title TEXT,PRIMARY KEY(user,title));
+ CREATE TRIGGER IF NOT EXISTS clear_summary AFTER DELETE ON wishlist BEGIN
+ DELETE FROM summaries WHERE user=OLD.user AND title=OLD.title;
+ END;`
+const DiscoverySchema = sharedWishlist + dataSchema + progressView
+const dataSchema = `
+ CREATE TABLE IF NOT EXISTS summaries(
+ ` + ownerColumn + `, title TEXT, name TEXT, poster TEXT, year TEXT, created INTEGER,
+ PRIMARY KEY(user,title));
+
+ ` + activitySchema + eventView + traktSchema + tasteSchema + `
+ CREATE TABLE IF NOT EXISTS preferences(` + ownerColumn + ` PRIMARY KEY, ui TEXT, language TEXT, region TEXT, zone TEXT);
+`
+
+// Open creates the old standalone schema for test fixtures.
 func Open(path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -22,13 +41,9 @@ func Open(path string) (*sql.DB, error) {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA foreign_keys=ON;
  BEGIN;
- CREATE TABLE IF NOT EXISTS wishlist(user TEXT, title TEXT, PRIMARY KEY(user,title));
- CREATE TABLE IF NOT EXISTS summaries(
- user TEXT, title TEXT, name TEXT, poster TEXT, year TEXT, created INTEGER,
- PRIMARY KEY(user,title), FOREIGN KEY(user,title) REFERENCES wishlist(user,title) ON DELETE CASCADE);
+ ` + accountSchema + popcornSchema + standaloneWishlist + strings.ReplaceAll(dataSchema, ownerColumn, "user TEXT") + `
  DELETE FROM summaries WHERE created <= unixepoch()-2592000;
- ` + accountSchema + activitySchema + traktSchema + tasteSchema + popcornSchema + `
- CREATE TABLE IF NOT EXISTS preferences(user TEXT PRIMARY KEY, ui TEXT, language TEXT, region TEXT, zone TEXT);
+ DELETE FROM play_info WHERE created<=unixepoch()-2592000;
  PRAGMA user_version=7;
  COMMIT;`)
 	if err != nil {
@@ -80,7 +95,7 @@ func WithProviders(db *sql.DB, files fs.FS, token string, trakt *Trakt, popcorn 
 				data["popcornSession"] = true
 			}
 			var prefs preferences
-			err := db.QueryRowContext(r.Context(), "SELECT ui,language,region,zone FROM preferences WHERE user=?", current(r).ID).Scan(&prefs.UI, &prefs.Language, &prefs.Region, &prefs.Zone)
+			err := db.QueryRowContext(r.Context(), "SELECT ui,language,region,zone FROM preferences WHERE user=?", dbUser(r)).Scan(&prefs.UI, &prefs.Language, &prefs.Region, &prefs.Zone)
 			if err == nil {
 				data["preferences"] = prefs
 			} else if err != sql.ErrNoRows {
@@ -93,7 +108,7 @@ func WithProviders(db *sql.DB, files fs.FS, token string, trakt *Trakt, popcorn 
 		w.Write(catalog)
 	})
 	mux.HandleFunc("GET /api/v1/wishlist", func(w http.ResponseWriter, r *http.Request) {
-		rows, err := db.QueryContext(r.Context(), "SELECT title FROM wishlist WHERE user=? ORDER BY rowid DESC", current(r).ID)
+		rows, err := db.QueryContext(r.Context(), "SELECT title FROM wishlist WHERE user=? ORDER BY rowid DESC", dbUser(r))
 		if err != nil {
 			fail(w)
 			return
@@ -115,7 +130,7 @@ func WithProviders(db *sql.DB, files fs.FS, token string, trakt *Trakt, popcorn 
 		json.NewEncoder(w).Encode(keys)
 	})
 	edit := func(w http.ResponseWriter, r *http.Request) {
-		user := current(r).ID
+		user := dbUser(r)
 		key := r.PathValue("kind") + "/" + r.PathValue("id")
 		if (token == "" && !valid[key]) || (token != "" && !tmdb.ValidTitle(key)) {
 			missing(w, r)

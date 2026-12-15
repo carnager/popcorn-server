@@ -1,22 +1,22 @@
 package server
 
 import (
-	"popcorn/internal/caramel/tmdb"
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"popcorn/internal/caramel/tmdb"
 	"strings"
 )
 
 const tasteSchema = `
-CREATE TABLE IF NOT EXISTS genre_preferences(user TEXT, genre INTEGER, affinity INTEGER NOT NULL CHECK(affinity IN (-1,1)), PRIMARY KEY(user,genre));
-CREATE TABLE IF NOT EXISTS hidden_titles(user TEXT,title TEXT,name TEXT NOT NULL, PRIMARY KEY(user,title));
+CREATE TABLE IF NOT EXISTS genre_preferences(` + ownerColumn + `, genre INTEGER, affinity INTEGER NOT NULL CHECK(affinity IN (-1,1)), PRIMARY KEY(user,genre));
+CREATE TABLE IF NOT EXISTS hidden_titles(` + ownerColumn + `,title TEXT,name TEXT NOT NULL, PRIMARY KEY(user,title));
 `
 
 func tasteRoutes(mux *http.ServeMux, db *sql.DB) {
 	handle := func(w http.ResponseWriter, r *http.Request) {
-		user := current(r).ID
-		if !strings.HasPrefix(user, "user-") {
+		user := dbUser(r)
+		if !strings.HasPrefix(current(r).ID, "user-") {
 			problem(w, 401, "Sign in first.")
 			return
 		}

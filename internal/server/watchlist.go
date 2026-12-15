@@ -14,13 +14,24 @@ func (a *App) watchlistGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	a.writeCachedJSON(w, r, cacheKey(r, "watchlist", user.ID), 15*time.Second, func() (any, error) {
+	load := func() (any, error) {
 		entries, err := a.store.ListWatchlist(r.Context(), user.ID, limit)
 		if err != nil {
 			return nil, err
 		}
 		return filterWatchlistForUser(user, entries), nil
-	})
+	}
+	// Discovery saves and Trakt imports can change the list outside these handlers.
+	if a.caramel {
+		list, err := load()
+		if err != nil {
+			http.Error(w, "watchlist unavailable", 500)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+		return
+	}
+	a.writeCachedJSON(w, r, cacheKey(r, "watchlist", user.ID), 15*time.Second, load)
 }
 
 func (a *App) watchlistItemSave(w http.ResponseWriter, r *http.Request) {

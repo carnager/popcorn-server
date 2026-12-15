@@ -31,16 +31,22 @@ func editWishlist(w http.ResponseWriter, r *http.Request, db *sql.DB, user, key 
 		return
 	}
 	defer tx.Rollback()
-	query := "INSERT OR IGNORE INTO wishlist VALUES (?,?)"
+	// SQLite does not count changes made by INSTEAD OF triggers on views.
+	var exists bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM wishlist WHERE user=? AND title=?)", user, key).Scan(&exists); err != nil {
+		fail(w)
+		return
+	}
+	query := "INSERT OR IGNORE INTO wishlist(user,title) VALUES (?,?)"
 	if !save {
 		query = "DELETE FROM wishlist WHERE user=? AND title=?"
 	}
-	result, err := tx.Exec(query, user, key)
+	_, err = tx.Exec(query, user, key)
 	if err != nil {
 		fail(w)
 		return
 	}
-	if changed, _ := result.RowsAffected(); changed > 0 && live {
+	if exists != save && live {
 		if _, err = tx.Exec(`INSERT OR REPLACE INTO trakt_queue(user,target,wanted) SELECT user,?,? FROM trakt_links WHERE user=?`, key, save, user); err != nil {
 			fail(w)
 			return
@@ -64,7 +70,7 @@ func savedSummaries(db *sql.DB) http.HandlerFunc {
 			fail(w)
 			return
 		}
-		rows, err := db.QueryContext(r.Context(), "SELECT title,name,poster,year FROM summaries WHERE user=?", current(r).ID)
+		rows, err := db.QueryContext(r.Context(), "SELECT title,name,poster,year FROM summaries JOIN wishlist USING(user,title) WHERE user=?", dbUser(r))
 		if err != nil {
 			fail(w)
 			return

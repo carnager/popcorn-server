@@ -33,8 +33,8 @@ func (s preferences) valid() bool {
 
 func preferenceRoutes(mux *http.ServeMux, db *sql.DB) {
 	mux.HandleFunc("PUT /api/v1/preferences", func(w http.ResponseWriter, r *http.Request) {
-		user := current(r).ID
-		if !strings.HasPrefix(user, "user-") {
+		user := dbUser(r)
+		if !strings.HasPrefix(current(r).ID, "user-") {
 			problem(w, 401, "Sign in first.")
 			return
 		}

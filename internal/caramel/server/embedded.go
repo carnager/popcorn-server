@@ -9,17 +9,28 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Session is supplied only by the hosting daemon, never by browser headers.
 type Session struct {
+	UserID               int64
 	Profile, Name, Token string
-	LocalHistory         func(context.Context) ([]Play, error)
+	TraktConfigured      bool
 }
 type SessionLookup func(*http.Request) (Session, error)
 type sessionKey struct{}
+
+// The browser's opaque profile key guards against stale tabs. Only the
+// authenticated Popcorn ID is used for database operations in the daemon.
+func dbUser(r *http.Request) string {
+	if s, ok := r.Context().Value(sessionKey{}).(Session); ok {
+		return strconv.FormatInt(s.UserID, 10)
+	}
+	return current(r).ID
+}
 
 func (p *Popcorn) profiles(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +47,7 @@ func (p *Popcorn) profiles(next http.Handler) http.Handler {
 			}
 			return
 		}
-		if err != nil || !strings.HasPrefix(s.Profile, "user-") || s.Token == "" || s.Name == "" {
+		if err != nil || s.UserID <= 0 || !strings.HasPrefix(s.Profile, "user-") || s.Token == "" || s.Name == "" {
 			problem(w, 503, "Popcorn session unavailable.")
 			return
 		}

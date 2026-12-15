@@ -208,16 +208,40 @@ files are gone.
 The standard `go build ./cmd/popcornd` includes Caramel. Configure
 `tmdbReadAccessToken` in Popcorn or Studio and restart popcornd to enable
 `/caramel/`. The web UI and Android clients share the Popcorn login.
-Preferences, manual plays and saved titles live in a separate SQLite file
-next to the main database (`<databasePath>.caramel.db`). Back up both files.
-Existing installations can keep using `-caramel-config` with their original
-database path, profile mappings and compatibility listeners.
+Caramel uses the Popcorn SQLite database and user IDs. Popcorn owns the
+login and Trakt credentials. Saved and Watchlist share a single list. The
+library client shows playable matches, and Caramel can also save a title
+before its files arrive. A matching TMDb movie or show ID connects the two.
 
-Without a linked Trakt account, History also reads completed movies and
-episodes from the user's accessible Popcorn libraries. Items need a TMDb
-movie or show ID. Popcorn stores the latest progress per item, so these rows
-show one completion per item. Mark it unwatched in Popcorn to clear it.
-Manual Caramel plays remain separate.
+Without a linked Trakt account, Caramel includes completed movies and
+episodes from libraries the user can access. Popcorn keeps one current
+position per file. Manual plays and imported history retain individual
+rewatches without changing that position. The Popcorn history page includes
+manual plays alongside its local or live Trakt feed.
+
+#### Upgrading a two-database installation
+
+1. Stop other processes writing to the legacy file and take consistent SQLite
+   backups of both databases. Keep the previous binary and configuration.
+2. Start the new daemon with the same configuration. It looks for the
+   existing `<databasePath>.caramel.db` or the `database` path specified by
+   `-caramel-config`. Keep any existing `[popcorn_profiles]` assignments for
+   this first start. The keys are Popcorn user IDs and values are legacy
+   account IDs. Unbound standalone accounts need explicit assignments.
+3. The first enabled start opens the legacy file read-only, verifies the
+   profile bindings and checks imported rows inside a single transaction.
+   Missing configured files, unknown owners, conflicts or an unsupported
+   legacy schema stop startup and roll back the discovery migration.
+   No passwords, sessions or provider tokens are copied.
+4. Check Saved, History and Settings. Once version 1 is present in
+   `discovery_migrations`, restarts skip the legacy file. Archive it and
+   back up just the Popcorn database going forward. Keep the optional
+   configuration file if it supplies listener addresses or a TMDb override.
+
+For rollback, stop the daemon and restore the matching pre-upgrade Popcorn
+backup, original Caramel file, configuration and binary together. Writes
+made after the upgrade will only be in the newer database. Save a copy
+before rolling back.
 
 The built UI is checked in. After editing `web/caramel`, run
 `npm --prefix web/caramel ci` and `npm --prefix web/caramel run build`
@@ -247,8 +271,7 @@ Update popcorn-fetch before deploying the TV picker on popcornd and clients.
 **Requests** shows transfer progress and lets you cancel your own pending requests.
 Administrators can approve or decline pending requests there.
 
-**Caramel → Saved** shares your Caramel list with the web client. Saving or removing a title also updates the linked Trakt watchlist. The main sidebar's
-**Watchlist** lists media you can watch on this server. **Voice** uses the
+**Caramel → Saved** shares bookmarks across clients and updates the linked Trakt watchlist. **Watchlist** shows the playable subset. **Voice** uses the
 TV's speech recognition app when one is installed.
 
 Configure `tmdbApiKey` or `tmdbReadAccessToken` for

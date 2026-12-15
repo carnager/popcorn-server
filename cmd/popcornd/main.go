@@ -93,7 +93,7 @@ func main() {
 
 	handler := app.Routes()
 	if app.CaramelEnabled() {
-		combined, closeApp, err := mount(scanCtx, app.CurrentConfig(), authStore, app, handler)
+		combined, closeApp, err := mount(scanCtx, app.CurrentConfig(), db, authStore, app, handler)
 		if err != nil {
 			log.Error("mount Caramel", "error", err)
 			os.Exit(1)

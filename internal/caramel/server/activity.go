@@ -5,21 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
 
 const activitySchema = `
 CREATE TABLE IF NOT EXISTS plays(
- id INTEGER PRIMARY KEY AUTOINCREMENT,user TEXT NOT NULL,target TEXT NOT NULL,
+ id INTEGER PRIMARY KEY AUTOINCREMENT,` + ownerColumn + `,target TEXT NOT NULL,
  watched TEXT NOT NULL,nonce TEXT NOT NULL,UNIQUE(user,nonce));
 CREATE INDEX IF NOT EXISTS plays_user_date ON plays(user,watched);
 CREATE INDEX IF NOT EXISTS plays_user_target ON plays(user,target);
-CREATE TABLE IF NOT EXISTS episode_saves(user TEXT,target TEXT,name TEXT NOT NULL,PRIMARY KEY(user,target));
-CREATE TABLE IF NOT EXISTS ratings(user TEXT,target TEXT,score INTEGER NOT NULL CHECK(score BETWEEN 1 AND 10),PRIMARY KEY(user,target));
-CREATE TABLE IF NOT EXISTS play_info(user TEXT,target TEXT,name TEXT,poster TEXT,created INTEGER,PRIMARY KEY(user,target));
-DELETE FROM play_info WHERE created<=unixepoch()-2592000;
+CREATE TABLE IF NOT EXISTS episode_saves(` + ownerColumn + `,target TEXT,name TEXT NOT NULL,PRIMARY KEY(user,target));
+CREATE TABLE IF NOT EXISTS ratings(` + ownerColumn + `,target TEXT,score INTEGER NOT NULL CHECK(score BETWEEN 1 AND 10),PRIMARY KEY(user,target));
+CREATE TABLE IF NOT EXISTS play_info(` + ownerColumn + `,target TEXT,name TEXT,poster TEXT,created INTEGER,PRIMARY KEY(user,target));
 `
 
 type Play struct {
@@ -36,29 +34,29 @@ var nonceRE = regexp.MustCompile(`^[a-zA-Z0-9-]{16,64}$`)
 
 func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 	readHistory := func(w http.ResponseWriter, r *http.Request) {
-		user := current(r).ID
+		user := dbUser(r)
 		events := []Play{}
 		ratings := map[string]int{}
-		session, _ := r.Context().Value(sessionKey{}).(Session)
-		var local []Play
-		if session.LocalHistory != nil {
-			var err error
-			local, err = session.LocalHistory(r.Context())
-			if err != nil {
-				fail(w)
-				return
+		query := `SELECT id,target,watched,name,poster,0 FROM discovery_events WHERE user=?1`
+		if session, ok := r.Context().Value(sessionKey{}).(Session); ok {
+			query += ` UNION ALL SELECT max(id),target,watched,name,'',1 FROM discovery_progress
+            WHERE user=?1 AND target IS NOT NULL`
+			if session.TraktConfigured {
+				query += ` AND NOT EXISTS(SELECT 1 FROM trakt_accounts WHERE user_id=?1 AND access_token!='')`
 			}
+			query += ` GROUP BY target,watched`
 		}
-		rows, err := db.QueryContext(r.Context(), `SELECT p.id,p.target,p.watched,coalesce(i.name,''),coalesce(i.poster,'') FROM plays p LEFT JOIN play_info i ON p.user=i.user AND p.target=i.target AND i.created>unixepoch()-2592000 WHERE p.user=? ORDER BY p.watched DESC,p.id DESC`, user)
+		rows, err := db.QueryContext(r.Context(), query+" ORDER BY watched DESC,id DESC", user)
 		if err != nil {
 			fail(w)
 			return
 		}
 		defer rows.Close()
+		known := map[string]bool{}
 		for rows.Next() {
 			var item Play
 			var stamp string
-			if rows.Scan(&item.ID, &item.Target, &stamp, &item.Name, &item.Poster) != nil {
+			if rows.Scan(&item.ID, &item.Target, &stamp, &item.Name, &item.Poster, &item.Local) != nil {
 				fail(w)
 				return
 			}
@@ -67,26 +65,16 @@ func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 				fail(w)
 				return
 			}
+			key := item.Target + "@" + item.Watched.UTC().Format(time.RFC3339)
+			if item.Local && (known[key] || !targetRE.MatchString(item.Target)) {
+				continue
+			}
+			known[key] = true
 			events = append(events, item)
 		}
 		if rows.Err() != nil {
 			fail(w)
 			return
-		}
-		if len(local) > 0 {
-			// A manual mark and a local completion can describe the same viewing.
-			known := make(map[string]bool, len(events))
-			for _, p := range events {
-				known[p.Target+"@"+p.Watched.UTC().Format(time.RFC3339)] = true
-			}
-			for _, p := range local {
-				key := p.Target + "@" + p.Watched.UTC().Format(time.RFC3339)
-				if !known[key] && targetRE.MatchString(p.Target) {
-					events = append(events, p)
-					known[key] = true
-				}
-			}
-			sort.SliceStable(events, func(i, j int) bool { return events[i].Watched.After(events[j].Watched) })
 		}
 		rows, err = db.QueryContext(r.Context(), "SELECT target,score FROM ratings WHERE user=?", user)
 		if err != nil {
@@ -139,7 +127,7 @@ func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 			problem(w, 400, "Invalid episode.")
 			return
 		}
-		user := current(r).ID
+		user := dbUser(r)
 		var err error
 		if *body.Saved {
 			_, err = db.ExecContext(r.Context(), "INSERT OR REPLACE INTO episode_saves VALUES(?,?,?)", user, body.Target, body.Name)
@@ -161,7 +149,7 @@ func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 			problem(w, 400, "Invalid viewing event.")
 			return
 		}
-		user := current(r).ID
+		user := dbUser(r)
 		tx, err := db.BeginTx(r.Context(), nil)
 		if err != nil {
 			fail(w)
@@ -200,7 +188,7 @@ func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 			problem(w, 400, "Invalid viewing event.")
 			return
 		}
-		if _, err := db.ExecContext(r.Context(), "DELETE FROM plays WHERE user=? AND nonce GLOB ?", current(r).ID, "batch:"+nonce+":*"); err != nil {
+		if _, err := db.ExecContext(r.Context(), "DELETE FROM plays WHERE user=? AND nonce GLOB ?", dbUser(r), "batch:"+nonce+":*"); err != nil {
 			fail(w)
 			return
 		}
@@ -212,7 +200,7 @@ func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 			problem(w, 400, "Invalid viewing event.")
 			return
 		}
-		user := current(r).ID
+		user := dbUser(r)
 		tx, err := db.BeginTx(r.Context(), nil)
 		if err != nil {
 			fail(w)
@@ -242,7 +230,7 @@ func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 		json.NewEncoder(w).Encode(map[string]int64{"id": id})
 	})
 	mux.HandleFunc("DELETE /api/v1/history/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := db.ExecContext(r.Context(), "DELETE FROM plays WHERE user=? AND id=?", current(r).ID, r.PathValue("id")); err != nil {
+		if _, err := db.ExecContext(r.Context(), "DELETE FROM plays WHERE user=? AND id=?", dbUser(r), r.PathValue("id")); err != nil {
 			fail(w)
 			return
 		}
@@ -257,7 +245,7 @@ func activityRoutes(mux *http.ServeMux, db *sql.DB) {
 			problem(w, 400, "Invalid rating.")
 			return
 		}
-		user := current(r).ID
+		user := dbUser(r)
 		var err error
 		if *body.Score == 0 {
 			_, err = db.ExecContext(r.Context(), "DELETE FROM ratings WHERE user=? AND target=?", user, body.Target)

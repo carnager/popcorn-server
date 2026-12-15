@@ -5,11 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"flag"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -19,9 +17,9 @@ import (
 	"popcorn/internal/server"
 )
 
-var caramelConfig = flag.String("caramel-config", "", "optional Caramel TOML with database, provider overrides and profile mappings")
+var caramelConfig = flag.String("caramel-config", "", "optional Caramel TOML with legacy migration settings and listener overrides")
 
-func mount(ctx context.Context, cfg config.Config, store *auth.Store, app *server.App, api http.Handler) (http.Handler, func(), error) {
+func mount(ctx context.Context, cfg config.Config, db *sql.DB, store *auth.Store, app *server.App, api http.Handler) (http.Handler, func(), error) {
 	var settings struct {
 		Compatibility []string         `toml:"compat_listen"`
 		Database      string           `toml:"database"`
@@ -36,42 +34,16 @@ func mount(ctx context.Context, cfg config.Config, store *auth.Store, app *serve
 		if toml.Unmarshal(data, &settings) != nil {
 			return nil, nil, errors.New("invalid Caramel TOML")
 		}
-		if settings.Database == "" {
-			return nil, nil, errors.New("missing database in Caramel TOML")
-		}
-		if !filepath.IsAbs(settings.Database) {
+		if settings.Database != "" && !filepath.IsAbs(settings.Database) {
 			settings.Database = filepath.Join(filepath.Dir(*caramelConfig), settings.Database)
 		}
-	} else {
+	}
+	required := settings.Database != "" || len(settings.Profiles) > 0
+	if settings.Database == "" {
 		settings.Database = cfg.DatabasePath + ".caramel.db"
-	}
-	carPath, err := filepath.Abs(settings.Database)
-	if err != nil {
-		return nil, nil, err
-	}
-	popPath, err := filepath.Abs(cfg.DatabasePath)
-	if err != nil {
-		return nil, nil, err
-	}
-	carInfo, _ := os.Stat(carPath)
-	popInfo, _ := os.Stat(popPath)
-	if carPath == popPath || (carInfo != nil && popInfo != nil && os.SameFile(carInfo, popInfo)) {
-		return nil, nil, errors.New("Caramel needs its own database file")
 	}
 	if settings.Token == "" {
 		settings.Token = cfg.TMDbReadToken
-	}
-	profiles := map[string]int64{}
-	for key, localID := range settings.Profiles {
-		id, err := strconv.ParseInt(key, 10, 64)
-		if err != nil || id <= 0 || key != strconv.FormatInt(id, 10) {
-			return nil, nil, fmt.Errorf("invalid Popcorn user ID %q", key)
-		}
-		user, err := store.User(ctx, id)
-		if err != nil {
-			return nil, nil, fmt.Errorf("Popcorn user %d: %w", id, err)
-		}
-		profiles[caramel.Identity{ID: id, CreatedAt: user.CreatedAt}.Key()] = localID
 	}
 	authenticate := func(r *http.Request) (caramel.Identity, error) {
 		var token string
@@ -88,7 +60,7 @@ func mount(ctx context.Context, cfg config.Config, store *auth.Store, app *serve
 		if err != nil {
 			return caramel.Identity{}, err
 		}
-		return caramel.Identity{ID: user.ID, CreatedAt: user.CreatedAt, Username: user.Username, Token: token, LocalHistory: func(ctx context.Context) ([]caramel.Play, error) { return app.CaramelHistory(ctx, user) }}, nil
+		return caramel.Identity{ID: user.ID, CreatedAt: user.CreatedAt, Username: user.Username, Token: token, TraktConfigured: app.CaramelTraktConfigured()}, nil
 	}
 	members, err := store.Users(ctx)
 	if err != nil {
@@ -108,7 +80,7 @@ func mount(ctx context.Context, cfg config.Config, store *auth.Store, app *serve
 		}
 		return app.CaramelTrakt(ctx, u.ID)
 	}
-	handler, closeApp, err := caramel.Mount(ctx, api, caramel.Options{Database: carPath, TMDB: settings.Token, Users: owners, TraktSession: shared, Profiles: profiles, Authenticate: authenticate})
+	handler, closeApp, err := caramel.Mount(ctx, api, caramel.Options{DB: db, LegacyPath: settings.Database, LegacyRequired: required, TMDB: settings.Token, Users: owners, TraktSession: shared, Profiles: settings.Profiles, Authenticate: authenticate})
 	if err != nil {
 		return nil, nil, err
 	}
