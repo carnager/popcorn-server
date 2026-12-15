@@ -1,5 +1,6 @@
 import { appPath, routePath } from "./paths";
-import { Popcorn } from "./Popcorn";
+import { createPortal } from "react-dom";
+import { Popcorn, GlobalSearch } from "./Popcorn";
 import { tr, german, progress } from "./language";
 import { Cast, TitleView } from "./TitleView";
 import { Account, Personal } from "./Personal";
@@ -624,6 +625,8 @@ export function App({ initial }: { initial: string[] }) {
   }
   return (
     <wishlist.Provider value={{ keys, busy, toggle }}>
+      {catalog.popcornSession && routePath() !== "/search" &&
+        createPortal(<GlobalSearch key={page} />, document.getElementById("popcorn-nav")!)}
       <aside>
         <div className="brand">
           <Clapperboard />
@@ -653,7 +656,7 @@ export function App({ initial }: { initial: string[] }) {
             </Link>
           ))}
         </nav>
-        {catalog.profile ? (
+        {catalog.popcornSession ? null : catalog.profile ? (
           <Account />
         ) : (
           <div className="demo">

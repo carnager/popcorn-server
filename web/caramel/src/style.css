@@ -1307,3 +1307,43 @@ main:has(.playback-dock) .toast {
   color: var(--gold);
   font-size: 2rem;
 }
+
+/* Cinnamon navigation owns the top edge when mounted by popcornd. */
+@font-face {
+  font-family: Inter;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("/fonts/inter-var-latin.woff2");
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-weight: 500 800;
+  font-display: swap;
+  src: url("/fonts/bricolage-var-latin.woff2");
+}
+html:has(#popcorn-nav) {
+  --nav-size: 64px;
+  scroll-padding-top: calc(var(--nav-size) + 12px);
+}
+#popcorn-nav { height: var(--nav-size); }
+#popcorn-nav .global-search {
+  width: clamp(210px, 23vw, 320px);
+  height: 40px;
+  margin: 0;
+  background: #ffffff19;
+  font-family: Inter, sans-serif;
+}
+#popcorn-nav .global-search input { font-size: 14px; min-height: 36px; }
+#popcorn-nav label.global-search { padding-right: 14px; gap: 8px; }
+#popcorn-nav + #root .home-header { margin: 0; top: 0; }
+@media (min-width: 851px) {
+  #popcorn-nav + #root aside { top: var(--nav-size); }
+}
+@media (max-width: 900px) {
+  html:has(#popcorn-nav) { --nav-size: 58px; }
+}
+@media (max-width: 700px) {
+  html:has(#popcorn-nav) { --nav-size: 96px; }
+  #popcorn-nav .global-search { width: 100%; }
+  #popcorn-nav .global-search input { font-size: 16px; }
+}

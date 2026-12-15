@@ -237,7 +237,7 @@ export function Popcorn({ settings }: { settings: boolean }) {
     );
   return (
     <>
-      <GlobalSearch />
+      {!catalog.popcornSession && <GlobalSearch />}
       <Back />
       <header className="row">
         <h1>Popcorn</h1>

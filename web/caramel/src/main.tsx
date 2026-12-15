@@ -11,6 +11,10 @@ initialize()
       root.render(<Account />);
       return;
     }
+    if (catalog.popcornSession) {
+      const { mountNavigation } = await import("./navigation.js");
+      mountNavigation(catalog.profile!.name);
+    }
     const { App } = await import("./App");
     root.render(<App initial={keys} />);
   })

@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { appPath, routePath } from "./paths";
 import { RequestButton, RequestLink, Requests } from "./Requests";
 import { GlobalSearch } from "./Popcorn";
@@ -134,7 +135,7 @@ export function Preferences({ demo = false }: { demo?: boolean }) {
     <>
       <header className="row">
         <h1>{tr("Settings")}</h1>
-        {!demo && <Account compact />}
+        {!demo && !catalog.popcornSession && <Account compact />}
       </header>
       <div className="preferences">
         <form
@@ -979,28 +980,33 @@ function SearchPage() {
   const [status, setStatus] = useState(() => statusOf(query()));
   const [term, type] = useState(query().get("q") || "");
   const [filter, set] = useState(query().get("filter") || "All");
+  const searchField = (
+    <label className={catalog.popcornSession ? "field global-search" : "field"}>
+      <Search />
+      <input
+        autoFocus={!history.state?.focus}
+        id="query"
+        type="search"
+        maxLength={100}
+        aria-label={tr("Search catalogue")}
+        placeholder={
+          german
+            ? "Deutsche oder englische Titel, Besetzung, Regie…"
+            : "Titles in English or German, cast, directors…"
+        }
+        value={term}
+        onChange={(e) => {
+          type(e.target.value);
+          updateParam("q", e.target.value);
+        }}
+      />
+    </label>
+  );
   return (
     <>
-      <label className="field">
-        <Search />
-        <input
-          autoFocus={!history.state?.focus}
-          id="query"
-          type="search"
-          maxLength={100}
-          aria-label={tr("Search catalogue")}
-          placeholder={
-            german
-              ? "Deutsche oder englische Titel, Besetzung, Regie…"
-              : "Titles in English or German, cast, directors…"
-          }
-          value={term}
-          onChange={(e) => {
-            type(e.target.value);
-            updateParam("q", e.target.value);
-          }}
-        />
-      </label>
+      {catalog.popcornSession
+        ? createPortal(searchField, document.getElementById("popcorn-nav")!)
+        : searchField}
       <Filters
         options={["All", "Movies", "TV", "People"]}
         value={filter}
@@ -1622,7 +1628,7 @@ export function Live() {
   };
   return (
     <>
-      {path !== "search" && path !== "home" && <GlobalSearch />}
+      {!catalog.popcornSession && path !== "search" && path !== "home" && <GlobalSearch />}
       {path === "requests" ? (
         <Requests />
       ) : path === "taste" ? (
@@ -1639,8 +1645,8 @@ export function Live() {
             <h1 className={path === "home" ? "sr-only" : undefined}>
               {tr(path[0].toUpperCase() + path.slice(1))}
             </h1>
-            <Account compact />
-            {path === "home" && <GlobalSearch />}
+            {!catalog.popcornSession && <Account compact />}
+            {!catalog.popcornSession && path === "home" && <GlobalSearch />}
             {path === "saved" && <RequestLink />}
           </header>
           {screens[path]}

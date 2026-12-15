@@ -59,6 +59,7 @@ try {
     page.getByText("Now Playing and requests use your Popcorn account."),
   ).toBeVisible();
   await expect(page.locator("input[type=password]")).toHaveCount(0);
+  await expect(page.getByRole("searchbox")).toHaveCount(1);
   await page.goto(origin + "/caramel/trakt");
   await expect(
     page.getByRole("link", { name: "Manage Trakt in Popcorn" }),
@@ -72,10 +73,44 @@ try {
   await page.route("**/caramel/api/v1/tmdb/**", (route) =>
     route.fulfill({ json: { results: [] } }),
   );
+  await page.route("**/api/v1/libraries", (route) =>
+    route.fulfill({ json: ["Movies", "TV shows", "Family", "Documentaries"].map(
+      (name, id) => ({ id: String(id), name }),
+    ) }),
+  );
   await link.click();
   await expect(page).toHaveURL(origin + "/caramel/");
-  await page.getByRole("button", { name: "Profile · admin" }).first().click();
-  await page.getByRole("button", { name: "Sign out" }).click();
+  const bar = page.locator("#popcorn-nav");
+  const search = bar.getByRole("searchbox");
+  await expect(bar.locator('[aria-current="page"]')).toHaveText("Caramel");
+  await expect(page.getByRole("searchbox")).toHaveCount(1);
+  await expect(bar.getByRole("link", { name: "Movies" })).toHaveAttribute("href", "/library/0");
+  await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  await search.fill("Berlin");
+  await search.press("Enter");
+  await expect(page).toHaveURL(origin + "/caramel/search?q=Berlin");
+  await expect(page.getByRole("searchbox")).toHaveCount(1);
+  await expect(search).toHaveValue("Berlin");
+  await search.fill("Vienna");
+  await expect(page).toHaveURL(origin + "/caramel/search?q=Vienna");
+  for (const width of [1440, 860, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(bar.locator('[aria-current="page"]')).toBeInViewport({ ratio: 0.95 });
+    const field = await search.boundingBox();
+    const nav = await bar.locator(".sections").boundingBox();
+    const main = await page.locator("main").boundingBox();
+    expect(field.width).toBeGreaterThan(140);
+    expect(field.x + field.width).toBeLessThan(width);
+    expect(nav.y + nav.height).toBeLessThanOrEqual(main.y);
+    expect(nav.x + nav.width <= field.x || nav.y >= field.y + field.height).toBe(true);
+  }
+  await bar.getByRole("link", { name: "Home", exact: true }).click();
+  await expect(page).toHaveURL(origin + "/");
+  await expect(page.getByLabel("Search the library")).toBeVisible();
+  await link.click();
+  await bar.locator(".avatar").click();
+  await bar.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   expect((await page.request.get(origin + "/api/auth/me")).status()).toBe(401);
   await page.goto(origin + "/");
@@ -84,7 +119,7 @@ try {
   await page.getByRole("button", { name: "Sign in" }).click();
   await link.click();
   await expect(
-    page.getByRole("button", { name: "Profile · admin" }).first(),
+    bar.locator(".avatar"),
   ).toBeVisible();
   console.log("Shared sign-in, navigation and logout passed.");
 } finally {
