@@ -1,5 +1,7 @@
 package dev.popcorn.companion
 
+import dev.popcorn.api.Requests
+
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -249,22 +251,22 @@ class Api(private val session: Session) {
     }
 
     suspend fun requestsList(mine: Boolean = false): List<MediaRequest> = withContext(Dispatchers.IO) {
-        val path = if (mine) "/api/requests?mine=1" else "/api/requests"
+        val path = Requests.list(mine)
         val arr = requestArray(path)
         (0 until arr.length()).map { jsonToMediaRequest(arr.getJSONObject(it)) }
     }
 
     suspend fun requestsSearch(query: String, kind: String = "all"): List<RequestSearchHit> = withContext(Dispatchers.IO) {
-        parseRequestHits(requestArray("/api/requests/search?q=${enc(query)}&kind=${enc(kind)}"))
+        parseRequestHits(requestArray(Requests.search(query, kind)))
     }
 
     suspend fun recentTitles(): List<RequestSearchHit> = withContext(Dispatchers.IO) {
-        parseRequestHits(requestArray("/api/requests/recent"))
+        parseRequestHits(requestArray(Requests.recent))
     }
 
     suspend fun availability(kind: String, id: Int): ReleaseAvailability = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("kind", kind).put("tmdbId", id)
-        val result = request("/api/requests/availability", "POST", body.toString())
+        val body = Requests.identity(kind, id)
+        val result = request(Requests.availability, "POST", body.toString())
         ReleaseAvailability(result.getString("state"), result.getString("message"), result.optBoolean("autoApprove"))
     }
 
@@ -304,18 +306,8 @@ class Api(private val session: Session) {
         seasons: List<Int> = emptyList(),
         note: String = "",
     ): MediaRequest = withContext(Dispatchers.IO) {
-        val body = JSONObject()
-            .put("kind", kind)
-            .put("tmdbId", tmdbId)
-            .put("title", title)
-        if (year > 0) body.put("year", year)
-        if (releaseDate.isNotBlank()) body.put("releaseDate", releaseDate)
-        if (posterUrl.isNotBlank()) body.put("posterUrl", posterUrl)
-        if (overview.isNotBlank()) body.put("overview", overview)
-        if (imdbId.isNotBlank()) body.put("imdbId", imdbId)
-        if (seasons.isNotEmpty()) body.put("seasons", JSONArray(seasons))
-        if (note.isNotBlank()) body.put("note", note.trim())
-        jsonToMediaRequest(request("/api/requests", "POST", body.toString()))
+        val body = Requests.body(kind, tmdbId, title, year, releaseDate, posterUrl, overview, imdbId, seasons, note)
+        jsonToMediaRequest(request(Requests.queue, "POST", body.toString()))
     }
 
     suspend fun cancelRequest(id: Long) = withContext(Dispatchers.IO) {
@@ -500,7 +492,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun discoverRatings(kind: String, id: Int): ExternalRatings = withContext(Dispatchers.IO) {
-        parseRatings(request("/api/requests/ratings?kind=${enc(kind)}&tmdbId=$id"))
+        parseRatings(request(Requests.ratings(kind, id)))
     }
 
     private fun parseRatings(o: JSONObject): ExternalRatings =
@@ -798,7 +790,7 @@ class Api(private val session: Session) {
             .method(method, requestBody)
             .apply { if (session.token.isNotBlank()) header("Authorization", "Bearer ${session.token}") }
             .build()
-        val client = if (path == "/api/requests/availability") Http.client.newBuilder().readTimeout(40, TimeUnit.SECONDS).build() else Http.client
+        val client = if (path == Requests.availability) Http.client.newBuilder().readTimeout(40, TimeUnit.SECONDS).build() else Http.client
         client.newCall(request).execute().use { response ->
             supportsV1 = response.header("Popcornd-API") == "v1"
             val text = response.body?.string().orEmpty()

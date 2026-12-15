@@ -184,7 +184,7 @@ fun imageUrl(session: Session?, itemId: Long, kind: String, version: Long = 0, w
         if (width > 0) add("w=$width")
     }
     val suffix = if (params.isEmpty()) "" else "?" + params.joinToString("&")
-    return "${session.server}/api/items/$itemId/image/$kind$suffix"
+    return "${session.server}/api/v1/items/$itemId/image/$kind$suffix"
 }
 
 fun avatarUrl(session: Session?): String {
@@ -220,7 +220,7 @@ fun playbackUrl(
 ): String {
     val server = session?.server.orEmpty()
     if (bandwidthKbps == null || hlsSessionId == null) {
-        return "$server/api/items/$itemId/stream"
+        return "$server/api/v1/items/$itemId/stream"
     }
     val params = mutableListOf(
         "bandwidth=$bandwidthKbps",

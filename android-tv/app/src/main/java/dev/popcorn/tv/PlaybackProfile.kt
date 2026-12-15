@@ -9,8 +9,13 @@ import androidx.media3.exoplayer.audio.AudioCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun buildPlaybackProfile(context: Context, mpv: Boolean = false): JSONObject {
-    val display = context.display
+    val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && context is android.app.Activity) {
+        context.display
+    } else {
+        context.getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+    }
     val hdrFormats = displayHdrFormats(display)
     val video = linkedMapOf<String, JSONObject>()
     val audio = linkedMapOf<String, JSONObject>()

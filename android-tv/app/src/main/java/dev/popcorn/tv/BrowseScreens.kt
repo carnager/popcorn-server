@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
@@ -97,10 +98,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -129,6 +131,7 @@ fun HomeView(
     onLibrary: (Library) -> Unit,
     onWatchlist: () -> Unit,
     onHistory: () -> Unit,
+    onDiscover: () -> Unit,
     onSearch: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
@@ -152,6 +155,7 @@ fun HomeView(
         onLibrary = onLibrary,
         onWatchlist = onWatchlist,
         onHistory = onHistory,
+        onDiscover = onDiscover,
         onSearch = onSearch,
         onUpdates = onUpdates,
         onScan = onScan,
@@ -202,6 +206,7 @@ fun AppChrome(
     onLibrary: (Library) -> Unit,
     onWatchlist: () -> Unit,
     onHistory: () -> Unit,
+    onDiscover: () -> Unit,
     onSearch: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
@@ -260,6 +265,7 @@ fun AppChrome(
                 onLibrary = onLibrary,
                 onWatchlist = onWatchlist,
                 onHistory = onHistory,
+                onDiscover = onDiscover,
                 onSearch = onSearch,
                 onUpdates = onUpdates,
                 onScan = onScan,
@@ -301,6 +307,7 @@ fun SideNavigation(
     onLibrary: (Library) -> Unit,
     onWatchlist: () -> Unit,
     onHistory: () -> Unit,
+    onDiscover: () -> Unit,
     onSearch: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
@@ -327,17 +334,22 @@ fun SideNavigation(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Spacer(Modifier.height(64.dp))
-        SideNavigationItem(icon = Icons.Filled.Home, label = "Home", selected = selected == "home", focusRequester = firstFocusRequester, onRight = onExit, onClick = onHome)
-        // Every library, not just the first of each type: a second movie or TV
-        // library had no way in.
-        libraries.forEach { library ->
-            val icon = if (library.type == "tv") Icons.Filled.LiveTv else Icons.Filled.Movie
-            SideNavigationItem(icon = icon, label = library.name, selected = selected == library.id, onRight = onExit, onClick = { onLibrary(library) })
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            SideNavigationItem(icon = Icons.Filled.Home, label = "Home", selected = selected == "home", focusRequester = firstFocusRequester, onRight = onExit, onClick = onHome)
+            // Every library, not just the first of each type: a second movie or TV
+            // library had no way in.
+            libraries.forEach { library ->
+                val icon = if (library.type == "tv") Icons.Filled.LiveTv else Icons.Filled.Movie
+                SideNavigationItem(icon = icon, label = library.name, selected = selected == library.id, onRight = onExit, onClick = { onLibrary(library) })
+            }
+            SideNavigationItem(icon = Icons.Filled.Explore, label = "Discover", selected = selected == "discover", onRight = onExit, onClick = onDiscover)
+            SideNavigationItem(icon = Icons.Filled.Bookmark, label = "Watchlist", selected = selected == "watchlist", onRight = onExit, onClick = onWatchlist)
+            SideNavigationItem(icon = Icons.Filled.History, label = "History", selected = selected == "history", onRight = onExit, onClick = onHistory)
+            SideNavigationItem(icon = Icons.Filled.Search, label = "Search", selected = selected == "search", onRight = onExit, onClick = onSearch)
         }
-        SideNavigationItem(icon = Icons.Filled.Bookmark, label = "Watchlist", selected = selected == "watchlist", onRight = onExit, onClick = onWatchlist)
-        SideNavigationItem(icon = Icons.Filled.History, label = "History", selected = selected == "history", onRight = onExit, onClick = onHistory)
-        SideNavigationItem(icon = Icons.Filled.Search, label = "Search", selected = selected == "search", onRight = onExit, onClick = onSearch)
-        Spacer(Modifier.weight(1f))
         UserMenuButton(session, showUpdate, onHistory, onUpdates, onScan, onLogout)
     }
 }
@@ -383,20 +395,25 @@ fun SideNavigationItem(icon: ImageVector, label: String, selected: Boolean, focu
         )
     }
     if (focused) {
-        Text(
-            label,
-            color = Color.White,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .wrapContentWidth(Alignment.Start, unbounded = true)
-                .offset(x = 64.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xF0172029))
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-        )
+        // The scrollable icon column clips content outside the rail. Anchor
+        // the label to the icon in a separate layer without taking D-pad focus.
+        Popup(
+            alignment = Alignment.CenterStart,
+            offset = IntOffset(with(LocalDensity.current) { 64.dp.roundToPx() }, 0),
+            properties = PopupProperties(focusable = false),
+        ) {
+            Text(
+                label,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF172029))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
     }
     }
 }
@@ -432,6 +449,7 @@ fun WatchlistView(
     onLibrary: (Library) -> Unit,
     onWatchlist: () -> Unit,
     onHistory: () -> Unit,
+    onDiscover: () -> Unit,
     onSearch: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
@@ -441,14 +459,15 @@ fun WatchlistView(
     onItemMenu: (PopItem, FocusRequester?) -> Unit,
     onShowMenu: (ShowSummary, FocusRequester?) -> Unit,
 ) {
+    val memory = LocalBrowseMemory.current
     var initialFocusPending by remember(movies.firstOrNull()?.id, shows.firstOrNull()?.title) { mutableStateOf(true) }
     var restoreContentFocus by remember { mutableStateOf<FocusRequester?>(null) }
     // Back from a detail page lands on the card that was opened (see
-    // HomeFocusMemory), not on the first card.
+    // the Home shelves), not on the first card.
     val movieKeys = remember(movies) { movies.map { "movie:${it.id}" } }
     val showKeys = remember(shows) { shows.map { "show:${it.libraryId}:${it.title}" } }
     val targetKey = remember(movieKeys, showKeys) {
-        WatchlistFocusMemory.key?.takeIf { it in movieKeys || it in showKeys } ?: movieKeys.firstOrNull() ?: showKeys.firstOrNull()
+        memory.watchlistKey?.takeIf { it in movieKeys || it in showKeys } ?: movieKeys.firstOrNull() ?: showKeys.firstOrNull()
     }
     val watchlistGridState = remember(movieKeys, showKeys) {
         val movieAt = movieKeys.indexOf(targetKey)
@@ -469,6 +488,7 @@ fun WatchlistView(
         onLibrary = onLibrary,
         onWatchlist = onWatchlist,
         onHistory = onHistory,
+        onDiscover = onDiscover,
         onSearch = onSearch,
         onUpdates = onUpdates,
         onScan = onScan,
@@ -508,7 +528,7 @@ fun WatchlistView(
                         onFocus = {
                             restoreContentFocus = requester
                             if (focusNow) initialFocusPending = false
-                            WatchlistFocusMemory.key = "movie:${item.id}"
+                            memory.watchlistKey = "movie:${item.id}"
                         },
                         onClick = { onItem(item) },
                         onLongClick = { requester -> onItemMenu(item, requester) },
@@ -532,7 +552,7 @@ fun WatchlistView(
                         onFocus = {
                             restoreContentFocus = requester
                             if (focusNow) initialFocusPending = false
-                            WatchlistFocusMemory.key = "show:${show.libraryId}:${show.title}"
+                            memory.watchlistKey = "show:${show.libraryId}:${show.title}"
                         },
                         onClick = { onShow(show) },
                         onLongClick = { requester -> onShowMenu(show, requester) },
@@ -567,19 +587,21 @@ fun HistoryView(
     onLibrary: (Library) -> Unit,
     onWatchlist: () -> Unit,
     onHistory: () -> Unit,
+    onDiscover: () -> Unit,
     onSearch: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
     onLogout: () -> Unit,
     onItem: (PopItem) -> Unit,
 ) {
+    val memory = LocalBrowseMemory.current
     // Shown from the last load at once and refreshed behind it: every visit
     // (including Back from an entry's detail page) used to be a spinner and
     // a list reset to the top.
-    var history by remember(session?.token) { mutableStateOf(HistoryMemory.history.takeIf { HistoryMemory.token == session?.token }) }
+    var history by remember(session?.token) { mutableStateOf(memory.history) }
     var error by remember(session?.token) { mutableStateOf("") }
     var restoreContentFocus by remember { mutableStateOf<FocusRequester?>(null) }
-    val restoreIndex = remember { HistoryMemory.focusIndex }
+    val restoreIndex = remember { memory.focusIndex }
     val historyContext = LocalContext.current
     val historyListState = rememberLazyListState(initialFirstVisibleItemIndex = restoreIndex)
 
@@ -588,8 +610,7 @@ fun HistoryView(
         runCatching { Api(active).watchHistory() }
             .onSuccess {
                 history = it
-                HistoryMemory.history = it
-                HistoryMemory.token = active.token
+                memory.history = it
                 error = ""
             }
             .onFailure { if (history == null) error = it.message ?: "Failed to load watch history" }
@@ -604,6 +625,7 @@ fun HistoryView(
         onLibrary = onLibrary,
         onWatchlist = onWatchlist,
         onHistory = onHistory,
+        onDiscover = onDiscover,
         onSearch = onSearch,
         onUpdates = onUpdates,
         onScan = onScan,
@@ -640,7 +662,7 @@ fun HistoryView(
                             focusRequester = requester,
                             onFocus = {
                                 restoreContentFocus = requester
-                                HistoryMemory.focusIndex = index
+                                memory.focusIndex = index
                             },
                             // Trakt plays of titles this server doesn't have did
                             // nothing on OK, with no hint why.
@@ -720,54 +742,45 @@ private fun historyTimestamp(value: String): String {
 }
 
 @Composable
-fun LibraryPageView(
+internal fun LibraryPageView(
     session: Session?,
     libraries: List<Library>,
     activeLibrary: Library,
-    items: List<PopItem>,
-    shows: List<ShowSummary>,
+    browser: LibraryBrowser,
     completedItems: Set<Long>,
     completedShows: Set<String>,
     watchlistItems: Set<Long>,
     watchlistShows: Set<String>,
-    error: String,
-    loading: Boolean,
-    pageIndex: Int,
-    pageHasNext: Boolean,
-    selectedGenre: String,
-    selectedDecades: String,
-    selectedSort: String,
-    selectedMinRating: Double,
-    selectedSeenStatus: String,
-    genres: List<String>,
-    decades: List<Int>,
-    alphabet: List<AlphabetEntry>,
     initialFocusKey: Any?,
     showUpdate: Boolean,
     onHome: () -> Unit,
     onLibrary: (Library) -> Unit,
     onWatchlist: () -> Unit,
     onHistory: () -> Unit,
+    onDiscover: () -> Unit,
     onSearch: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
     onLogout: () -> Unit,
-    onPreviousPage: () -> Unit,
-    onNextPage: () -> Unit,
     onFilters: (String, String, Double, String, String) -> Unit,
-    onAlphabet: (AlphabetEntry) -> Unit,
     onItem: (PopItem) -> Unit,
     onShow: (ShowSummary) -> Unit,
     onItemMenu: (PopItem, FocusRequester?) -> Unit,
     onShowMenu: (ShowSummary, FocusRequester?) -> Unit,
 ) {
-    var restoreGridFocus by remember(activeLibrary.id, pageIndex, selectedGenre) { mutableStateOf<FocusRequester?>(null) }
+    val items = browser.rows.items
+    val shows = browser.rows.shows
+    val loading = browser.loading
+    val alphabet = browser.alphabet
+    val (_, selectedGenre, selectedSort, selectedMinRating, selectedSeenStatus, selectedDecades) = browser.query
+    val genres = browser.genres
+    val decades = browser.decades
+    var restoreGridFocus by remember(activeLibrary.id, selectedGenre) { mutableStateOf<FocusRequester?>(null) }
     // Held as a State object and read only inside BrowseBackdropLayer: reading
     // it here recomposed the whole library page on every D-pad move.
     val focusedBackdrop = remember(activeLibrary.id) { mutableStateOf<BrowseBackdropPreview?>(null) }
-    var focusedAlphabetLetter by remember(activeLibrary.id, pageIndex, selectedGenre, selectedSort) { mutableStateOf<String?>(null) }
+    var focusedAlphabetLetter by remember(activeLibrary.id, selectedGenre, selectedSort) { mutableStateOf<String?>(null) }
     var suppressSideNavigationExpansion by remember { mutableStateOf(false) }
-    var refocusAlphabetAfterJump by remember { mutableStateOf(false) }
     var filterMenuOpen by remember(activeLibrary.id) { mutableStateOf(false) }
     var gridEntryFocusPending by remember(activeLibrary.id) { mutableStateOf(true) }
     val navFocusRequester = remember { FocusRequester() }
@@ -777,13 +790,6 @@ fun LibraryPageView(
         if (suppressSideNavigationExpansion && !filterMenuOpen) {
             delay(900)
             suppressSideNavigationExpansion = false
-        }
-    }
-    LaunchedEffect(loading, refocusAlphabetAfterJump, alphabet.size, selectedSort) {
-        if (refocusAlphabetAfterJump && !loading && selectedSort.isBlank() && alphabet.isNotEmpty()) {
-            delay(120)
-            runCatching { alphabetFocusRequester.requestFocus() }
-            refocusAlphabetAfterJump = false
         }
     }
     Box(Modifier.fillMaxSize().background(Bg)) {
@@ -797,6 +803,7 @@ fun LibraryPageView(
             onLibrary = onLibrary,
             onWatchlist = onWatchlist,
             onHistory = onHistory,
+            onDiscover = onDiscover,
             onSearch = onSearch,
             onUpdates = onUpdates,
             onScan = onScan,
@@ -804,19 +811,15 @@ fun LibraryPageView(
             navFocusRequester = navFocusRequester,
             onSideNavigationExit = {
                 val target = restoreGridFocus
-                if (target != null) {
-                    target.requestFocus()
-                    true
-                } else {
-                    false
-                }
+                target?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
             },
             suppressSideNavigationExpansion = suppressSideNavigationExpansion,
             backShortcutEnabled = !filterMenuOpen,
             topBar = {
                 LibraryFilterBar(
                     activeLibrary = activeLibrary,
-                    count = if (activeLibrary.type == "tv") shows.size else items.size,
+                    count = if (alphabet.isEmpty()) browser.rows.size else alphabet.sumOf { it.count },
+                    partial = alphabet.isEmpty() && (browser.more || browser.start > 0),
                     loading = loading,
                     selectedGenre = selectedGenre,
                     selectedDecades = selectedDecades,
@@ -839,6 +842,9 @@ fun LibraryPageView(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
                     }
+                } else if (browser.rows.size == 0) {
+                    EmptyState("No matching titles")
+                    LaunchedEffect(Unit) { filterFocusRequester.requestFocus() }
                 } else if (activeLibrary.type == "tv") {
                     PosterGrid(
                         entries = shows,
@@ -847,21 +853,12 @@ fun LibraryPageView(
                         autoFocusOnEntry = gridEntryFocusPending,
                         alphabetTitle = { it.sortTitle.ifBlank { it.title } },
                         alphabetEntries = alphabet.takeIf { selectedSort.isBlank() } ?: emptyList(),
-                        onAlphabet = { entry ->
-                            suppressSideNavigationExpansion = true
-                            refocusAlphabetAfterJump = true
-                            onAlphabet(entry)
-                        },
+                        browser = browser,
                         alphabetFocusRequester = alphabetFocusRequester,
                         selectedAlphabetLetter = focusedAlphabetLetter,
                         restoreFocus = {
                             val target = restoreGridFocus
-                            if (target != null) {
-                                target.requestFocus()
-                                true
-                            } else {
-                                false
-                            }
+                            target?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
                         },
                     ) { show, autoFocus, column, firstRow, rightEdge, focusRequester ->
                         ShowCard(
@@ -908,21 +905,12 @@ fun LibraryPageView(
                         autoFocusOnEntry = gridEntryFocusPending,
                         alphabetTitle = { it.sortTitle.ifBlank { it.title } },
                         alphabetEntries = alphabet.takeIf { selectedSort.isBlank() } ?: emptyList(),
-                        onAlphabet = { entry ->
-                            suppressSideNavigationExpansion = true
-                            refocusAlphabetAfterJump = true
-                            onAlphabet(entry)
-                        },
+                        browser = browser,
                         alphabetFocusRequester = alphabetFocusRequester,
                         selectedAlphabetLetter = focusedAlphabetLetter,
                         restoreFocus = {
                             val target = restoreGridFocus
-                            if (target != null) {
-                                target.requestFocus()
-                                true
-                            } else {
-                                false
-                            }
+                            target?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false
                         },
                     ) { item, autoFocus, column, firstRow, rightEdge, focusRequester ->
                         ItemCard(
@@ -1043,6 +1031,7 @@ private fun BrowseBackdropLayer(session: Session?, target: State<BrowseBackdropP
 fun LibraryFilterBar(
     activeLibrary: Library,
     count: Int,
+    partial: Boolean,
     loading: Boolean,
     selectedGenre: String,
     selectedDecades: String,
@@ -1087,7 +1076,7 @@ fun LibraryFilterBar(
             filterReloadPending = false
         }
     }
-    val countLabel = if (activeLibrary.type == "tv") "$count shows" else "$count movies"
+    val countLabel = "$count${if (partial) "+" else ""} ${if (activeLibrary.type == "tv") "shows" else "movies"}"
     val selectedGenres = splitSelectedGenres(selectedGenre)
     val genreLabel = when (selectedGenres.size) {
         0 -> "Genre: All"
@@ -1984,6 +1973,7 @@ fun CuratedLanding(
     onContentFocus: (FocusRequester) -> Unit = {},
     onHeroLeft: (() -> Boolean)? = null,
 ) {
+    val memory = LocalBrowseMemory.current
     // Layouts this build can draw. Anything else is a section type from a newer
     // server: skip it rather than render a blank row.
     val drawable = remember(sections) { sections.filter { it.layout in setOf("hero", "poster", "progress") } }
@@ -2000,12 +1990,12 @@ fun CuratedLanding(
         }
     }
     val heroKeys = remember(heroEntries) { heroEntries.map { it.key } }
-    var heroIndex by remember(heroKeys) { mutableStateOf(HomeFocusMemory.heroIndex.takeIf { it in heroKeys.indices } ?: 0) }
+    var heroIndex by remember(heroKeys) { mutableStateOf(memory.heroIndex.takeIf { it in heroKeys.indices } ?: 0) }
     var initialFocusPending by remember { mutableStateOf(true) }
     // Coming back from a detail page lands on the card that was opened, not
     // on the hero at the top. Read once per composition of Home.
-    val restoreSection = remember(shelves) { HomeFocusMemory.sectionId?.takeIf { id -> shelves.any { it.id == id } } }
-    val restoreKey = remember(shelves) { HomeFocusMemory.key }
+    val restoreSection = remember(shelves) { memory.sectionId?.takeIf { id -> shelves.any { it.id == id } } }
+    val restoreKey = remember(shelves) { memory.key }
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = restoreSection?.let { id -> shelves.indexOfFirst { it.id == id } + 1 } ?: 0,
     )
@@ -2055,7 +2045,7 @@ fun CuratedLanding(
                     index = heroIndex.coerceIn(0, heroEntries.lastIndex),
                     onIndexChange = {
                         heroIndex = it
-                        HomeFocusMemory.heroIndex = it
+                        memory.heroIndex = it
                     },
                     autoFocus = initialFocusPending && initialFocusTarget == "hero",
                     onPlayItem = onPlayItem,
@@ -2064,8 +2054,8 @@ fun CuratedLanding(
                     onShow = onShow,
                     onContentFocus = { requester ->
                         if (initialFocusTarget == "hero") initialFocusPending = false
-                        HomeFocusMemory.sectionId = null
-                        HomeFocusMemory.key = null
+                        memory.sectionId = null
+                        memory.key = null
                         onContentFocus(requester)
                     },
                     onDpadLeft = onHeroLeft,
@@ -2100,7 +2090,7 @@ fun CuratedLanding(
                     val requester = if (autoFocus && firstShelf) firstShelfCardRequester else fallback
                     val focusNow = shouldInitialFocus(section.id, autoFocus)
                     val key = "${show.libraryId}\n${show.title.lowercase()}"
-                    ShowCard(session, show, watched = completedShows.contains(key), watchlisted = watchlistShows.contains(key), autoFocus = focusNow, focusRequester = requester, onFocus = { onContentFocus(requester); consumeInitialFocus(section.id, autoFocus); HomeFocusMemory.remember(section.id, show.title) }, onClick = { onShow(show) }, onLongClick = { requester -> onShowMenu(show, requester) })
+                    ShowCard(session, show, watched = completedShows.contains(key), watchlisted = watchlistShows.contains(key), autoFocus = focusNow, focusRequester = requester, onFocus = { onContentFocus(requester); consumeInitialFocus(section.id, autoFocus); memory.remember(section.id, show.title) }, onClick = { onShow(show) }, onLongClick = { requester -> onShowMenu(show, requester) })
                 }
             } else {
                 PosterShelf(
@@ -2116,7 +2106,7 @@ fun CuratedLanding(
                     val fallback = remember { FocusRequester() }
                     val requester = if (autoFocus && firstShelf) firstShelfCardRequester else fallback
                     val focusNow = shouldInitialFocus(section.id, autoFocus)
-                    ItemCard(session, item, watched = completedItems.contains(item.id), watchlisted = watchlistItems.contains(item.id), autoFocus = focusNow, focusRequester = requester, onFocus = { onContentFocus(requester); consumeInitialFocus(section.id, autoFocus); HomeFocusMemory.remember(section.id, item.id) }, onClick = { onItem(item) }, onLongClick = { requester -> onItemMenu(item, requester) })
+                    ItemCard(session, item, watched = completedItems.contains(item.id), watchlisted = watchlistItems.contains(item.id), autoFocus = focusNow, focusRequester = requester, onFocus = { onContentFocus(requester); consumeInitialFocus(section.id, autoFocus); memory.remember(section.id, item.id) }, onClick = { onItem(item) }, onLongClick = { requester -> onItemMenu(item, requester) })
                 }
             }
         }
@@ -2127,33 +2117,25 @@ fun CuratedLanding(
 // The bring-into-view behaviour rows should use inside a pivoting column.
 val LocalRowBringIntoViewSpec = compositionLocalOf<BringIntoViewSpec?> { null }
 
-object HistoryMemory {
+// A focus move should not recompose the screen. These fields are read on re-entry.
+internal class BrowseMemory {
     var history: WatchHistory? = null
-    var token: String? = null
-    var focusIndex: Int = 0
-}
-
-object ShelfFocusMemory {
+    var focusIndex = 0
     val byTitle = mutableMapOf<String, Long>()
-}
-
-object WatchlistFocusMemory {
-    var key: String? = null
-}
-
-// Where the viewer was on Home. Plain fields, not Compose state: it is
-// written on every focus move and only read when Home is composed again,
-// so recording it must not recompose anything.
-object HomeFocusMemory {
+    var searchKey: String? = null
+    var searchOptions = SearchOptions()
+    var watchlistKey: String? = null
     var sectionId: String? = null
     var key: Any? = null
-    var heroIndex: Int = 0
+    var heroIndex = 0
 
     fun remember(section: String, cardKey: Any) {
         sectionId = section
         key = cardKey
     }
 }
+
+internal val LocalBrowseMemory = compositionLocalOf<BrowseMemory> { error("Missing account") }
 
 private fun HomeSection.hasContent(): Boolean = items.isNotEmpty() || shows.isNotEmpty() || entries.isNotEmpty()
 
@@ -2174,10 +2156,11 @@ fun ItemShelfView(
     onItem: (PopItem) -> Unit,
     onItemMenu: (PopItem, FocusRequester?) -> Unit,
 ) {
+    val memory = LocalBrowseMemory.current
     var initialFocusPending by remember(items.firstOrNull()?.id) { mutableStateOf(true) }
     // Per shelf title: back from a detail page lands on the opened card.
     val targetId = remember(items, title) {
-        ShelfFocusMemory.byTitle[title]?.takeIf { id -> items.any { it.id == id } } ?: items.firstOrNull()?.id
+        memory.byTitle[title]?.takeIf { id -> items.any { it.id == id } } ?: items.firstOrNull()?.id
     }
     val shelfGridState = remember(items, title) { LazyGridState(firstVisibleItemIndex = items.indexOfFirst { it.id == targetId }.coerceAtLeast(0)) }
     Column(Modifier.fillMaxSize().background(Bg)) {
@@ -2217,7 +2200,7 @@ fun ItemShelfView(
                     focusRequester = requester,
                     onFocus = {
                         if (focusNow) initialFocusPending = false
-                        ShelfFocusMemory.byTitle[title] = item.id
+                        memory.byTitle[title] = item.id
                     },
                     onClick = { onItem(item) },
                     onLongClick = { onItemMenu(item, requester) },

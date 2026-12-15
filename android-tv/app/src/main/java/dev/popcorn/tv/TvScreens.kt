@@ -104,6 +104,7 @@ fun ShowView(
     onLibrary: (Library) -> Unit,
     onWatchlist: () -> Unit,
     onHistory: () -> Unit,
+    onDiscover: () -> Unit,
     onSearch: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
@@ -375,6 +376,7 @@ fun ShowView(
             onLibrary = onLibrary,
             onWatchlist = onWatchlist,
             onHistory = onHistory,
+            onDiscover = onDiscover,
             onSearch = onSearch,
             onUpdates = onUpdates,
             onScan = onScan,
@@ -698,6 +700,7 @@ private fun requestTvFocus(requester: FocusRequester?): Boolean {
 }
 
 @Composable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun ThemeMusicPlayer(session: Session?, show: ShowSummary) {
     val context = LocalContext.current
     val url = remember(session?.server, show.libraryId, show.title) {

@@ -31,6 +31,7 @@ import androidx.media3.ui.TimeBar
 import kotlinx.coroutines.delay
 
 @Composable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun SidecarPlayerScreen(
     url: String,
     title: String,

@@ -1,5 +1,7 @@
 package dev.popcorn.tv
 
+import dev.popcorn.api.Requests
+
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,6 +18,13 @@ import java.net.URLEncoder
 // A response the server actually sent, as opposed to not reaching it. Only a
 // 401 means the token is gone; anything else is worth retrying.
 class HttpException(val code: Int, message: String) : Exception(message)
+
+internal fun accountCacheKey(session: Session): String {
+    val account = if (session.userId > 0) "user:${session.userId}" else "session:${session.token}"
+    return MessageDigest.getInstance("SHA-256")
+        .digest("${session.server.trimEnd('/')}\n$account".toByteArray())
+        .joinToString("") { "%02x".format(it) }
+}
 
 object AppCache {
     fun readLibraries(context: Context, session: Session): List<Library> {
@@ -48,8 +57,7 @@ object AppCache {
     }
 
     private fun cacheFile(context: Context, session: Session, name: String): File {
-        val serverKey = session.server.fold(0) { acc, c -> acc * 31 + c.code }.toString()
-        val dir = File(context.filesDir, "popcorn-cache/$serverKey").apply { mkdirs() }
+        val dir = File(context.filesDir, "popcorn-cache/accounts/${accountCacheKey(session)}").apply { mkdirs() }
         return File(dir, "${name.replace(Regex("[^A-Za-z0-9_.-]"), "_")}.json")
     }
 }
@@ -225,7 +233,7 @@ fun JSONObject.optLongOrNull(name: String): Long? {
 class Api(private val session: Session) {
     suspend fun login(username: String, password: String): Session = withContext(Dispatchers.IO) {
         val body = JSONObject().put("username", username).put("password", password).toString()
-        val json = request("/api/auth/login", "POST", body)
+        val json = request("/api/v1/auth/login", "POST", body)
         val user = json.optJSONObject("user")
         Session(
             server = session.server,
@@ -365,32 +373,21 @@ class Api(private val session: Session) {
         jsonToItem(request("/api/v1/items/$itemId"))
     }
 
-    suspend fun items(libraryId: String): List<PopItem> = withContext(Dispatchers.IO) {
-        val pageSize = 500
-        val out = mutableListOf<PopItem>()
-        var offset = 0
-        while (true) {
-            val page = itemsPage(libraryId, pageSize, offset)
-            out.addAll(page)
-            if (page.size < pageSize) break
-            offset += pageSize
+    internal fun libraryPage(query: LibraryQuery, offset: Int, limit: Int): JSONArray = with(query) {
+        val route = if (tv) "tv/shows" else "items"
+        val params = buildString {
+            append("libraryId=${enc(library.id)}&limit=$limit&offset=$offset")
+            if (genre.isNotBlank()) append("&genre=${enc(genre)}")
+            if (sort.isNotBlank()) append("&sort=${enc(sort)}")
+            if (minRating > 0) append("&minRating=$minRating")
+            if (seen.isNotBlank()) append("&seen=${enc(seen)}")
+            if (decades.isNotBlank()) append("&decades=${enc(decades)}")
         }
-        out
+        requestArray("/api/v1/$route?$params")
     }
 
-    suspend fun itemsPage(libraryId: String, limit: Int, offset: Int): List<PopItem> = withContext(Dispatchers.IO) {
-        itemsPage(libraryId, limit, offset, "")
-    }
-
-    suspend fun itemsPage(libraryId: String, limit: Int, offset: Int, genre: String, sort: String = "", minRating: Double = 0.0, seenStatus: String = "", decades: String = ""): List<PopItem> = withContext(Dispatchers.IO) {
-        val genreParam = if (genre.isNotBlank()) "&genre=${enc(genre)}" else ""
-        val sortParam = if (sort.isNotBlank()) "&sort=${enc(sort)}" else ""
-        val ratingParam = if (minRating > 0.0) "&minRating=$minRating" else ""
-        val seenParam = if (seenStatus.isNotBlank()) "&seen=${enc(seenStatus)}" else ""
-        val decadesParam = if (decades.isNotBlank()) "&decades=${enc(decades)}" else ""
-        parseItems(requestArray("/api/v1/items?libraryId=${enc(libraryId)}&limit=$limit&offset=$offset$genreParam$sortParam$ratingParam$seenParam$decadesParam"))
-    }
-
+    internal fun libraryRows(query: LibraryQuery, json: JSONArray): LibraryRows =
+        if (query.tv) LibraryRows(shows = parseShows(json)) else LibraryRows(items = parseItems(json))
 
     suspend fun similar(itemId: Long): List<PopItem> = withContext(Dispatchers.IO) {
         parseItems(requestArray("/api/items/$itemId/similar"))
@@ -404,33 +401,6 @@ class Api(private val session: Session) {
         parseShows(requestArray("/api/v1/tv/shows?limit=500&q=${enc(query)}&fields=${enc(fields)}"))
     }
 
-    suspend fun shows(libraryId: String): List<ShowSummary> = withContext(Dispatchers.IO) {
-        val pageSize = 500
-        val out = mutableListOf<ShowSummary>()
-        var offset = 0
-        while (true) {
-            val page = showsPage(libraryId, pageSize, offset)
-            out.addAll(page)
-            if (page.size < pageSize) break
-            offset += pageSize
-        }
-        out
-    }
-
-    suspend fun showsPage(libraryId: String, limit: Int, offset: Int): List<ShowSummary> = withContext(Dispatchers.IO) {
-        showsPage(libraryId, limit, offset, "")
-    }
-
-    suspend fun showsPage(libraryId: String, limit: Int, offset: Int, genre: String, sort: String = "", minRating: Double = 0.0, seenStatus: String = "", decades: String = ""): List<ShowSummary> = withContext(Dispatchers.IO) {
-        val genreParam = if (genre.isNotBlank()) "&genre=${enc(genre)}" else ""
-        val sortParam = if (sort.isNotBlank()) "&sort=${enc(sort)}" else ""
-        val ratingParam = if (minRating > 0.0) "&minRating=$minRating" else ""
-        val seenParam = if (seenStatus.isNotBlank()) "&seen=${enc(seenStatus)}" else ""
-        val decadesParam = if (decades.isNotBlank()) "&decades=${enc(decades)}" else ""
-        parseShows(requestArray("/api/v1/tv/shows?libraryId=${enc(libraryId)}&limit=$limit&offset=$offset$genreParam$sortParam$ratingParam$seenParam$decadesParam"))
-    }
-
-
     suspend fun genres(libraryId: String): List<String> = withContext(Dispatchers.IO) {
         val arr = requestArray("/api/genres?libraryId=${enc(libraryId)}")
         (0 until arr.length()).map { i -> arr.getString(i) }
@@ -442,7 +412,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun scanLibraries() = withContext(Dispatchers.IO) {
-        requestText("/api/scan", "POST", "{}")
+        requestText("/api/v1/scan", "POST", "{}")
     }
 
     suspend fun scanStatus(): List<ScanStatus> = withContext(Dispatchers.IO) {
@@ -588,8 +558,71 @@ class Api(private val session: Session) {
     }
 
     suspend fun ratings(itemId: Long): ExternalRatings = withContext(Dispatchers.IO) {
-        val o = request("/api/v1/items/$itemId/ratings")
-        ExternalRatings(
+        parseRatings(request("/api/v1/items/$itemId/ratings"))
+    }
+
+    suspend fun discover(
+        tab: DiscoverTab,
+        query: String,
+        alternate: Boolean,
+        refresh: Boolean = false,
+    ): List<DiscoverTitle> = withContext(Dispatchers.IO) {
+        val rows = when (tab) {
+            DiscoverTab.Browse -> if (query.isBlank()) requestArray(Requests.recent)
+                else requestArray(Requests.search(query))
+            DiscoverTab.Requests -> requestArray(Requests.list(alternate))
+            else -> {
+                val path = when (tab) {
+                    DiscoverTab.ForYou -> if (alternate) "recommendations?kind=shows" else "recommendations?kind=movies"
+                    DiscoverTab.Upcoming -> if (alternate) "upcoming-recommendations" else "upcoming?days=21"
+                    DiscoverTab.Wanted -> "watchlist"
+                    else -> error("Unexpected Trakt tab")
+                }
+                val suffix = when {
+                    !refresh -> ""
+                    '?' in path -> "&refresh=1"
+                    else -> "?refresh=1"
+                }
+                request("/api/trakt/live/$path$suffix").optJSONArray("entries") ?: JSONArray()
+            }
+        }
+        (0 until rows.length()).map { discoverTitle(rows.getJSONObject(it)) }.filter {
+            tab != DiscoverTab.Wanted || (!it.inLibrary && (it.kind == "tv") == alternate)
+        }
+    }
+
+    internal suspend fun discoverAction(title: DiscoverTitle, action: DiscoverAction) = withContext(Dispatchers.IO) {
+        val path = "${Requests.queue}/${title.requestId}"
+        when (action) {
+            DiscoverAction.Approve -> requestText("$path/approve", "POST", "{}")
+            DiscoverAction.Decline -> requestText("$path/decline", "POST", "{}")
+            DiscoverAction.Cancel -> requestText(path, "DELETE", null)
+            else -> {
+                val body = title.identity().put("kind", if (title.kind == "movie") "movie" else "show")
+                    .put("imdbId", title.imdbId).put("title", title.title).put("year", title.year)
+                val route = if (action == DiscoverAction.Hide) "hide" else "watchlist"
+                val method = if (action == DiscoverAction.Remove) "DELETE" else "POST"
+                requestText("/api/trakt/live/$route", method, body.toString())
+            }
+        }
+        Unit
+    }
+
+    suspend fun availability(title: DiscoverTitle): Availability = withContext(Dispatchers.IO) {
+        val result = request(Requests.availability, "POST", title.identity().toString())
+        Availability(result.getString("state"), result.getString("message"), result.optBoolean("autoApprove"))
+    }
+
+    suspend fun createRequest(title: DiscoverTitle, seasons: List<Int>, note: String): DiscoverTitle = withContext(Dispatchers.IO) {
+        discoverTitle(request(Requests.queue, "POST", title.requestBody(seasons, note).toString()))
+    }
+
+    suspend fun discoverRatings(title: DiscoverTitle): ExternalRatings = withContext(Dispatchers.IO) {
+        parseRatings(request(Requests.ratings(title.kind, title.tmdbId)))
+    }
+
+    private fun parseRatings(o: JSONObject): ExternalRatings {
+        return ExternalRatings(
             imdbId = o.optString("imdbId"),
             tmdbId = o.optString("tmdbId"),
             localRating = o.optDouble("localRating"),
@@ -715,7 +748,7 @@ class Api(private val session: Session) {
             .put("completed", completed)
             .put("state", state)
         if (continuousMs != null) payload.put("continuousMs", continuousMs.coerceAtLeast(0))
-        request("/api/items/$itemId/progress", "PUT", payload.toString())
+        request("/api/v1/items/$itemId/progress", "PUT", payload.toString())
     }
 
     suspend fun markItemWatched(item: PopItem) = withContext(Dispatchers.IO) {
@@ -947,17 +980,11 @@ class Api(private val session: Session) {
         return JSONObject(requestText(path, method, body))
     }
 
-    // Learn support on ordinary requests so older popcornd installations
-    // need no probe, retry or duplicate writes.
-    @Volatile private var supportsV1 = false
-
     private fun requestText(path: String, method: String, body: String?): String {
-        val endpoint = if (method == "GET" && !supportsV1 && path.startsWith("/api/v1/"))
-            path.replaceFirst("/api/v1/", "/api/") else path
-        val conn = openConnection(endpoint)
+        val conn = openConnection(path)
         conn.requestMethod = method
         conn.connectTimeout = 8000
-        conn.readTimeout = 20000
+        conn.readTimeout = if (path == Requests.availability) 40000 else 20000
         if (session.token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${session.token}")
         if (body != null) {
             conn.setRequestProperty("Content-Type", "application/json")
@@ -965,9 +992,8 @@ class Api(private val session: Session) {
             OutputStreamWriter(conn.outputStream).use { it.write(body) }
         }
         val code = conn.responseCode
-        supportsV1 = conn.getHeaderField("Popcornd-API") == "v1"
         val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-        val text = stream.bufferedReader().use { it.readText() }
+        val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
         if (code !in 200..299) throw HttpException(code, text.ifBlank { "HTTP $code" })
         return text
     }

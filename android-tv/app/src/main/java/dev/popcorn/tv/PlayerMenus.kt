@@ -71,6 +71,7 @@ fun applyOriginalTrackSelection(
     return "audio=$audioResult text=$textResult"
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun applyOriginalTrack(player: ExoPlayer, stream: StreamInfo?, trackType: Int, disable: Boolean, preferredOrdinal: Int? = null): String {
     if (disable) {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()

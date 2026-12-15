@@ -7,6 +7,7 @@ updates/
 .gradle/
 build/
 android-tv/.gradle/
+android-tv/.kotlin/
 android-tv/**/build/
 android-tv/local.properties
 *.db

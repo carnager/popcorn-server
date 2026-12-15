@@ -205,22 +205,22 @@ private fun UpdateDialogButton(
 
 private fun installApk(context: Context, apk: File): String {
 	if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-		val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-			.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
         return "Allow Cinnamon to install unknown apps, then press Install again."
     }
 
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
-	val intent = Intent(Intent.ACTION_VIEW)
-		.setDataAndType(uri, "application/vnd.android.package-archive")
-		.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-		.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-	context.startActivity(intent)
-	Handler(Looper.getMainLooper()).postDelayed({
-		(context as? Activity)?.finishAndRemoveTask()
-	}, 600)
-	return "Opening Android installer. Reopen Cinnamon after installation."
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    context.startActivity(intent)
+    Handler(Looper.getMainLooper()).postDelayed({
+        (context as? Activity)?.finishAndRemoveTask()
+    }, 600)
+    return "Opening Android installer. Reopen Cinnamon after installation."
 }
 
 private fun installerLaunched(context: Context): Boolean =

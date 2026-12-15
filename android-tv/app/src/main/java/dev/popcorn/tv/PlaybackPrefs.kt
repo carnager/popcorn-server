@@ -134,8 +134,8 @@ fun StreamInfo.looksForced(): Boolean {
 
 // preferredAudioIndex picks the preferred-language audio track, else the
 // file's default, else the first.
-fun preferredAudioIndex(audios: List<StreamInfo>): Int? {
-    return (audios.firstOrNull { langMatches(it.language, PlaybackPrefs.audioLang) }
+fun preferredAudioIndex(audios: List<StreamInfo>, preferred: String = PlaybackPrefs.audioLang): Int? {
+    return (audios.firstOrNull { langMatches(it.language, preferred) }
         ?: audios.firstOrNull { it.default }
         ?: audios.firstOrNull())?.index
 }
@@ -143,8 +143,7 @@ fun preferredAudioIndex(audios: List<StreamInfo>): Int? {
 // preferredSubtitleIndex resolves the stored preference against a file's
 // subtitle tracks. A forced pick never falls back to the full track; a plain
 // language pick prefers the full track but takes a forced one over nothing.
-fun preferredSubtitleIndex(subtitles: List<StreamInfo>): Int? {
-    val preferred = PlaybackPrefs.subtitleLang
+fun preferredSubtitleIndex(subtitles: List<StreamInfo>, preferred: String = PlaybackPrefs.subtitleLang): Int? {
     if (preferred == PlaybackPrefs.SUBS_OFF) return null
     if (preferred == PlaybackPrefs.TRACK_DEFAULT) return subtitles.firstOrNull { it.default }?.index
     val forcedOnly = preferred.startsWith(PlaybackPrefs.FORCED_PREFIX)

@@ -75,15 +75,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
+internal fun posterColumns(width: Float, endPadding: Float, minCell: Float = 118f, spacing: Float = 12f): Int =
+    max(1, ((width - 32f - endPadding + spacing) / (minCell + spacing)).toInt())
+
 @Composable
-fun <T> PosterGrid(
+internal fun <T> PosterGrid(
     entries: List<T>,
     key: (T) -> Any,
     initialFocusKey: Any? = null,
     autoFocusOnEntry: Boolean = false,
     alphabetTitle: ((T) -> String)? = null,
     alphabetEntries: List<AlphabetEntry> = emptyList(),
-    onAlphabet: ((AlphabetEntry) -> Unit)? = null,
+    browser: LibraryBrowser? = null,
     alphabetFocusRequester: FocusRequester? = null,
     selectedAlphabetLetter: String? = null,
     restoreFocus: (() -> Boolean)? = null,
@@ -91,7 +94,6 @@ fun <T> PosterGrid(
 ) {
     val firstKey = entries.firstOrNull()?.let { key(it) }
     val targetKey = initialFocusKey?.takeIf { requested -> entries.any { key(it) == requested } } ?: firstKey
-    var initialFocusPending by remember(firstKey, targetKey) { mutableStateOf(true) }
     // Start the grid scrolled to the restore target: a lazy grid only composes
     // visible items, so an off-screen target would otherwise never receive its
     // autoFocus request and the grid would open at the top.
@@ -99,10 +101,20 @@ fun <T> PosterGrid(
         if (targetKey == null) 0 else entries.indexOfFirst { key(it) == targetKey }.coerceAtLeast(0)
     }
     val gridState = rememberLazyGridState(initialFirstVisibleItemIndex = initialGridIndex)
-    // Alphabet jumps scroll the list already loaded and focus the first title
-    // of the letter. They used to reload the library from the letter's
-    // offset: titles before it vanished and every jump cost four requests.
     var jumpFocusIndex by remember { mutableStateOf<Int?>(null) }
+    if (browser != null) {
+        LaunchedEffect(gridState, browser, entries.size, browser.start, browser.more, browser.jump) {
+            browser.jump?.let { target ->
+                gridState.scrollToItem(target)
+                jumpFocusIndex = target
+                browser.jump = null
+                return@LaunchedEffect
+            }
+            androidx.compose.runtime.snapshotFlow {
+                gridState.firstVisibleItemIndex to (gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1)
+            }.collect { (first, last) -> if (last >= 0) browser.visible(first, last) }
+        }
+    }
     val gridScope = rememberCoroutineScope()
     // While moving along the alphabet rail: a large letter over the grid,
     // and a short glow on the letter's first title, which usually shares a
@@ -110,7 +122,7 @@ fun <T> PosterGrid(
     var previewLetter by remember { mutableStateOf<String?>(null) }
     var highlightIndex by remember { mutableStateOf<Int?>(null) }
     var previewClearJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val alphabetIndex = remember(entries, alphabetTitle, alphabetEntries, onAlphabet) {
+    val alphabetIndex = remember(entries, alphabetTitle, alphabetEntries, browser) {
         // Once the whole list is loaded, letters are located in the grid
         // itself: the server's offsets came from its own ordering, and for TV
         // shows that differed from the grid's ("The 100" under T there, first
@@ -119,7 +131,7 @@ fun <T> PosterGrid(
         val gridIsComplete = alphabetEntries.isNotEmpty() && entries.size >= serverTotal
         if (alphabetEntries.isNotEmpty() && !(gridIsComplete && alphabetTitle != null)) {
             alphabetEntries.associateBy { it.letter }
-        } else if (alphabetTitle == null || (onAlphabet != null && alphabetEntries.isEmpty())) {
+        } else if (alphabetTitle == null || (browser != null && alphabetEntries.isEmpty())) {
             emptyMap()
         } else {
             val out = linkedMapOf<String, AlphabetEntry>()
@@ -136,33 +148,26 @@ fun <T> PosterGrid(
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val horizontalPadding = 32f * 2f
+        val endPadding = if (alphabetIndex.isEmpty()) 32.dp else 74.dp
         val minCellWidth = 118f
         val spacing = 12f
-        val columns = max(1, ((maxWidth.value - horizontalPadding + spacing) / (minCellWidth + spacing)).toInt())
+        val columns = posterColumns(maxWidth.value, endPadding.value, minCellWidth, spacing)
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(118.dp),
+            columns = GridCells.Fixed(columns),
             state = gridState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 32.dp, end = if (alphabetIndex.isEmpty()) 32.dp else 74.dp, top = 16.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 32.dp, end = endPadding, top = 16.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             gridItemsIndexed(entries, key = { _, item -> key(item) }) { index, item ->
                 val focusRequester = remember { FocusRequester() }
-                val focusNow = autoFocusOnEntry && initialFocusPending && targetKey != null && key(item) == targetKey
+                val focusNow = autoFocusOnEntry && targetKey != null && key(item) == targetKey
                 val column = index % columns
                 val firstRow = index < columns
                 val rightEdge = column == columns - 1 || index == entries.lastIndex
-                if (focusNow) {
-                    LaunchedEffect(key(item)) {
-                        delay(450)
-                        initialFocusPending = false
-                    }
-                }
                 if (index == jumpFocusIndex) {
                     LaunchedEffect(jumpFocusIndex) {
-                        delay(60)
                         runCatching { focusRequester.requestFocus() }
                         jumpFocusIndex = null
                     }
@@ -189,8 +194,8 @@ fun <T> PosterGrid(
                     }
                 },
                 onPreview = { offset ->
-                    val target = offset.coerceAtMost(entries.lastIndex).coerceAtLeast(0)
-                    gridScope.launch {
+                    val target = offset - (browser?.start ?: 0)
+                    if (target in entries.indices) gridScope.launch {
                         gridState.scrollToItem(target)
                         highlightIndex = target
                         delay(1_400)
@@ -198,9 +203,9 @@ fun <T> PosterGrid(
                     }
                 },
                 onJump = { offset ->
-                    // Background paging may still be filling the list.
-                    val target = offset.coerceAtMost(entries.lastIndex).coerceAtLeast(0)
-                    gridScope.launch {
+                    val target = offset - (browser?.start ?: 0)
+                    if (target !in entries.indices) browser?.jumpTo(offset)
+                    else gridScope.launch {
                         gridState.scrollToItem(target)
                         jumpFocusIndex = target
                     }
@@ -734,7 +739,9 @@ fun CardShell(
 
     LaunchedEffect(autoFocus) {
         if (autoFocus) {
-            delay(200)
+            // Wait for the lazy item to be placed, without a timer that can
+            // steal focus after the viewer has already pressed a direction.
+            androidx.compose.runtime.withFrameNanos { }
             requester.requestFocus()
         }
     }

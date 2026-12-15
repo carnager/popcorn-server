@@ -203,8 +203,18 @@ watchlists, ratings, and hidden recommendations. Collection sync records which
 titles are in your libraries and removes entries Cinnamon added when those
 files are gone.
 
-The phone app's Discover screen shows titles outside your library and upcoming
-episodes of shows you own. Configure `tmdbApiKey` or `tmdbReadAccessToken` for
+On Android TV and the phone, **Discover** shows titles outside your library
+and upcoming episodes of shows you own. On TV, use **Browse** to search TMDb
+or explore recent releases. Highlight a poster for a preview and press OK
+to see details. Checking availability never submits a request. **Requests**
+shows transfer progress and lets you cancel your own pending requests.
+Administrators can approve or decline pending requests there.
+
+**Discover → Watchlist** shows missing titles from Trakt. The main sidebar's
+**Watchlist** lists media you can watch on this server. **Voice** uses the
+TV's speech recognition app when one is installed.
+
+Configure `tmdbApiKey` or `tmdbReadAccessToken` for
 TMDb artwork and details. An optional `omdbApiKey` adds ratings from OMDb.
 
 Trakt app credentials are included for device sign-in. To use your own Trakt

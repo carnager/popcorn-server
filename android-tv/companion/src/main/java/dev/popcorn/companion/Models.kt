@@ -1,5 +1,7 @@
 package dev.popcorn.companion
 
+import dev.popcorn.api.Requests
+
 data class Session(
     val server: String,
     val token: String,
@@ -363,18 +365,7 @@ data class MediaRequest(
     // The bridge keeps its broad transfer status while the transcoder reports
     // individual steps in the message. Keep queue actions on the raw status.
     val displayStage: String
-        get() {
-            if (status != "copying") return status
-            val message = statusMessage.lowercase()
-            return when {
-                "ocr" in message || "subtitle" in message -> "ocr"
-                message.startsWith("staging") -> "staging"
-                message.startsWith("queued") || message.startsWith("waiting for desktop") -> "queued"
-                message.startsWith("analy") -> "analyzing"
-                "transcod" in message -> "transcoding"
-                else -> status
-            }
-        }
+        get() = Requests.stage(status, statusMessage)
     val isInFlight: Boolean
         get() = status in setOf("approved", "searching", "downloading", "copying", "importing")
 }

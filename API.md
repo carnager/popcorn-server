@@ -11,9 +11,11 @@ fields and unfamiliar event names. Breaking changes require a new API version
 and a documented migration. No legacy routes are scheduled for removal.
 
 Cinnamon web and Studio use v1 for catalog browsing, scans and metadata
-editing. Android TV and the companion app use the `Popcornd-API: v1` response
-header to select versioned reads after their first ordinary request. An older
-server can keep serving the existing URLs. For example, migrate a library
+editing. Android TV uses v1 directly wherever a versioned route is available.
+Discover uses v1 for recent releases, ratings and availability. Trakt lists,
+request search, the queue and request submission still use the original routes.
+The companion app uses the `Popcornd-API: v1` response header to select
+versioned reads after its first ordinary request. For example, migrate a library
 query by changing `/api/items?libraryId=movies` to
 `/api/v1/items?libraryId=movies`. Use `limit` and `offset` for paging.
 Permissions are applied before paging. Item IDs are unique within a server.
@@ -158,7 +160,11 @@ A new subscription starts at the latest committed change. Reconnect with
 `Last-Event-ID` to replay later changes, in order, within the retained window
 of roughly 10,000 events. Treat IDs as opaque positions with gaps. Reload
 your snapshot after a `reset` event. Clients without streaming support can
-still poll scan status.
+still poll scan status. Android TV closes its event stream when the app
+leaves the foreground, resumes from the last cursor and falls back to scan
+status on connection errors. It refreshes the visible catalog after a burst
+of changes settles. Remote commands and request transfer percentages still
+use their dedicated endpoints.
 
 ## Local Studio artwork
 

@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "PopcornTV"
 include(":app")
 include(":companion")
+include(":api")

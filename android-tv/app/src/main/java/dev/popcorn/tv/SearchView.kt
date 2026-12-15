@@ -50,7 +50,7 @@ private sealed interface SearchResult {
     data class Movie(val item: PopItem) : SearchResult
 }
 
-private data class SearchOptions(
+internal data class SearchOptions(
     val scope: String = "both",
     val fields: List<String> = listOf("title"),
 )
@@ -75,7 +75,13 @@ fun SearchView(
     var showResults by remember { mutableStateOf<List<ShowSummary>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var options by remember { mutableStateOf(SearchOptions()) }
+    val memory = LocalBrowseMemory.current
+    var options by remember { mutableStateOf(memory.searchOptions) }
+    var restoreKey by remember { mutableStateOf(memory.searchKey) }
+    fun resultKey(result: SearchResult) = when (result) {
+        is SearchResult.Show -> "show:${result.show.libraryId}:${result.show.title}"
+        is SearchResult.Movie -> "movie:${result.item.id}"
+    }
     val searchFocus = remember { FocusRequester() }
     val fields = options.fields.sorted().joinToString(",")
     val combinedResults: List<SearchResult> = remember(showResults, movieResults) {
@@ -85,11 +91,13 @@ fun SearchView(
     BackHandler(onBack = onBack)
 
     LaunchedEffect(Unit) {
-        delay(150)
         searchFocus.requestFocus()
+        memory.searchKey = null
     }
 
     LaunchedEffect(query, session, fields, options.scope) {
+        if (query != initialQuery || memory.searchOptions != options) restoreKey = null
+        memory.searchOptions = options
         val active = session
         val q = query.trim()
         if (active == null || q.length < 2) {
@@ -121,6 +129,7 @@ fun SearchView(
                 error = ""
             }
             .onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
                 error = it.message ?: "Search failed"
                 movieResults = emptyList()
                 showResults = emptyList()
@@ -138,6 +147,7 @@ fun SearchView(
             Spacer(Modifier.width(18.dp))
             Text("Search", color = TextColor, fontSize = 25.sp, fontWeight = FontWeight.Black)
             Spacer(Modifier.weight(1f))
+            VoiceSearch { query = it }
             Pill("Back", selected = false, onClick = onBack)
         }
 
@@ -190,23 +200,20 @@ fun SearchView(
                 BrowserHeader("Results", "${combinedResults.size} for \"${query.trim()}\"")
                 PosterGrid(
                     entries = combinedResults,
-                    autoFocusOnEntry = false,
-                    key = {
-                        when (it) {
-                            is SearchResult.Show -> "show:${it.show.libraryId}:${it.show.title}"
-                            is SearchResult.Movie -> "movie:${it.item.id}"
-                        }
-                    },
-                ) { result, _, _, _, _, focusRequester ->
+                    initialFocusKey = restoreKey,
+                    autoFocusOnEntry = restoreKey != null,
+                    key = ::resultKey,
+                ) { result, focusNow, _, _, _, focusRequester ->
                     when (result) {
                         is SearchResult.Show -> ShowCard(
                             session,
                             result.show,
                             watched = completedShows.contains("${result.show.libraryId}\n${result.show.title.lowercase()}"),
                             watchlisted = watchlistShows.contains("${result.show.libraryId}\n${result.show.title.lowercase()}"),
-                            autoFocus = false,
+                            autoFocus = focusNow,
+                            onFocus = { restoreKey = null },
                             focusRequester = focusRequester,
-                            onClick = { onShow(result.show) },
+                            onClick = { memory.searchKey = resultKey(result); onShow(result.show) },
                             onLongClick = { requester -> onShowMenu(result.show, requester) },
                         )
                         is SearchResult.Movie -> ItemCard(
@@ -214,9 +221,10 @@ fun SearchView(
                             result.item,
                             watched = completedItems.contains(result.item.id),
                             watchlisted = watchlistItems.contains(result.item.id),
-                            autoFocus = false,
+                            autoFocus = focusNow,
+                            onFocus = { restoreKey = null },
                             focusRequester = focusRequester,
-                            onClick = { onItem(result.item) },
+                            onClick = { memory.searchKey = resultKey(result); onItem(result.item) },
                             onLongClick = { requester -> onItemMenu(result.item, requester) },
                         )
                     }

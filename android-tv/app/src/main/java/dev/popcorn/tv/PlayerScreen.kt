@@ -85,6 +85,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun PlayerScreen(
     item: PopItem,
     session: Session?,
@@ -124,9 +125,8 @@ fun PlayerScreen(
     var pendingSeekTargetMs by remember(item.id) { mutableStateOf<Long?>(null) }
     var pendingSeekJob by remember(item.id) { mutableStateOf<Job?>(null) }
     var exitingPlayer by remember(item.id) { mutableStateOf(false) }
-    var continuousPlayedMs by remember(item.id) { mutableStateOf(0L) }
+    val playback = remember(item.id) { PlaybackSession(SystemClock.elapsedRealtime()) }
     var internalSeeks by remember(item.id) { mutableStateOf(0) }
-    var playbackSampleAtMs by remember(item.id) { mutableStateOf(SystemClock.elapsedRealtime()) }
     val pressedSeekKeys = remember(item.id) { mutableMapOf<Int, Long>() }
     val originalStreams = remember { mutableStateListOf<StreamInfo>() }
     var streamsReady by remember(item.id) { mutableStateOf(false) }
@@ -379,9 +379,7 @@ fun PlayerScreen(
     }
 
     fun sampleProgressEvidence() {
-        val now = SystemClock.elapsedRealtime()
-        if (exoPlayer.isPlaying) continuousPlayedMs += (now - playbackSampleAtMs).coerceIn(0L, 12_000L)
-        playbackSampleAtMs = now
+        playback.sample(SystemClock.elapsedRealtime(), exoPlayer.isPlaying)
     }
 
     // Seeks the viewer never asked for — trimming to a plan start the server
@@ -396,8 +394,7 @@ fun PlayerScreen(
     }
 
     fun resetProgressEvidence() {
-        continuousPlayedMs = 0L
-        playbackSampleAtMs = SystemClock.elapsedRealtime()
+        playback.seek(SystemClock.elapsedRealtime())
     }
 
     fun reportProgress(state: String, forceCompleted: Boolean = false) {
@@ -408,8 +405,13 @@ fun PlayerScreen(
         val position = logicalPositionMs()
         val completed = forceCompleted || progressCompleted(position, duration)
         if (position < 5_000 && !completed) return
+        if (!playback.shouldReport(state)) return
+        val evidence = playback.continuousMs
         reportScope.launch {
-            runCatching { Api(activeSession).saveProgress(item.id, position, duration, completed, state, continuousPlayedMs) }
+            playback.write {
+                runCatching { Api(activeSession).saveProgress(item.id, position, duration, completed, state, evidence) }
+                    .onFailure { logClient("progress-save-failed", message = it.message.orEmpty()) }
+            }
         }
     }
 

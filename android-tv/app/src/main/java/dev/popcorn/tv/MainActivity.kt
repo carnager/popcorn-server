@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.viewModels
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    private val account by viewModels<SessionViewModel>()
+
+    // Keep platform key dispatch for the embedded Android PlayerView as well as Compose.
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: AndroidKeyEvent): Boolean {
         if (PlayerBackBridge.dispatch(event)) return true
         if (PlayerOsdBridge.dispatch(event)) return true
@@ -44,10 +49,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PlaybackPrefs.load(this)
         setContent {
             MaterialTheme {
                 Surface(color = Bg) {
-                    PopcornApp()
+                    PopcornApp(account)
                 }
             }
         }
@@ -71,31 +77,23 @@ data class WatchMenuState(
 )
 
 @Composable
-fun PopcornApp() {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("popcorn", Context.MODE_PRIVATE) }
-    remember { PlaybackPrefs.load(context) }
-    val scope = rememberCoroutineScope()
-    var session by remember {
-        mutableStateOf(
-            prefs.getString("token", null)?.let {
-                Session(
-                    prefs.getString("server", "http://10.0.2.2:8097") ?: "http://10.0.2.2:8097",
-                    it,
-                    prefs.getString("username", "") ?: "",
-                    prefs.getBoolean("isAdmin", false),
-                    prefs.getLong("userId", 0),
-                    prefs.getString("avatar", "") ?: "",
-                    prefs.getString("displayName", "") ?: "",
-                )
-            }
-        )
+private fun PopcornApp(account: SessionViewModel) {
+    // Dispose all account-owned state, effects and work on sign-out or a new login.
+    key(account.session?.server, account.session?.token) {
+        CompositionLocalProvider(LocalBrowseMemory provides account.memory) {
+            AccountScreens(account)
+        }
     }
+}
+
+@Composable
+private fun AccountScreens(account: SessionViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = account.prefs
+    val session = account.session
     var screen by remember { mutableStateOf<Screen>(if (session == null) Screen.Login else Screen.Loading) }
     var libraries by remember { mutableStateOf<List<Library>>(emptyList()) }
-    var activeLibrary by remember { mutableStateOf<Library?>(null) }
-    var items by remember { mutableStateOf<List<PopItem>>(emptyList()) }
-    var shows by remember { mutableStateOf<List<ShowSummary>>(emptyList()) }
     var homeSections by remember { mutableStateOf<List<HomeSection>>(emptyList()) }
     // Set only by an explicit watchlist change. Home otherwise shows what it
     // showed when you opened it: shelves that re-shuffle because something was
@@ -129,27 +127,18 @@ fun PopcornApp() {
     var watchlistTvShows by remember { mutableStateOf<List<ShowSummary>>(emptyList()) }
     var updateAvailable by remember { mutableStateOf(false) }
     var updateDialogOpen by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(account.loginMessage) }
     // Informational counterpart to error ("Library update started").
     var notice by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var searchReturnScreen by remember { mutableStateOf<Screen>(Screen.Home) }
     var loadGeneration by remember { mutableStateOf(0) }
-    var libraryFullyLoaded by remember { mutableStateOf(false) }
-    var loadingMore by remember { mutableStateOf(false) }
-    var pageIndex by remember { mutableStateOf(0) }
-    var pageHasNext by remember { mutableStateOf(false) }
-    var selectedGenre by remember { mutableStateOf("") }
-    var selectedDecades by remember { mutableStateOf("") }
-    var selectedSort by remember { mutableStateOf("") }
-    var selectedMinRating by remember { mutableStateOf(0.0) }
-    var selectedSeenStatus by remember { mutableStateOf("") }
-    var libraryGenres by remember { mutableStateOf<List<String>>(emptyList()) }
-    var libraryDecades by remember { mutableStateOf<List<Int>>(emptyList()) }
-    var libraryAlphabet by remember { mutableStateOf<List<AlphabetEntry>>(emptyList()) }
+    val discover = account.discover
+    val browser = remember { LibraryBrowser(scope) { error = it } }
     var watchMenu by remember { mutableStateOf<WatchMenuState?>(null) }
-    var deviceId by remember { mutableStateOf(prefs.getString("remoteDeviceId", "") ?: "") }
+    val remoteKey = remember(session) { session?.let(::accountCacheKey) }
+    var deviceId by remember(remoteKey) { mutableStateOf(prefs.getString("remoteDeviceId.$remoteKey", "").orEmpty()) }
     // A bandwidth cap picked in the player lasts for this app session only.
     // Persisted, one pick for a bad Wi-Fi evening turned every later title into
     // a server transcode — and with mpv, which plays nearly everything
@@ -158,29 +147,17 @@ fun PopcornApp() {
         prefs.edit().remove("preferredBandwidthKbps").apply()
         mutableStateOf<Int?>(null)
     }
-    var lastRemoteCommandId by remember { mutableStateOf(prefs.getLong("remoteCommandId", 0L)) }
+    var lastRemoteCommandId by remember(remoteKey) { mutableStateOf(prefs.getLong("remoteCommandId.$remoteKey", 0L)) }
     var pendingPlayerCommand by remember { mutableStateOf<PlayerRemoteCommand?>(null) }
     var lastDetail by remember { mutableStateOf<Screen.Detail?>(null) }
     var lastPlayerReturnScreen by remember { mutableStateOf<Screen?>(null) }
-    // Where Back from each open actor page goes, innermost last. A single slot
-    // looped: Detail X > Actor A > Detail Y > Actor B overwrote it with Y, and
-    // Back then cycled Y <> A forever with X unreachable.
     var homeGrabSnapshot by remember { mutableStateOf<List<HomeLayoutSection>?>(null) }
-    var actorReturnStack by remember { mutableStateOf<List<Pair<Actor, Screen>>>(emptyList()) }
-    fun backFromActor(actor: Actor): Screen {
-        val at = actorReturnStack.indexOfLast { it.first == actor }
-        if (at < 0) return Screen.Home
-        val target = actorReturnStack[at].second
-        actorReturnStack = actorReturnStack.take(at)
-        return target
-    }
     var libraryFocusKey by remember { mutableStateOf<Any?>(null) }
     var showFocusSeason by remember { mutableStateOf<Int?>(null) }
     var seasonFocusEpisode by remember { mutableStateOf<Long?>(null) }
     var visibleContentRefresh by remember { mutableStateOf(0L) }
     var lastScanSignature by remember { mutableStateOf("") }
-    // The composition outlives onStop, so polling loops check this and idle
-    // while the app is in the background instead of hitting the server.
+    // Cancel long-lived connections and polling while the Activity is stopped.
     var appVisible by remember { mutableStateOf(true) }
     var lastResumeRefreshAt by remember { mutableStateOf(0L) }
     var newEpisodesByShow by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
@@ -194,21 +171,7 @@ fun PopcornApp() {
 
     fun showKey(show: ShowSummary): String = "${show.libraryId}\n${show.title.lowercase()}"
 
-    // Signing out forgets the account, not the setup: clearing all prefs
-    // reset the server address to the emulator default (retyped with a
-    // D-pad), and dropped the remote device id, so the phone app saw a new
-    // duplicate TV.
-    fun logout() {
-        prefs.edit()
-            .remove("token")
-            .remove("displayName")
-            .remove("isAdmin")
-            .remove("userId")
-            .remove("avatar")
-            .apply()
-        session = null
-        screen = Screen.Login
-    }
+    fun logout() = account.logout()
 
     fun refreshProgress(activeSession: Session) {
         scope.launch {
@@ -218,7 +181,6 @@ fun PopcornApp() {
                     val progress = async { api.progressList() }
                     val showProgress = async { api.showProgress() }
                     val ratings = async { api.userRatings() }
-                    // Optional: an older server without the endpoint just shows no badges.
                     val newEpisodes = async { runCatching { api.newEpisodeCounts() }.getOrDefault(emptyMap()) }
                     newEpisodesByShow = newEpisodes.await()
                     Triple(progress.await(), showProgress.await(), ratings.await())
@@ -263,12 +225,11 @@ fun PopcornApp() {
     }
 
     fun applyHomePayload(activeSession: Session, payload: HomePayload, generation: Int? = null, showHome: Boolean = true) {
-        if (generation != null && generation != loadGeneration) return
+        if (account.session?.token != activeSession.token || (generation != null && generation != loadGeneration)) return
         libraries = payload.libraries
         if (payload.user.username.isNotBlank() && (activeSession.username != payload.user.username || activeSession.displayName != payload.user.displayName || activeSession.isAdmin != payload.user.isAdmin || activeSession.userId != payload.user.id || activeSession.avatar != payload.user.avatar)) {
             val updated = activeSession.copy(username = payload.user.username, displayName = payload.user.displayName, isAdmin = payload.user.isAdmin, userId = payload.user.id, avatar = payload.user.avatar)
-            prefs.edit().putString("username", payload.user.username).putString("displayName", payload.user.displayName).putBoolean("isAdmin", payload.user.isAdmin).putLong("userId", payload.user.id).putString("avatar", payload.user.avatar).apply()
-            session = updated
+            account.save(updated)
         }
         homeSections = payload.sections
         recommendationExclusionKeys = payload.excludedRecommendationKeys
@@ -487,7 +448,7 @@ fun PopcornApp() {
                     if (itemId > 0) {
                         runCatching { Api(activeSession).item(itemId) }
                             .onSuccess { item ->
-                                lastDetail = Screen.Detail(item, null, fromHome = true)
+                                lastDetail = Screen.Detail(item, Screen.Home)
                                 val audio = command.payload.optIntOrNull("audioIndex")
                                 val subtitle = command.payload.optIntOrNull("subtitleIndex")
                                 // Honour an explicit position from the remote so
@@ -600,29 +561,44 @@ fun PopcornApp() {
         }
     }
 
-    LaunchedEffect(session, deviceId) {
+    LaunchedEffect(session, appVisible) {
+        if (!appVisible) return@LaunchedEffect
         val active = session ?: return@LaunchedEffect
         delay(1500)
         val api = Api(active)
-        val registered = runCatching {
-            api.registerDevice(deviceId.ifBlank { null }, shieldDeviceName())
-        }.getOrNull()
-        if (registered != null && registered.isNotBlank() && registered != deviceId) {
-            deviceId = registered
-            prefs.edit().putString("remoteDeviceId", registered).apply()
+        var backoff = 2000L
+        while (true) {
+            val registered = try {
+                api.registerDevice(deviceId.ifBlank { null }, shieldDeviceName())
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is HttpException && e.code == 403 && deviceId.isNotBlank()) {
+                    deviceId = ""
+                    continue
+                }
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(30_000L)
+                continue
+            }
+            if (registered != deviceId) {
+                deviceId = registered
+                lastRemoteCommandId = 0L
+                prefs.edit().putString("remoteDeviceId.$remoteKey", registered)
+                    .remove("remoteCommandId.$remoteKey").apply()
+            }
+            break
         }
-        val currentDevice = registered ?: deviceId
-        if (currentDevice.isBlank()) return@LaunchedEffect
+        val currentDevice = deviceId
         while (true) {
             // Fast only while playing, where the phone is used as a remote.
             delay(if (screen is Screen.Player) 700 else 2_000)
-            if (!appVisible) continue
             runCatching { api.remoteCommands(currentDevice, lastRemoteCommandId) }
                 .onSuccess { commands ->
                     for (command in commands) {
                         if (command.id > lastRemoteCommandId) {
                             lastRemoteCommandId = command.id
-                            prefs.edit().putLong("remoteCommandId", lastRemoteCommandId).apply()
+                            prefs.edit().putLong("remoteCommandId.$remoteKey", lastRemoteCommandId).apply()
                         }
                         handleRemoteCommand(active, command)
                     }
@@ -630,7 +606,7 @@ fun PopcornApp() {
         }
     }
 
-    fun loadHome(activeSession: Session, libs: List<Library>) {
+    fun loadHome(activeSession: Session) {
         loadGeneration += 1
         val generation = loadGeneration
         scope.launch {
@@ -638,126 +614,29 @@ fun PopcornApp() {
             error = ""
             screen = Screen.Home
             runCatching { Api(activeSession).home() }
-                .onSuccess { applyHomePayload(activeSession, it, generation) }
+                .onSuccess { applyHomePayload(activeSession, it, generation, showHome = screen is Screen.Home) }
                 .onFailure { error = it.message ?: "Load failed" }
             if (generation == loadGeneration) loading = false
         }
     }
 
-    fun loadLibraryPage(library: Library, activeSession: Session, page: Int = 0, genre: String = selectedGenre, sort: String = selectedSort, minRating: Double = selectedMinRating, seenStatus: String = selectedSeenStatus, decades: String = selectedDecades, resetFiltersOnLibraryChange: Boolean = true, preserveFocusKey: Boolean = false) {
-        loadGeneration += 1
-        val generation = loadGeneration
-        if (!preserveFocusKey) libraryFocusKey = null
-        scope.launch {
-            error = ""
-            val previousLibraryID = activeLibrary?.id
-            activeLibrary = library
-            // A refresh of the library on screen (scan finished, resume) keeps
-            // the grid up until the new page arrives instead of blanking it.
-            val refreshInPlace = preserveFocusKey && library.id == previousLibraryID
-            if (!refreshInPlace) {
-                items = emptyList()
-                shows = emptyList()
-            }
-            val shouldResetFilters = resetFiltersOnLibraryChange && page == 0 && library.id != previousLibraryID
-            val activeGenre = if (shouldResetFilters) {
-                ""
-            } else {
-                genre
-            }
-            val activeSort = if (shouldResetFilters) "" else sort
-            val activeMinRating = if (shouldResetFilters) 0.0 else minRating
-            val activeSeenStatus = if (shouldResetFilters) "" else seenStatus
-            val activeDecades = if (shouldResetFilters) "" else decades
-            selectedGenre = activeGenre
-            selectedSort = activeSort
-            selectedMinRating = activeMinRating
-            selectedSeenStatus = activeSeenStatus
-            selectedDecades = activeDecades
-            pageIndex = page.coerceAtLeast(0)
-            libraryFullyLoaded = false
-            loadingMore = false
-            screen = Screen.LibraryPage(library)
-            loading = items.isEmpty() && shows.isEmpty()
-            runCatching {
-                refreshProgress(activeSession)
-                refreshWatchlist(activeSession)
-                val api = Api(activeSession)
-                val pageSize = 500
-                val offset = pageIndex
-                val kind = if (library.type == "tv") "tv" else "movie"
-                // Independent requests: fetch them together, not one by one.
-                coroutineScope {
-                    val genres = async { api.genres(library.id) }
-                    val decades = async { api.decades(library.id, kind) }
-                    val alphabet = async { if (activeSort.isBlank()) api.alphabet(library.id, kind, activeGenre, activeDecades) else emptyList() }
-                    libraryGenres = genres.await()
-                    libraryDecades = decades.await()
-                    libraryAlphabet = alphabet.await()
-                }
-                if (library.type == "tv") {
-                    val pageItems = api.showsPage(library.id, pageSize, offset, activeGenre, activeSort, activeMinRating, activeSeenStatus, activeDecades)
-                    if (generation != loadGeneration) return@launch
-                    shows = pageItems
-                    pageHasNext = pageItems.size == pageSize
-                    libraryFullyLoaded = pageItems.size < pageSize
-                } else {
-                    val pageItems = api.itemsPage(library.id, pageSize, offset, activeGenre, activeSort, activeMinRating, activeSeenStatus, activeDecades)
-                    if (generation != loadGeneration) return@launch
-                    items = pageItems
-                    pageHasNext = pageItems.size == pageSize
-                    libraryFullyLoaded = pageItems.size < pageSize
-                }
-            }.onFailure { error = it.message ?: "Load failed" }
-            loading = false
-            if (generation == loadGeneration && !libraryFullyLoaded) {
-                scope.launch {
-                    loadingMore = true
-                    runCatching {
-                        val api = Api(activeSession)
-                        val pageSize = 500
-                        var offset = pageIndex + if (library.type == "tv") shows.size else items.size
-                        // Accumulate here and publish one list per page; the old
-                        // `list + page` re-copied and re-deduplicated everything.
-                        val shownShows = ArrayList(shows)
-                        val seenShows = shows.mapTo(HashSet()) { showKey(it) }
-                        val shownItems = ArrayList(items)
-                        val seenItems = items.mapTo(HashSet()) { it.id }
-                        while (true) {
-                            if (library.type == "tv") {
-                                val pageItems = api.showsPage(library.id, pageSize, offset, activeGenre, activeSort, activeMinRating, activeSeenStatus, activeDecades)
-                                if (generation != loadGeneration) return@launch
-                                pageItems.filterTo(shownShows) { seenShows.add(showKey(it)) }
-                                shows = shownShows.toList()
-                                if (pageItems.size < pageSize) break
-                                offset += pageSize
-                            } else {
-                                val pageItems = api.itemsPage(library.id, pageSize, offset, activeGenre, activeSort, activeMinRating, activeSeenStatus, activeDecades)
-                                if (generation != loadGeneration) return@launch
-                                pageItems.filterTo(shownItems) { seenItems.add(it.id) }
-                                items = shownItems.toList()
-                                if (pageItems.size < pageSize) break
-                                offset += pageSize
-                            }
-                            delay(32)
-                        }
-                        libraryFullyLoaded = true
-                    }.onFailure { error = it.message ?: "Load failed" }
-                    loadingMore = false
-                }
-            }
-        }
+    fun loadLibraryPage(library: Library, active: Session, query: LibraryQuery = LibraryQuery(library), refresh: Boolean = false) {
+        loadGeneration++
+        error = ""
+        if (!refresh) libraryFocusKey = null
+        screen = Screen.LibraryPage(library)
+        browser.open(LibraryRepository(context, active), query, refresh)
     }
 
     fun refreshVisibleContent(activeSession: Session) {
         when (val current = screen) {
-            Screen.Home -> if (libraries.isNotEmpty()) loadHome(activeSession, libraries)
+            Screen.Home -> if (libraries.isNotEmpty()) loadHome(activeSession)
             Screen.Watchlist -> refreshWatchlist(activeSession)
-            is Screen.LibraryPage -> loadLibraryPage(current.library, activeSession, pageIndex, selectedGenre, selectedSort, selectedMinRating, selectedSeenStatus, preserveFocusKey = true)
+            is Screen.LibraryPage -> loadLibraryPage(current.library, activeSession, browser.query, refresh = true)
             is Screen.Show -> visibleContentRefresh += 1
             is Screen.Detail -> scope.launch {
                 runCatching { Api(activeSession).item(current.item.id) }
-                    .onSuccess { refreshed -> screen = current.copy(item = refreshed) }
+                    .onSuccess { refreshed -> if (screen == current) screen = current.copy(item = refreshed) }
             }
             else -> Unit
         }
@@ -778,26 +657,49 @@ fun PopcornApp() {
         }
     }
 
-    LaunchedEffect(session) {
+    val eventCursor = remember { mutableStateOf("") }
+    var catalogRevision by remember { mutableStateOf(0L) }
+    var appliedRevision by remember { mutableStateOf(0L) }
+    var requestsRevision by remember { mutableStateOf(0L) }
+    LaunchedEffect(session, appVisible) {
         val active = session ?: return@LaunchedEffect
+        if (!appVisible) return@LaunchedEffect
         val api = Api(active)
-        lastScanSignature = runCatching { scanSignature(api.scanStatus()) }.getOrDefault("")
+        var retryMs = 2_000L
         while (true) {
-            delay(15_000)
-            if (!appVisible) continue
-            val statuses = runCatching { api.scanStatus() }.getOrNull() ?: continue
-            if (statuses.any { it.status == "running" }) continue
-            val signature = scanSignature(statuses)
-            if (signature.isBlank()) continue
-            if (lastScanSignature.isBlank()) {
-                lastScanSignature = signature
-                continue
+            try {
+                libraryEvents(active, eventCursor.value).collect { event ->
+                    eventCursor.value = event.id
+                    retryMs = 2_000L
+                    val page = screen as? Screen.LibraryPage
+                    if (event.catalogChanged && (page == null || event.libraryId.isEmpty() || page.library.id == event.libraryId)) {
+                        catalogRevision++
+                    }
+                    if (event.topic == "request.fulfilled" || event.topic == "reset") requestsRevision++
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A proxy can block streaming. Fall back to scan snapshots during reconnects.
+                runCatching { api.scanStatus() }.onSuccess { statuses ->
+                    if (statuses.none { it.status == "running" }) {
+                        val signature = scanSignature(statuses)
+                        if (signature != lastScanSignature) catalogRevision++
+                        lastScanSignature = signature
+                    }
+                }
             }
-            if (signature != lastScanSignature) {
-                lastScanSignature = signature
-                refreshVisibleContent(active)
-            }
+            delay(retryMs)
+            retryMs = (retryMs * 2).coerceAtMost(30_000L)
         }
+    }
+    LaunchedEffect(catalogRevision, appVisible) {
+        val active = session ?: return@LaunchedEffect
+        if (!appVisible || catalogRevision == appliedRevision) return@LaunchedEffect
+        // A scan emits many changes. Refresh after the burst settles.
+        delay(2_500)
+        appliedRevision = catalogRevision
+        refreshVisibleContent(active)
     }
 
     DisposableEffect(session) {
@@ -820,7 +722,7 @@ fun PopcornApp() {
                     if (now - lastResumeRefreshAt >= 5 * 60_000L) {
                         lastResumeRefreshAt = now
                         when (screen) {
-                            Screen.Home -> if (libraries.isNotEmpty()) loadHome(activeSession, libraries)
+                            Screen.Home -> if (libraries.isNotEmpty()) loadHome(activeSession)
                             is Screen.Show -> visibleContentRefresh += 1
                             else -> Unit
                         }
@@ -832,11 +734,12 @@ fun PopcornApp() {
         }
     }
 
-    LaunchedEffect(session) {
+    LaunchedEffect(session, appVisible) {
         val active = session ?: return@LaunchedEffect
+        if (!appVisible) return@LaunchedEffect
         delay(8000)
         while (true) {
-            if (appVisible) updateAvailable = runCatching { Api(active).tvUpdate(appVersionCode(context)).available }.getOrDefault(false)
+            updateAvailable = runCatching { Api(active).tvUpdate(appVersionCode(context)).available }.getOrDefault(false)
             delay(5 * 60 * 1000)
         }
     }
@@ -848,10 +751,10 @@ fun PopcornApp() {
         if (screen !is Screen.Home || !homeStale) return@LaunchedEffect
         val active = session ?: return@LaunchedEffect
         homeStale = false
-        loadHome(active, libraries)
+        loadHome(active)
     }
 
-    LaunchedEffect(session, startupAttempt) {
+    LaunchedEffect(startupAttempt) {
         val active = session ?: return@LaunchedEffect
         loading = true
         val cachedLibraries = withContext(Dispatchers.IO) { AppCache.readLibraries(context, active) }
@@ -876,9 +779,7 @@ fun PopcornApp() {
             }
             val failure = result.exceptionOrNull()
             if (failure is HttpException && failure.code == 401) {
-                error = "Session expired, please sign in again"
-                screen = Screen.Login
-                loading = false
+                account.logout("Session expired, please sign in again")
                 break
             }
             error = "Server unavailable, retrying…"
@@ -901,7 +802,7 @@ fun PopcornApp() {
         }
         when (section.more) {
             "recent/tv" -> libraries.firstOrNull { it.type == "tv" }?.let { library ->
-                loadLibraryPage(library, active, page = 0, genre = "", sort = "mtime", minRating = 0.0, seenStatus = "", decades = "", resetFiltersOnLibraryChange = false)
+                loadLibraryPage(library, active, LibraryQuery(library, sort = "mtime"))
             }
             "watchlist" -> {
                 refreshWatchlist(active)
@@ -947,7 +848,7 @@ fun PopcornApp() {
         screen = Screen.Home
         scope.launch {
             runCatching { Api(activeSession).saveHomeLayout(draft) }
-                .onSuccess { loadHome(activeSession, libraries) }
+                .onSuccess { loadHome(activeSession) }
                 .onFailure { error = it.message ?: "Could not save the layout" }
         }
     }
@@ -962,28 +863,7 @@ fun PopcornApp() {
 
     fun returnFromDetail(s: Screen.Detail) {
         lastDetail = null
-        screen = if (s.fromDetail != null) {
-            // Opened from another title's "More like this" row.
-            s.fromDetail
-        } else if (s.fromShelf != null) {
-            s.fromShelf
-        } else if (s.fromActor != null) {
-            Screen.Actor(s.fromActor)
-        } else if (s.fromSearch && s.fromShow == null) {
-            Screen.Search
-        } else if (s.fromShow != null) {
-            Screen.Show(s.fromShow, fromHome = s.fromHome, fromSearch = s.fromSearch, fromWatchlist = s.fromWatchlist, fromActor = s.fromActor)
-        } else if (s.fromWatchlist) {
-            Screen.Watchlist
-        } else if (s.fromHistory) {
-            Screen.History
-        } else if (s.fromHome) {
-            Screen.Home
-        } else if (activeLibrary != null) {
-            Screen.LibraryPage(activeLibrary!!)
-        } else {
-            Screen.Home
-        }
+        screen = s.returnTo
     }
 
     fun openExternalTrailer(item: PopItem) {
@@ -1082,10 +962,10 @@ fun PopcornApp() {
             screen !is Screen.Search,
     ) {
         when (val s = screen) {
-            is Screen.Show -> screen = if (s.fromActor != null) Screen.Actor(s.fromActor) else if (s.fromSearch) Screen.Search else if (s.fromWatchlist) Screen.Watchlist else if (s.fromHome) Screen.Home else if (activeLibrary?.type == "tv") Screen.LibraryPage(activeLibrary!!) else Screen.Home
+            is Screen.Show -> screen = s.returnTo
             is Screen.Detail -> returnFromDetail(s)
             is Screen.ItemShelf -> screen = s.returnTo ?: Screen.Home
-            is Screen.Actor -> screen = backFromActor(s.actor)
+            is Screen.Actor -> screen = s.returnTo
             is Screen.Player -> returnFromPlayer()
             is Screen.SidecarPlayer -> screen = s.returnScreen
             else -> screen = Screen.Home
@@ -1114,8 +994,7 @@ fun PopcornApp() {
                     loading = true
                     runCatching { Api(Session(server.trimEnd('/'), "")).login(username, password) }
                         .onSuccess {
-                            prefs.edit().putString("server", it.server).putString("token", it.token).putString("username", it.username).putString("displayName", it.displayName).putBoolean("isAdmin", it.isAdmin).putLong("userId", it.userId).putString("avatar", it.avatar).apply()
-                            session = it
+                            account.save(it)
                             screen = Screen.Loading
                         }
                         .onFailure { error = it.message ?: "Login failed" }
@@ -1123,8 +1002,7 @@ fun PopcornApp() {
                 }
             },
             onQrLogin = {
-                prefs.edit().putString("server", it.server).putString("token", it.token).putString("username", it.username).putString("displayName", it.displayName).putBoolean("isAdmin", it.isAdmin).putLong("userId", it.userId).putString("avatar", it.avatar).apply()
-                session = it
+                account.save(it)
                 screen = Screen.Loading
             },
         )
@@ -1140,13 +1018,14 @@ fun PopcornApp() {
             error = error,
             loading = loading,
             showUpdate = updateAvailable,
-            onHome = { session?.let { loadHome(it, libraries) } },
-            onLibrary = { lib -> session?.let { loadLibraryPage(lib, it, 0, "") } },
+            onHome = { session?.let { loadHome(it) } },
+            onLibrary = { lib -> session?.let { loadLibraryPage(lib, it) } },
             onWatchlist = {
                 session?.let { refreshWatchlist(it) }
                 screen = Screen.Watchlist
             },
             onHistory = { screen = Screen.History },
+            onDiscover = { screen = Screen.Discover },
             onSearch = ::openSearch,
             onUpdates = { updateDialogOpen = true },
             onScan = ::scanLibraries,
@@ -1182,14 +1061,14 @@ fun PopcornApp() {
                         screen = Screen.Player(episode, audioIndex = null, subtitleIndex = null, startPositionMs = startPosition)
                     } else {
                         showFocusSeason = null
-                        screen = Screen.Show(show, fromHome = true)
+                        screen = Screen.Show(show, current)
                     }
                 }
             },
-            onItem = { screen = Screen.Detail(it, null, fromHome = true) },
+            onItem = { screen = Screen.Detail(it, current) },
             onShow = {
                 showFocusSeason = null
-                screen = Screen.Show(it, fromHome = true)
+                screen = Screen.Show(it, current)
             },
             onItemMenu = { item, requester -> openItemWatchMenu(item, requester) },
             onShowMenu = { show, requester -> openShowWatchMenu(show, requester) },
@@ -1234,91 +1113,105 @@ fun PopcornApp() {
             watchlistShows = watchlistShows,
             error = error,
             showUpdate = updateAvailable,
-            onHome = { session?.let { loadHome(it, libraries) } },
-            onLibrary = { lib -> session?.let { loadLibraryPage(lib, it, 0, "") } },
+            onHome = { session?.let { loadHome(it) } },
+            onLibrary = { lib -> session?.let { loadLibraryPage(lib, it) } },
             onWatchlist = {
                 session?.let { refreshWatchlist(it) }
                 screen = Screen.Watchlist
             },
             onHistory = { screen = Screen.History },
+            onDiscover = { screen = Screen.Discover },
             onSearch = ::openSearch,
             onUpdates = { updateDialogOpen = true },
             onScan = ::scanLibraries,
             onLogout = ::logout,
-            onItem = { screen = Screen.Detail(it, null, fromWatchlist = true) },
+            onItem = { screen = Screen.Detail(it, current) },
             onShow = {
                 showFocusSeason = null
-                screen = Screen.Show(it, fromWatchlist = true)
+                screen = Screen.Show(it, current)
             },
             onItemMenu = { item, requester -> openItemWatchMenu(item, requester) },
             onShowMenu = { show, requester -> openShowWatchMenu(show, requester) },
         )
-        Screen.History -> HistoryView(
+        Screen.Discover -> AppChrome(
+            selected = "discover",
             session = session,
             libraries = libraries,
             showUpdate = updateAvailable,
-            onHome = { session?.let { loadHome(it, libraries) } },
-            onLibrary = { library -> session?.let { loadLibraryPage(library, it, 0, "") } },
+            onHome = { session?.let { loadHome(it) } },
+            onLibrary = { library -> session?.let { loadLibraryPage(library, it) } },
             onWatchlist = {
                 session?.let { refreshWatchlist(it) }
                 screen = Screen.Watchlist
             },
             onHistory = { screen = Screen.History },
+            onDiscover = { screen = Screen.Discover },
             onSearch = ::openSearch,
             onUpdates = { updateDialogOpen = true },
             onScan = ::scanLibraries,
             onLogout = ::logout,
-            onItem = { screen = Screen.Detail(it, null, fromHistory = true) },
+        ) {
+            session?.let { active ->
+                DiscoverView(active, discover, appVisible, requestsRevision, onOpenShow = {
+                    showFocusSeason = null
+                    screen = Screen.Show(it, Screen.Discover)
+                }) { item ->
+                    screen = Screen.Detail(item, Screen.Discover)
+                }
+            }
+        }
+        Screen.History -> HistoryView(
+            session = session,
+            libraries = libraries,
+            showUpdate = updateAvailable,
+            onHome = { session?.let { loadHome(it) } },
+            onLibrary = { library -> session?.let { loadLibraryPage(library, it) } },
+            onWatchlist = {
+                session?.let { refreshWatchlist(it) }
+                screen = Screen.Watchlist
+            },
+            onHistory = { screen = Screen.History },
+            onDiscover = { screen = Screen.Discover },
+            onSearch = ::openSearch,
+            onUpdates = { updateDialogOpen = true },
+            onScan = ::scanLibraries,
+            onLogout = ::logout,
+            onItem = { screen = Screen.Detail(it, current) },
         )
         is Screen.LibraryPage -> LibraryPageView(
             session = session,
             libraries = libraries,
             activeLibrary = current.library,
-            items = items,
-            shows = shows,
+            browser = browser,
             completedItems = completedItems,
             completedShows = completedShows,
             watchlistItems = watchlistItems,
             watchlistShows = watchlistShows,
-            error = error,
-            loading = loading,
-            pageIndex = pageIndex,
-            pageHasNext = pageHasNext,
-            selectedGenre = selectedGenre,
-            selectedDecades = selectedDecades,
-            selectedSort = selectedSort,
-            selectedMinRating = selectedMinRating,
-            selectedSeenStatus = selectedSeenStatus,
-            genres = libraryGenres,
-            decades = libraryDecades,
             initialFocusKey = libraryFocusKey,
             showUpdate = updateAvailable,
-            onHome = { session?.let { loadHome(it, libraries) } },
-            onLibrary = { lib -> session?.let { loadLibraryPage(lib, it, 0, "") } },
+            onHome = { session?.let { loadHome(it) } },
+            onLibrary = { lib -> session?.let { loadLibraryPage(lib, it) } },
             onWatchlist = {
                 session?.let { refreshWatchlist(it) }
                 screen = Screen.Watchlist
             },
             onHistory = { screen = Screen.History },
+            onDiscover = { screen = Screen.Discover },
             onSearch = ::openSearch,
             onUpdates = { updateDialogOpen = true },
             onScan = ::scanLibraries,
             onLogout = ::logout,
-            onPreviousPage = { session?.let { loadLibraryPage(current.library, it, pageIndex - 1) } },
-            onNextPage = { session?.let { loadLibraryPage(current.library, it, pageIndex + 1) } },
-            onFilters = { sort, seenStatus, minRating, genre, decades ->
-                session?.let { loadLibraryPage(current.library, it, 0, genre, sort, minRating, seenStatus, decades = decades) }
+            onFilters = { sort, seen, rating, genre, decades ->
+                session?.let { loadLibraryPage(current.library, it, LibraryQuery(current.library, genre, sort, rating, seen, decades)) }
             },
-            alphabet = libraryAlphabet,
-            onAlphabet = { entry -> session?.let { loadLibraryPage(current.library, it, entry.offset, selectedGenre, "", selectedMinRating, selectedSeenStatus) } },
             onItem = {
                 libraryFocusKey = it.id
-                screen = Screen.Detail(it, null)
+                screen = Screen.Detail(it, current)
             },
             onShow = {
                 libraryFocusKey = showFocusKey(it)
                 showFocusSeason = null
-                screen = Screen.Show(it)
+                screen = Screen.Show(it, current)
             },
             onItemMenu = { item, requester -> openItemWatchMenu(item, requester) },
             onShowMenu = { show, requester -> openShowWatchMenu(show, requester) },
@@ -1332,10 +1225,10 @@ fun PopcornApp() {
             watchlistShows = watchlistShows,
             onQueryChange = { searchQuery = it },
             onBack = ::closeSearch,
-            onItem = { screen = Screen.Detail(it, null, fromSearch = true) },
+            onItem = { screen = Screen.Detail(it, current) },
             onShow = {
                 showFocusSeason = null
-                screen = Screen.Show(it, fromSearch = true)
+                screen = Screen.Show(it, current)
             },
             onItemMenu = { item, requester -> openItemWatchMenu(item, requester) },
             onShowMenu = { show, requester -> openShowWatchMenu(show, requester) },
@@ -1349,7 +1242,7 @@ fun PopcornApp() {
             onBack = { screen = current.returnTo ?: Screen.Home },
             // Back from the detail belongs to the shelf that opened it, not to
             // wherever the shelf itself was opened from.
-            onItem = { screen = Screen.Detail(it, null, fromShelf = current) },
+            onItem = { screen = Screen.Detail(it, current) },
             onItemMenu = { item, requester -> openItemWatchMenu(item, requester) },
         )
         is Screen.Show -> ShowView(
@@ -1369,9 +1262,10 @@ fun PopcornApp() {
             recommendationExcluded = recommendationExclusionKeys.contains("show:${current.show.libraryId.trim().lowercase()}:${current.show.title.trim().lowercase()}"),
             refreshToken = visibleContentRefresh,
             onHome = { screen = Screen.Home },
-            onLibrary = { library -> session?.let { loadLibraryPage(library, it, 0, "") } },
+            onLibrary = { library -> session?.let { loadLibraryPage(library, it) } },
             onWatchlist = { screen = Screen.Watchlist },
             onHistory = { screen = Screen.History },
+            onDiscover = { screen = Screen.Discover },
             onSearch = ::openSearch,
             onUpdates = { updateDialogOpen = true },
             onScan = ::scanLibraries,
@@ -1395,7 +1289,7 @@ fun PopcornApp() {
             onEpisode = { item ->
                 lastDetail = null
                 seasonFocusEpisode = item.id
-                screen = Screen.Detail(item, current.show, fromHome = current.fromHome, fromSearch = current.fromSearch, fromWatchlist = current.fromWatchlist, fromActor = current.fromActor)
+                screen = Screen.Detail(item, current)
             },
             onEpisodeMenu = { episode, requester -> openItemWatchMenu(episode, requester) },
         )
@@ -1428,7 +1322,8 @@ fun PopcornApp() {
             userRating = userItemRatings[current.item.id] ?: 0,
             onRate = { value -> session?.let { setItemRating(it, current.item, value) } },
             onHome = { screen = Screen.Home },
-            onLibrary = { library -> session?.let { loadLibraryPage(library, it, 0, "") } },
+            onLibrary = { library -> session?.let { loadLibraryPage(library, it) } },
+            onDiscover = { screen = Screen.Discover },
             onSearch = ::openSearch,
             onWatchlist = { screen = Screen.Watchlist },
             onHistory = { screen = Screen.History },
@@ -1436,13 +1331,12 @@ fun PopcornApp() {
             onScan = ::scanLibraries,
             onLogout = ::logout,
             onActor = { actor ->
-                actorReturnStack = actorReturnStack + (actor to current)
-                screen = Screen.Actor(actor)
+                screen = Screen.Actor(actor, current)
             },
             onMoreLikeThis = { items ->
                 screen = Screen.ItemShelf("More like this", items, returnTo = current)
             },
-            onSimilarItem = { similarItem -> screen = Screen.Detail(similarItem, null, fromDetail = current) },
+            onSimilarItem = { similarItem -> screen = Screen.Detail(similarItem, current) },
             completedItems = completedItems,
             watchlistItems = watchlistItems,
         )
@@ -1453,11 +1347,11 @@ fun PopcornApp() {
             completedShows = completedShows,
             watchlistItems = watchlistItems,
             watchlistShows = watchlistShows,
-            onBack = { screen = backFromActor(current.actor) },
-            onItem = { screen = Screen.Detail(it, null, fromActor = current.actor) },
+            onBack = { screen = current.returnTo },
+            onItem = { screen = Screen.Detail(it, current) },
             onShow = {
                 showFocusSeason = null
-                screen = Screen.Show(it, fromActor = current.actor)
+                screen = Screen.Show(it, current)
             },
             onItemMenu = { item, requester -> openItemWatchMenu(item, requester) },
             onShowMenu = { show, requester -> openShowWatchMenu(show, requester) },
