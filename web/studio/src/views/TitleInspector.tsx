@@ -25,7 +25,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { api, ApiError, itemImageUrl, q, tmdbPosterUrl } from "../lib/api";
+import { api, ApiError, studioArtworkUrl, q, tmdbPosterUrl } from "../lib/api";
 import { countMissing, cx, formatBytes, formatMissingSummary, resolutionTag } from "../lib/format";
 import type { Candidate, StudioNFO, StudioRescrapePreviewResult, StudioTitleDetail } from "../lib/types";
 import { AssetChip, Button } from "../components/ui";
@@ -515,13 +515,13 @@ export function TitleInspector({
   const seasons = detail.seasons || [];
   const missingCount = countMissing(detail.missing);
   const posterSrc = detail.assets.poster?.present
-    ? itemImageUrl(t.itemId, "poster", detail.assets.poster.mtime)
+    ? studioArtworkUrl(t.id, "poster", detail.assets.poster.mtime)
     : "";
   const backdropSrc = detail.assets.fanart?.present
-    ? itemImageUrl(t.itemId, "backdrop", detail.assets.fanart.mtime)
+    ? studioArtworkUrl(t.id, "fanart", detail.assets.fanart.mtime)
     : "";
   const logoSrc = detail.assets.logo?.present
-    ? itemImageUrl(t.itemId, "clearlogo", detail.assets.logo.mtime)
+    ? studioArtworkUrl(t.id, "logo", detail.assets.logo.mtime)
     : "";
   const tmdbLink = t.tmdbId ? `https://www.themoviedb.org/${t.kind === "tv" ? "tv" : "movie"}/${t.tmdbId}` : "";
   const imdbLink = t.imdbId ? `https://www.imdb.com/title/${t.imdbId}/` : "";
@@ -641,7 +641,7 @@ export function TitleInspector({
           <button
             type="button"
             onClick={() => openArt("poster")}
-            title="Click to change poster"
+            title={posterSrc ? "Change poster" : "Add poster"}
             className="group relative h-[96px] w-[64px] shrink-0 overflow-hidden rounded-md border border-line-strong bg-surface flex items-center justify-center cursor-pointer"
           >
             {posterSrc ? (
@@ -652,7 +652,7 @@ export function TitleInspector({
               <Film className="h-5 w-5 text-ink-3" />
             )}
             <span className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity text-[11.5px] font-medium text-white">
-              Swap
+              {posterSrc ? "Swap" : "Add"}
             </span>
           </button>
 

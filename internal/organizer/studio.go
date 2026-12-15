@@ -1911,28 +1911,8 @@ func (s *Service) StudioArtworkOptions(ctx context.Context, id, kind string, sea
 	res := StudioArtworkResponse{Kind: kind, Season: season, Candidates: []StudioArtworkCandidate{}}
 
 	switch kind {
-	case "poster":
-		if t.Kind == "movie" && t.flat {
-			st := stem(t.item.Path)
-			res.Current = statImageBase(t.dir, st+"-poster", st)
-		} else if t.Kind == "movie" {
-			st := stem(t.item.Path)
-			res.Current = statImageBase(t.dir, "poster", "folder", "cover", st+"-poster", st)
-		} else {
-			res.Current = statImageBase(t.dir, "poster", "folder", "cover")
-		}
-	case "fanart":
-		if t.Kind == "movie" && t.flat {
-			res.Current = statImageBase(t.dir, stem(t.item.Path)+"-fanart")
-		} else if t.Kind == "movie" {
-			res.Current = statImageBase(t.dir, "fanart", "backdrop", stem(t.item.Path)+"-fanart")
-		} else {
-			res.Current = statImageBase(t.dir, "fanart", "backdrop")
-		}
-	case "logo":
-		res.Current = statImageBase(t.dir, "clearlogo", "clearlogoart", "logo", "clearart")
-	case "season":
-		res.Current = seasonPosterStatus(t.dir, t.seasonOf[season], season)
+	case "poster", "fanart", "logo", "season":
+		res.Current = currentArtwork(t, kind, season)
 	default:
 		return res, fmt.Errorf("unknown artwork kind %q", kind)
 	}
@@ -2174,14 +2154,18 @@ func (s *Service) StudioApplyArtwork(ctx context.Context, id, kind string, seaso
 	if err != nil {
 		return StudioAssetStatus{}, err
 	}
-	ext := ".jpg"
-	if strings.HasPrefix(string(data), "\x89PNG") {
-		ext = ".png"
+	ext, ok := sniffImageExt(data)
+	if !ok {
+		ext = ".jpg"
 	}
+	return s.saveStudioArtwork(ctx, t, kind, season, data, ext)
+}
 
+func (s *Service) saveStudioArtwork(ctx context.Context, t *upkeepTitle, kind string, season int, data []byte, ext string) (StudioAssetStatus, error) {
+	kind = strings.ToLower(strings.TrimSpace(kind))
 	var targetDir, baseName string
 	var replaceBases []string
-	switch strings.ToLower(strings.TrimSpace(kind)) {
+	switch kind {
 	case "poster":
 		targetDir = t.dir
 		if t.Kind == "movie" && t.flat {
@@ -2244,21 +2228,21 @@ func (s *Service) StudioApplyArtwork(ctx context.Context, id, kind string, seaso
 		}
 	}
 
-	_, _ = s.db.ExecContext(ctx, `DELETE FROM studio_metadata WHERE title_id=? AND state='synced'`, id)
-	s.clearUnavailable(ctx, t.ID, kind)
+	st := StudioAssetStatus{Present: true, File: filepath.Base(targetPath), Size: int64(len(data)), MTime: time.Now().Unix()}
+	if info, err := os.Stat(targetPath); err == nil {
+		st.MTime = info.ModTime().Unix()
+	}
+	if err := s.recordArtwork(ctx, t, kind, season, st, targetDir, replaceBases); err != nil {
+		return st, fmt.Errorf("file saved, could not update artwork inventory: %w", err)
+	}
+	if kind == "season" {
+		s.clearUnavailable(ctx, t.ID, "seasons")
+	} else {
+		s.clearUnavailable(ctx, t.ID, kind)
+	}
 	s.rescan(map[string]map[string]bool{t.lib.ID: {t.dir: true}})
 	s.refreshSingleUpkeepTitle(ctx, t.ID)
-
-	st, err := os.Stat(targetPath)
-	if err != nil {
-		return StudioAssetStatus{Present: true, File: filepath.Base(targetPath)}, nil
-	}
-	return StudioAssetStatus{
-		Present: true,
-		File:    filepath.Base(targetPath),
-		Size:    st.Size(),
-		MTime:   st.ModTime().Unix(),
-	}, nil
+	return st, nil
 }
 
 // ensure json import stays used when needed

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Check, Image as ImageIcon, Loader2, RefreshCw, Sparkles } from "lucide-react";
-import { api, itemImageUrl, q } from "../lib/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, Image as ImageIcon, Loader2, RefreshCw, Sparkles, Upload } from "lucide-react";
+import { api, studioArtworkUrl, q } from "../lib/api";
 import { cx, formatBytes } from "../lib/format";
 import type { StudioArtworkCandidate, StudioArtworkResponse, StudioTitleDetail } from "../lib/types";
 import { Button, Pill } from "../components/ui";
@@ -47,7 +47,31 @@ export function ArtworkPicker({
     }
   }, [kind, seasons, season]);
 
+  const input = useRef<HTMLInputElement>(null);
+  const request = useRef(0);
+  const [upload, setUpload] = useState<File>();
+  const [preview, setPreview] = useState("");
+  const slot = kind === "season" ? (season ? `season ${season} poster` : "specials poster") :
+    kind === "fanart" ? "backdrop" : kind === "logo" ? "clearlogo" : "poster";
+
+  useEffect(() => {
+    if (!upload) { setPreview(""); return; }
+    const url = URL.createObjectURL(upload);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [upload]);
+
+  const choose = (file?: File) => {
+    if (!file || applying) return;
+    if (file.size > 16 * 1024 * 1024 || !/^(image\/(jpeg|png|webp))$/.test(file.type)) {
+      toast("Choose a JPEG, PNG or WebP image up to 16 MiB.", "error");
+      return;
+    }
+    setUpload(file);
+  };
+
   const load = async () => {
+    const current = ++request.current;
     setLoading(true);
     try {
       const res = await api<StudioArtworkResponse>(
@@ -57,33 +81,40 @@ export function ArtworkPicker({
           season: kind === "season" ? season : undefined,
         }),
       );
-      setData(res);
+      if (request.current === current) setData(res);
     } catch (e) {
+      if (request.current !== current) return;
       toast(`Could not load artwork: ${(e as Error).message}`, "error");
       setData(null);
     } finally {
-      setLoading(false);
+      if (request.current === current) setLoading(false);
     }
   };
 
   useEffect(() => {
+    setUpload(undefined);
+    setData(null);
+    setSource("all");
+    setLang("all");
     void load();
+    return () => { request.current++; };
   }, [detail.title.id, kind, kind === "season" ? season : 0]);
 
-  const apply = async (cand: StudioArtworkCandidate) => {
-    setApplying(cand.id);
+  const apply = async (cand?: StudioArtworkCandidate) => {
+    if (!cand && !upload) return;
+    const target = { id: detail.title.id, kind, season: kind === "season" ? season : 0 };
+    const current = request.current;
+    setApplying(cand?.id ?? "upload");
     try {
-      await api("/api/studio/title/artwork", {
-        method: "POST",
-        body: {
-          id: detail.title.id,
-          kind,
-          season: kind === "season" ? season : 0,
-          url: cand.fullUrl,
-        },
-      });
+      if (cand) {
+        await api("/api/studio/title/artwork", { method: "POST", body: { ...target, url: cand.fullUrl } });
+      } else {
+        await api(q("/api/studio/title/artwork", target), { method: "PUT", body: upload });
+      }
+      if (current !== request.current) return;
+      setUpload(undefined);
       setCacheV(Date.now());
-      toast(`Saved new ${kind === "season" ? `Season ${season} poster` : kind}`, "ok");
+      toast(`Saved new ${slot}`, "ok");
       onApplied();
       await load();
     } catch (e) {
@@ -115,11 +146,9 @@ export function ArtworkPicker({
   const currentImgUrl = useMemo(() => {
     if (!data?.current.present) return "";
     const v = data.current.mtime || cacheV;
-    if (kind === "poster") return itemImageUrl(detail.title.itemId, "poster", v);
-    if (kind === "fanart") return itemImageUrl(detail.title.itemId, "backdrop", v);
-    if (kind === "logo") return itemImageUrl(detail.title.itemId, "clearlogo", v);
+    if (kind !== "season") return studioArtworkUrl(detail.title.id, kind, v);
     return q("/api/studio/title/season-poster", { id: detail.title.id, season, v });
-  }, [data, kind, season, detail.title.itemId, detail.title.id, cacheV]);
+  }, [data, kind, season, detail.title.id, cacheV]);
 
   const aspectClass =
     kind === "poster" || kind === "season"
@@ -135,44 +164,50 @@ export function ArtworkPicker({
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Slot switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1">
-          <Pill active={kind === "poster"} onClick={() => setKind("poster")}>
-            Poster
-          </Pill>
-          <Pill active={kind === "fanart"} onClick={() => setKind("fanart")}>
-            Backdrop
-          </Pill>
-          {!detail.title.flat && (
-            <Pill active={kind === "logo"} onClick={() => setKind("logo")}>
-              Clearlogo
+      <fieldset disabled={Boolean(applying)} className="min-w-0 flex flex-col gap-3">
+        {/* Slot switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1">
+            <Pill active={kind === "poster"} onClick={() => setKind("poster")}>
+              Poster
             </Pill>
-          )}
-          {isShow && seasons.length > 0 && (
-            <Pill active={kind === "season"} onClick={() => setKind("season")}>
-              Season poster
+            <Pill active={kind === "fanart"} onClick={() => setKind("fanart")}>
+              Backdrop
             </Pill>
-          )}
+            {!detail.title.flat && (
+              <Pill active={kind === "logo"} onClick={() => setKind("logo")}>
+                Clearlogo
+              </Pill>
+            )}
+            {isShow && seasons.length > 0 && (
+              <Pill active={kind === "season"} onClick={() => setKind("season")}>
+                Season poster
+              </Pill>
+            )}
+          </div>
+          <Button size="xs" variant="ghost" onClick={load} loading={loading}>
+            <RefreshCw className="h-3 w-3" />
+            Reload
+          </Button>
         </div>
-        <Button size="xs" variant="ghost" onClick={load} loading={loading}>
-          <RefreshCw className="h-3 w-3" />
-          Reload
-        </Button>
-      </div>
 
-      {kind === "season" && seasons.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1">
-          {seasons.map((s) => (
-            <Pill key={s.number} active={season === s.number} onClick={() => setSeason(s.number)}>
-              {s.number === 0 ? "Specials" : `Season ${s.number}`}
-            </Pill>
-          ))}
-        </div>
-      )}
+        {kind === "season" && seasons.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            {seasons.map((s) => (
+              <Pill key={s.number} active={season === s.number} onClick={() => setSeason(s.number)}>
+                {s.number === 0 ? "Specials" : `Season ${s.number}`}
+              </Pill>
+            ))}
+          </div>
+        )}
 
-      {/* Current on-disk artwork */}
-      <div className="flex items-center gap-3 rounded-lg border border-line bg-surface p-2.5">
+      </fieldset>
+      <input hidden ref={input} type="file" accept="image/jpeg,image/png,image/webp"
+        aria-label={`Choose ${slot} image`}
+        onChange={e => { choose(e.target.files?.[0]); e.target.value = ""; }} />
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-surface p-2.5"
+        onDragOver={e => e.preventDefault()}
+        onDrop={e => { e.preventDefault(); choose(e.dataTransfer.files[0]); }}>
         <div
           className={cx(
             "shrink-0 overflow-hidden rounded border border-line bg-panel flex items-center justify-center",
@@ -180,61 +215,73 @@ export function ArtworkPicker({
             kind === "logo" && "checkerboard p-2",
           )}
         >
-          {currentImgUrl ? (
+          {preview || currentImgUrl ? (
             <img
-              src={currentImgUrl}
-              alt=""
-              className={cx("w-full h-full", kind === "logo" ? "object-contain" : "object-cover")}
+              src={preview || currentImgUrl}
+              alt={preview ? `Preview of ${slot}` : ""}
+              onError={() => {
+                if (preview) { setUpload(undefined); toast("Could not read this image.", "error"); }
+              }}
+              className={cx("w-full h-full", preview || kind === "logo" ? "object-contain" : "object-cover")}
             />
           ) : (
             <ImageIcon className="h-4 w-4 text-ink-3" />
           )}
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="text-[12.5px] font-semibold text-ink">
-            {data?.current.present ? `Current: ${data.current.file}` : `No local ${kind} yet`}
+        <div className="min-w-0 flex-1 basis-36">
+          <div className="truncate text-[12.5px] font-semibold text-ink">
+            {upload ? upload.name : data?.current.present ? data.current.file : loading ? `Checking ${slot}…` : `No local ${slot} yet`}
           </div>
           <div className="text-[12.5px] text-ink-3">
-            {data?.current.present
-              ? `${formatBytes(data.current.size)} · Click any image below to replace it immediately.`
-              : "Pick any option below to save it into the title folder."}
+            {upload ? `${formatBytes(upload.size)} · Save to the title folder` : "Drop an image here or upload a JPEG, PNG or WebP up to 16 MiB."}
           </div>
         </div>
-      </div>
-
-      {/* Language & Source filters */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Pill active={lang === "all"} count={data?.candidates?.length || 0} onClick={() => setLang("all")}>
-          All languages
-        </Pill>
-        {(langs.get("en") || 0) > 0 && (
-          <Pill active={lang === "en"} count={langs.get("en")} onClick={() => setLang("en")}>
-            EN
-          </Pill>
-        )}
-        {(langs.get("de") || 0) > 0 && (
-          <Pill active={lang === "de"} count={langs.get("de")} onClick={() => setLang("de")}>
-            DE
-          </Pill>
-        )}
-        {(langs.get("none") || 0) > 0 && (
-          <Pill active={lang === "none"} count={langs.get("none")} onClick={() => setLang("none")}>
-            Textless
-          </Pill>
-        )}
-        <div className="ml-auto flex items-center gap-1">
-          <Pill active={source === "all"} onClick={() => setSource("all")}>
-            All
-          </Pill>
-          <Pill active={source === "tmdb"} onClick={() => setSource("tmdb")}>
-            TMDb
-          </Pill>
-          <Pill active={source === "fanart"} onClick={() => setSource("fanart")}>
-            Fanart.tv
-          </Pill>
+        <div className="flex flex-wrap gap-2">
+          {upload ? <>
+            <Button size="xs" disabled={Boolean(applying)} onClick={() => setUpload(undefined)}>Cancel</Button>
+            <Button size="xs" variant="primary" loading={applying === "upload"} onClick={() => void apply()}>
+              {data?.current.present ? "Replace" : "Save"} {slot}
+            </Button>
+          </> : <Button size="xs" variant="primary" disabled={Boolean(applying)} onClick={() => input.current?.click()}>
+            <Upload className="h-3.5 w-3.5" /> Upload image
+          </Button>}
         </div>
       </div>
 
+      {!!data?.candidates?.length && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Pill active={lang === "all"} count={data?.candidates?.length || 0} onClick={() => setLang("all")}>
+            All languages
+          </Pill>
+          {(langs.get("en") || 0) > 0 && (
+            <Pill active={lang === "en"} count={langs.get("en")} onClick={() => setLang("en")}>
+              EN
+            </Pill>
+          )}
+          {(langs.get("de") || 0) > 0 && (
+            <Pill active={lang === "de"} count={langs.get("de")} onClick={() => setLang("de")}>
+              DE
+            </Pill>
+          )}
+          {(langs.get("none") || 0) > 0 && (
+            <Pill active={lang === "none"} count={langs.get("none")} onClick={() => setLang("none")}>
+              Textless
+            </Pill>
+          )}
+          <div className="ml-auto flex items-center gap-1">
+            <Pill active={source === "all"} onClick={() => setSource("all")}>
+              All
+            </Pill>
+            <Pill active={source === "tmdb"} onClick={() => setSource("tmdb")}>
+              TMDb
+            </Pill>
+            <Pill active={source === "fanart"} onClick={() => setSource("fanart")}>
+              Fanart.tv
+            </Pill>
+          </div>
+        </div>
+
+      )}
       {data?.warning && (
         <div className="rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
           {data.warning}
@@ -246,7 +293,7 @@ export function ArtworkPicker({
           <Loader2 className="h-4 w-4 animate-spin text-accent" />
           Loading artwork gallery…
         </div>
-      ) : candidates.length === 0 ? (
+      ) : !data?.candidates?.length ? null : candidates.length === 0 ? (
         <div className="rounded-lg border border-dashed border-line py-10 text-center text-xs text-ink-3">
           No artwork candidates match this filter.
         </div>
@@ -258,7 +305,7 @@ export function ArtworkPicker({
               <button
                 key={c.id}
                 type="button"
-                disabled={Boolean(applying)}
+                disabled={Boolean(applying || upload)}
                 onClick={() => apply(c)}
                 className="group relative flex flex-col overflow-hidden rounded-lg border border-line bg-surface text-left transition-all hover:border-accent/60 hover:bg-surface-2 cursor-pointer disabled:opacity-60"
               >
@@ -276,7 +323,7 @@ export function ArtworkPicker({
                     decoding="async"
                     className={cx(
                       "w-full h-full transition-transform duration-200 group-hover:scale-[1.03]",
-                      kind === "logo" ? "object-contain" : "object-cover",
+                      preview || kind === "logo" ? "object-contain" : "object-cover",
                     )}
                   />
                   <div className="absolute inset-0 flex items-center justify-center bg-black/55 opacity-0 transition-opacity group-hover:opacity-100">

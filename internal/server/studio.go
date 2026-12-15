@@ -653,3 +653,59 @@ func (a *App) studioExportReview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, d)
 }
+
+func (a *App) studioUploadArtwork(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	id, kind := strings.TrimSpace(q.Get("id")), strings.ToLower(strings.TrimSpace(q.Get("kind")))
+	season := 0
+	if kind == "season" {
+		var err error
+		season, err = strconv.Atoi(q.Get("season"))
+		if err != nil || season < 0 {
+			http.Error(w, "invalid season", 400)
+			return
+		}
+	}
+	if id == "" || kind == "" {
+		http.Error(w, "missing title or artwork kind", 400)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, organizer.MaxArtworkBytes))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "image exceeds 16 MiB", 413)
+		} else {
+			http.Error(w, "could not read upload", 400)
+		}
+		return
+	}
+	st, err := a.organizer.StudioUploadArtwork(r.Context(), id, kind, season, data)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			http.Error(w, "title or media unavailable", 404)
+			return
+		}
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	a.invalidateResponseCache()
+	writeJSON(w, 200, st)
+}
+
+func (a *App) studioArtworkImage(w http.ResponseWriter, r *http.Request) {
+	if !a.requireInbox(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	p, err := a.organizer.StudioArtworkPath(r.Context(), q.Get("id"), q.Get("kind"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-cache")
+	http.ServeFile(w, r, p)
+}

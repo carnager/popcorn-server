@@ -108,6 +108,16 @@ of roughly 10,000 events. Treat IDs as opaque positions with gaps. Reload
 your snapshot after a `reset` event. Clients without streaming support can
 still poll scan status.
 
+## Local Studio artwork
+
+With an administrator session, send raw JPEG, PNG or WebP bytes to
+`PUT /api/studio/title/artwork?id=m:7&kind=poster`. Valid kinds are `poster`,
+`fanart` (backdrop), `logo` (clearlogo) and `season` (include `season=1`
+or `season=0` for specials). The limit is 16 MiB, 24 megapixels and 16,384
+pixels per side. The server validates the image, chooses the filename and
+replaces that artwork in the mounted title folder. No provider ID is needed.
+A successful response contains the saved file name, size and modification time.
+
 ## Studio maintenance
 
 These routes require an administrator session. `GET /api/studio/metadata/health`

@@ -35,7 +35,7 @@ export async function api<T = unknown>(
 
   let payload: BodyInit | undefined;
   if (opts.body !== undefined) {
-    if (typeof opts.body === "string" || opts.body instanceof FormData) {
+    if (typeof opts.body === "string" || opts.body instanceof FormData || opts.body instanceof Blob) {
       payload = opts.body;
     } else {
       headers["Content-Type"] = "application/json";
@@ -67,6 +67,10 @@ export function q(path: string, params: Record<string, string | number | undefin
   }
   const s = sp.toString();
   return s ? `${path}?${s}` : path;
+}
+
+export function studioArtworkUrl(id: string, kind: string, v?: number): string {
+  return q("/api/studio/title/artwork/image", { id, kind, v });
 }
 
 export function itemImageUrl(itemId: number, kind: "poster" | "backdrop" | "clearlogo", v?: number): string {
