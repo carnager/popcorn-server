@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+npm --prefix web/caramel ci
+npm --prefix web/caramel run build
+go test ./cmd/popcornd ./internal/caramel/...
+go build -o "$tmp/popcornd" ./cmd/popcornd
+POPCORND="$tmp/popcornd" node web/caramel/combined.mjs
+npm --prefix web/caramel test

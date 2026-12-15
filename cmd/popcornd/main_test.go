@@ -52,7 +52,7 @@ func TestSharedSession(t *testing.T) {
 	defer provider.Close()
 	cfg.TraktClientID = "popcorn-app"
 	cfg.TraktAPIURL = provider.URL
-	app := server.New(server.Options{Caramel: true, Config: cfg, Store: media.NewStore(db), Auth: store, Log: slog.New(slog.DiscardHandler)})
+	app := server.New(server.Options{Config: cfg, Store: media.NewStore(db), Auth: store, Log: slog.New(slog.DiscardHandler)})
 	defer app.Close()
 	api := app.Routes()
 	h, closeMount, err := mount(t.Context(), cfg, store, app, api)
@@ -133,12 +133,36 @@ func TestSharedSession(t *testing.T) {
 	if strings.Contains(native(cookie.Value, 200), `"name"`) {
 		t.Fatal("unlinked profile")
 	}
+	// Both users have the same progress, but only the owner can see this library.
+	if _, err := db.Exec(`
+    INSERT INTO media_shows(library_id,show_title,sort_title,tmdb_id) VALUES('movies','Series','Series','343');
+    INSERT INTO media_items(library_id,path,kind,title,sort_title,show_title,season_number,episode_number,tmdb_id,mtime_unix)
+    VALUES('movies','episode.mkv','episode','Pilot','Pilot','Series',1,2,'999',0),
+          ('movies','started.mkv','movie','Partial','Partial',NULL,NULL,NULL,'93',0);
+    INSERT INTO playback_progress(user_id,item_id,position_ms,completed,updated_at)
+    SELECT u.id,i.id,300,i.title!='Partial','2026-01-03 04:05:06' FROM users u CROSS JOIN media_items i;`); err != nil {
+		t.Fatal(err)
+	}
+	history := func() string { return call("GET", base+"history", "", 200).Body.String() }
+	local := history()
+	if strings.Count(local, `"local":true`) != 2 || !strings.Contains(local, "tv/343/1/2") || !strings.Contains(local, "2026-01-03T04:05:06Z") || strings.Contains(local, "movie/93") || strings.Count(local, "movie/42") != 2 {
+		t.Fatal("incorrect local history", local)
+	}
+	if _, err := db.Exec("DELETE FROM playback_progress WHERE user_id=? AND item_id IN (SELECT id FROM media_items WHERE kind='episode')", admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(history(), "tv/343/1/2") {
+		t.Fatal("unwatched episode remained in history")
+	}
 	link := func(value string) {
 		if err := media.NewStore(db).SaveTraktAccount(t.Context(), media.TraktAccount{UserID: admin.ID, AccessToken: value, RefreshToken: "fixture", ExpiresAt: "2099-01-01T00:00:00Z"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	link("first")
+	if strings.Contains(history(), `"local":true`) {
+		t.Fatal("linked user received local progress")
+	}
 	if !strings.Contains(native(cookie.Value, 200), `"name":"alice"`) {
 		t.Fatal("shared Trakt link missing")
 	}
@@ -173,7 +197,7 @@ func TestSharedSession(t *testing.T) {
 		t.Fatal("restricted library leaked")
 	}
 
-	if strings.Contains(call("GET", base+"history", "", 200).Body.String(), "movie/42") {
+	if strings.Contains(history(), "movie/42") || strings.Contains(history(), "tv/343/1/2") {
 		t.Fatal("history crossed accounts")
 	}
 	r := httptest.NewRequest("GET", base+"history", nil)

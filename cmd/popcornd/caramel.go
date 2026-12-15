@@ -12,17 +12,14 @@ import (
 	"strconv"
 	"strings"
 
-	"caramel"
 	"github.com/pelletier/go-toml/v2"
 	"popcorn/internal/auth"
+	"popcorn/internal/caramel"
 	"popcorn/internal/config"
-	"popcorn/internal/daemon"
 	"popcorn/internal/server"
 )
 
 var caramelConfig = flag.String("caramel-config", "", "optional Caramel TOML with database, provider overrides and profile mappings")
-
-func main() { daemon.Main(mount) }
 
 func mount(ctx context.Context, cfg config.Config, store *auth.Store, app *server.App, api http.Handler) (http.Handler, func(), error) {
 	var settings struct {
@@ -91,7 +88,7 @@ func mount(ctx context.Context, cfg config.Config, store *auth.Store, app *serve
 		if err != nil {
 			return caramel.Identity{}, err
 		}
-		return caramel.Identity{ID: user.ID, CreatedAt: user.CreatedAt, Username: user.Username, Token: token}, nil
+		return caramel.Identity{ID: user.ID, CreatedAt: user.CreatedAt, Username: user.Username, Token: token, LocalHistory: func(ctx context.Context) ([]caramel.Play, error) { return app.CaramelHistory(ctx, user) }}, nil
 	}
 	members, err := store.Users(ctx)
 	if err != nil {

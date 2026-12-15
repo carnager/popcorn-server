@@ -118,6 +118,8 @@ type loginAttempt struct {
 	BlockedUntil time.Time
 }
 
+func (a *App) CaramelEnabled() bool { return a.caramel }
+
 func New(opts Options) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	app := &App{
@@ -149,6 +151,7 @@ func New(opts Options) *App {
 		scopedRunning: map[string]bool{},
 	}
 	app.loadRuntimeSettings(ctx)
+	app.caramel = opts.Caramel || app.CurrentConfig().TMDbReadToken != ""
 	if !media.ScanInProgress() {
 		if n, err := app.store.ResetStaleRunningScans(ctx, "interrupted by server restart"); err != nil {
 			app.log.Warn("reset stale scan state failed", "error", err)

@@ -1,0 +1,163 @@
+{
+  "people": [
+    { "key": "person/1", "name": "Léa Winter" },
+    { "key": "person/2", "name": "Jonas Berg" },
+    { "key": "person/3", "name": "Ada Lin" }
+  ],
+  "titles": [
+    {
+      "key": "tv/1",
+      "name": "Northlight",
+      "year": 2024,
+      "genre": "Mystery",
+      "art": "coast",
+      "director": 1,
+      "actor": 2,
+      "role": "Elias",
+      "minutes": 48,
+      "story": "When the beacon goes dark on a remote island, a search pilot returns home to find the keeper who raised her.",
+      "seasons": [
+        [
+          ["The crossing", "2024-10-01", true, true],
+          ["Glass houses", "2024-10-08", true, false],
+          ["Undertow", "2024-10-15", true, true]
+        ],
+        [
+          ["Afterglow", "2026-12-01", true, true],
+          ["The bell", "2026-12-08", false, true],
+          ["Low water", "2026-12-15", false, false],
+          ["Signal fire", "2026-12-22", false, false]
+        ]
+      ]
+    },
+    {
+      "key": "movie/1",
+      "name": "Red Horizon",
+      "year": 2026,
+      "genre": "Sci-Fi",
+      "art": "red",
+      "director": 1,
+      "actor": 2,
+      "role": "Sol",
+      "minutes": 121,
+      "release": "Digital",
+      "story": "A geologist alone on a desert moon hears her own voice on a distress frequency.",
+      "reason": "Directed by Léa Winter, who made Northlight."
+    },
+    {
+      "key": "movie/2",
+      "name": "Still Water",
+      "year": 2026,
+      "genre": "Drama",
+      "art": "water",
+      "director": 2,
+      "actor": 1,
+      "role": "Nora",
+      "minutes": 98,
+      "release": "In cinemas",
+      "story": "Two estranged sisters spend one last summer running their father’s lakeside ferry.",
+      "reason": "A new take on Still Water, which you watched twice."
+    },
+    {
+      "key": "movie/3",
+      "name": "Midnight Line",
+      "year": 2026,
+      "genre": "Thriller",
+      "art": "city",
+      "director": 1,
+      "actor": 3,
+      "role": "Jo",
+      "minutes": 109,
+      "release": "Digital",
+      "story": "A courier follows a string of coded messages across the city on the last train of the night.",
+      "reason": "Another thriller from the director of The Fold."
+    },
+    {
+      "key": "movie/4",
+      "name": "Solstice",
+      "year": 2026,
+      "genre": "Adventure",
+      "art": "sun",
+      "director": 3,
+      "actor": 1,
+      "role": "Lou",
+      "minutes": 106,
+      "release": "In cinemas",
+      "story": "A young cartographer sets out to map a mountain pass that opens for one day each year."
+    },
+    {
+      "key": "movie/5",
+      "name": "The Fold",
+      "year": 2026,
+      "genre": "Thriller",
+      "art": "fold",
+      "director": 1,
+      "actor": 2,
+      "role": "Ben",
+      "minutes": 94,
+      "release": "Digital",
+      "story": "An architect finds a staircase missing from every plan of the building she grew up in."
+    },
+    {
+      "key": "movie/6",
+      "name": "Blue Hour",
+      "year": 2026,
+      "genre": "Romance",
+      "art": "blue",
+      "director": 2,
+      "actor": 3,
+      "role": "Mia",
+      "minutes": 87,
+      "release": "Digital",
+      "story": "A jazz singer and a night porter meet each morning on a rooftop before the city wakes."
+    },
+    {
+      "key": "movie/7",
+      "name": "Still Water",
+      "year": 1978,
+      "genre": "Drama",
+      "art": "lake",
+      "director": 3,
+      "actor": 2,
+      "role": "Emil",
+      "minutes": 99,
+      "story": "A ferryman’s daughters face a choice when a bridge connects their island to the mainland."
+    },
+    {
+      "key": "movie/8",
+      "name": "Der unwahrscheinliche Sommer, in dem wir das Meer nach Hause brachten",
+      "original": "The Summer We Brought the Sea Home",
+      "year": 2025,
+      "genre": "Comedy",
+      "director": 2,
+      "actor": 1,
+      "role": "Lotte",
+      "minutes": 101,
+      "story": "Three friends try to build a beach in a landlocked village."
+    },
+    {
+      "key": "tv/2",
+      "name": "Orbit",
+      "art": "orbit",
+      "year": 2026,
+      "genre": "Sci-Fi",
+      "director": 3,
+      "actor": 2,
+      "role": "Max",
+      "minutes": 39,
+      "story": "A crew of salvage divers uncovers a secret in the wreck of an orbital station.",
+      "seasons": [
+        [
+          ["Debris", "2026-12-10", false, false],
+          ["Drift", "2026-12-17", false, true]
+        ]
+      ]
+    }
+  ],
+  "history": [
+    { "day": 14, "key": "movie/7", "rating": 9 },
+    { "day": 10, "key": "movie/5", "rating": 8 },
+    { "day": 6, "key": "movie/7", "rating": 9 },
+    { "day": 1, "key": "tv/1", "episode": "S02E01" }
+  ]
+}

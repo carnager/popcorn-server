@@ -203,8 +203,28 @@ watchlists, ratings, and hidden recommendations. Collection sync records which
 titles are in your libraries and removes entries Cinnamon added when those
 files are gone.
 
-On Android TV and the phone, **Caramel** replaces Discover. These clients
-require the combined popcornd build for the new shelves. They use your
+### Caramel
+
+The standard `go build ./cmd/popcornd` includes Caramel. Configure
+`tmdbReadAccessToken` in Popcorn or Studio and restart popcornd to enable
+`/caramel/`. The web UI and Android clients share the Popcorn login.
+Preferences, manual plays and saved titles live in a separate SQLite file
+next to the main database (`<databasePath>.caramel.db`). Back up both files.
+Existing installations can keep using `-caramel-config` with their original
+database path, profile mappings and compatibility listeners.
+
+Without a linked Trakt account, History also reads completed movies and
+episodes from the user's accessible Popcorn libraries. Items need a TMDb
+movie or show ID. Popcorn stores the latest progress per item, so these rows
+show one completion per item. Mark it unwatched in Popcorn to clear it.
+Manual Caramel plays remain separate.
+
+The built UI is checked in. After editing `web/caramel`, run
+`npm --prefix web/caramel ci` and `npm --prefix web/caramel run build`
+and commit the updated `web/caramel-dist`. Run `scripts/check-caramel`
+with Chromium installed to test the UI and daemon together.
+
+On Android TV and the phone, **Caramel** replaces Discover. These clients use your
 Popcorn session and the Trakt account linked in Cinnamon. Trending, For you,
 Saved and History have separate movie and TV views. History shows the latest
 100 plays of each type. Library matches respect your library permissions.
