@@ -1340,9 +1340,28 @@ func cacheKey(r *http.Request, parts ...any) string {
 	return strings.Join(values, "\x1f")
 }
 
+// Capture only the small HTTP endpoints used by legacy watchers. Streaming
+// and WebSocket handlers retain the original ResponseWriter interfaces.
+type watcherResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *watcherResponse) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
 func logging(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		switch r.URL.Path {
+		case "/api/auth/login", "/api/scan/path", "/api/v1/scan/path":
+			out := &watcherResponse{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(out, r)
+			log.Debug("request", "method", r.Method, "path", r.URL.Path, "status", out.status, "client", clientIP(r), "userAgent", r.UserAgent(), "elapsed", time.Since(start))
+			return
+		}
 		next.ServeHTTP(w, r)
 		log.Debug("request", "method", r.Method, "path", r.URL.Path, "elapsed", time.Since(start))
 	})

@@ -3,9 +3,12 @@ package main
 import (
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,5 +206,44 @@ func TestRemovedDirNotifies(t *testing.T) {
 	}
 	if !rec.waitFor(t, show) {
 		t.Fatalf("no notification for removed dir %s; got %v", show, rec.all())
+	}
+}
+
+func TestWatcherAuthenticationRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		status                int
+		scoped                bool
+		wantLogins, wantScans int
+	}{
+		{"forbidden", 403, false, 0, 1},
+		{"expired", 401, false, 1, 2},
+		{"scoped", 401, true, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var scans, logins atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.UserAgent() != "popcorn-watch" {
+					t.Error("missing watcher identity")
+				}
+				if r.URL.Path == "/api/auth/login" {
+					logins.Add(1)
+					io.WriteString(w, `{"token":"renewed"}`)
+					return
+				}
+				scans.Add(1)
+				w.WriteHeader(tc.status)
+			}))
+			defer server.Close()
+			c := &client{base: server.URL, token: "old", scoped: tc.scoped}
+			for range 3 {
+				if err := c.notify([]string{"/movies/Film"}); err == nil {
+					t.Fatal("unexpected success")
+				}
+			}
+			if int(logins.Load()) != tc.wantLogins || int(scans.Load()) != tc.wantScans {
+				t.Fatal(logins.Load(), scans.Load())
+			}
+		})
 	}
 }

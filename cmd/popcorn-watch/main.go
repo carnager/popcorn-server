@@ -345,6 +345,7 @@ type client struct {
 	password   string
 	token      string
 	httpClient *http.Client
+	retryAfter time.Time
 	log        *slog.Logger
 }
 
@@ -360,7 +361,13 @@ func (c *client) login() error {
 		return nil
 	}
 	body, _ := json.Marshal(map[string]string{"username": c.user, "password": c.password})
-	resp, err := c.http().Post(c.base+"/api/auth/login", "application/json", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, c.base+"/api/auth/login", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "popcorn-watch")
+	resp, err := c.http().Do(req)
 	if err != nil {
 		return err
 	}
@@ -383,16 +390,24 @@ func (c *client) login() error {
 }
 
 func (c *client) notify(paths []string) error {
-	if err := c.post(paths); err == nil {
-		return nil
-	} else if c.scoped || !isUnauthorized(err) {
-		return err
+	if time.Now().Before(c.retryAfter) {
+		return fmt.Errorf("watcher authentication paused until %s", c.retryAfter.Format(time.RFC3339))
 	}
-	// Token expired: re-login once and retry.
-	if err := c.login(); err != nil {
-		return err
+	err := c.post(paths)
+	// An expired session can be renewed. Logging in again cannot grant
+	// missing library permissions. Keep pending paths during the cooldown.
+	if err == (unauthorizedError{http.StatusUnauthorized}) && !c.scoped {
+		if err = c.login(); err == nil {
+			err = c.post(paths)
+		} else {
+			c.retryAfter = time.Now().Add(time.Minute)
+			return err
+		}
 	}
-	return c.post(paths)
+	if isUnauthorized(err) {
+		c.retryAfter = time.Now().Add(time.Minute)
+	}
+	return err
 }
 
 type unauthorizedError struct{ status int }
@@ -417,6 +432,7 @@ func (c *client) post(paths []string) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "popcorn-watch")
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.http().Do(req)
 	if err != nil {
