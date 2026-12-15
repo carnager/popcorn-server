@@ -68,8 +68,13 @@ try {
     0,
   );
   await page.goto(origin + "/");
+  const oldDiscover = page.locator(".sections").getByRole("link", { name: "Discover", exact: true });
   const link = page.getByRole("link", { name: "Caramel", exact: true });
   await expect(link).toBeVisible();
+  await expect(oldDiscover).toHaveCount(0);
+  await page.getByLabel("Search the library").fill("Berlin & Rome");
+  await expect(page.getByRole("link", { name: /request .*Berlin & Rome/i }))
+    .toHaveAttribute("href", "/caramel/search?q=Berlin%20%26%20Rome");
   await page.route("**/caramel/api/v1/tmdb/**", (route) =>
     route.fulfill({ json: { results: [] } }),
   );
@@ -83,6 +88,8 @@ try {
   const bar = page.locator("#popcorn-nav");
   const search = bar.getByRole("searchbox");
   await expect(bar.locator('[aria-current="page"]')).toHaveText("Caramel");
+  await expect(oldDiscover).toHaveCount(0);
+  await expect(page.locator("aside").getByRole("link", { name: "Discover" })).toHaveCount(1);
   await expect(page.getByRole("searchbox")).toHaveCount(1);
   await expect(bar.getByRole("link", { name: "Movies" })).toHaveAttribute("href", "/library/0");
   await page.keyboard.press("/");

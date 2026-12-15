@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -75,6 +76,25 @@ func Embedded(db *sql.DB, files fs.FS, token string, trakt *Trakt, api http.Hand
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/caramel/", http.StripPrefix("/caramel", h))
+	// Preserve bookmarks from Cinnamon's former Discover and Requests tabs.
+	for _, pattern := range []string{"GET /discover", "GET /discover/{$}", "GET /requests", "GET /requests/{$}"} {
+		mux.HandleFunc(pattern, legacyDiscover)
+	}
 	mux.Handle("/", api)
 	return mux, nil
+}
+
+func legacyDiscover(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	dest := "/caramel/discover"
+	switch {
+	case strings.TrimSuffix(r.URL.Path, "/") == "/requests" || q.Get("tab") == "requests":
+		dest = "/caramel/requests"
+	case q.Get("tab") == "request" || q.Get("q") != "":
+		dest = "/caramel/search"
+		if term := q.Get("q"); term != "" {
+			dest += "?q=" + url.QueryEscape(term)
+		}
+	}
+	http.Redirect(w, r, dest, http.StatusFound)
 }

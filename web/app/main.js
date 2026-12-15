@@ -50,7 +50,7 @@ setRoutes([
     view: ({ itemId, trailer }) => html`<${WatchView} itemId=${itemId} trailer=${trailer} />`,
     prefetch: ({ itemId }) => prefetchDetail(itemId),
   },
-  { name: "search", match: (p) => (p[0] === "search" ? {} : null), view: (_, loc) => html`<${SearchView} query=${loc.query} />` },
+  { name: "search", match: (p) => (p[0] === "search" ? {} : null), view: (_, loc, user) => html`<${SearchView} query=${loc.query} caramel=${user?.caramel} />` },
   {
     name: "discover",
     match: (p) => (p[0] === "discover" || p[0] === "requests" ? {} : null),

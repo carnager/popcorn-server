@@ -100,6 +100,17 @@ func TestSharedSession(t *testing.T) {
 		t.Helper()
 		cookie = call("POST", "/api/auth/login", fmt.Sprintf(`{"username":%q,"password":"password123"}`, name), 200).Result().Cookies()[0]
 	}
+	for old, want := range map[string]string{
+		"/discover":                            "/caramel/discover",
+		"/discover/?tab=upcoming":              "/caramel/discover",
+		"/discover?tab=request&q=M%26M+Berlin": "/caramel/search?q=M%26M+Berlin",
+		"/discover?tab=requests":               "/caramel/requests",
+		"/requests":                            "/caramel/requests",
+	} {
+		if got := call("GET", old, "", 302).Header().Get("Location"); got != want {
+			t.Errorf("%s redirected to %q, want %q", old, got, want)
+		}
+	}
 	const base = "/caramel/api/v1/"
 	if !strings.Contains(call("GET", "/caramel/history", "", 200).Body.String(), `<base href="/caramel/">`) {
 		t.Fatal("missing embedded UI")

@@ -147,7 +147,7 @@ queues every 30 seconds. Availability depends on a library scan. Enable
 `autoScan`, use popcorn-watch or run **Update Libraries**. For a failed
 submission, check the message and the provider before approving it again.
 
-In Cinnamon, use **Discover** to check a title before requesting it.
+In Cinnamon, open **Caramel** to search for a title and check availability before requesting it. Servers without Caramel keep **Discover**.
 With popcorn-fetch connected at its standard webhook URL, the check shows
 releases matching your quality settings. You can also request a title for
 later. The native Torrent-Syndikat indexer supplies recently uploaded movies

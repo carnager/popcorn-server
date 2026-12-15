@@ -32,8 +32,10 @@ function Chips({ label, options, isOn, onPick }) {
   </div>`;
 }
 
-export function SearchView({ query }) {
+export function SearchView({ query, caramel }) {
   const term = (query.get("q") || "").trim();
+  const RequestLink = caramel ? "a" : Link;
+  const requestURL = caramel ? "/caramel" + paths.search(term) : paths.discover("request", term);
   const scope = query.get("scope") || "";
   const fields = (query.get("in") || "title").split(",").filter(Boolean);
   const { data, error } = useResource(term.length >= 2 ? R.search(term, scope, fields.join(",")) : null);
@@ -54,11 +56,11 @@ export function SearchView({ query }) {
     ${term.length < 2 ? html`<${Empty} title="Type at least two letters">Press <kbd>/</kbd> anywhere to jump to search.<//>`
       : error ? html`<${ErrorState} error=${error} />`
       : !data ? html`<div class="grid">${Array.from({ length: 12 }, (_, i) => html`<${SkeletonCard} key=${i} />`)}</div>`
-      : !count ? html`<${Empty} title=${`Nothing found for “${term}”`}>Try another phrase, or <${Link} href=${paths.discover("request", term)}>request “${term}” on TMDb<//>.<//>`
+      : !count ? html`<${Empty} title=${`Nothing found for “${term}”`}>Try another phrase, or <${RequestLink} href=${requestURL}>request “${term}” in ${caramel ? "Caramel" : "Discover"}<//>.<//>`
       : html`<${Grid} title="Shows" shows=${data.shows} /><${Grid} title="Movies" items=${data.movies} />
           <div class="search-request-cta">
             <span>Looking for something not in the library yet?</span>
-            <${Link} href=${paths.discover("request", term)} class="btn">Request “${term}”<//>
+            <${RequestLink} href=${requestURL} class="btn">Request “${term}”<//>
           </div>`}
   </main>`;
 }

@@ -80,8 +80,9 @@ export function TopBarFrame({ user, overlay = false, section, Link = "a", search
   const links = [
     { key: "home", label: "Home", href: "/" },
     ...(libraries || []).map((l) => ({ key: `library:${l.id}`, label: l.name, href: paths.library(l.id) })),
-    { key: "discover", label: "Discover", href: paths.discover() },
-    ...(user?.caramel ? [{ key: "caramel", label: "Caramel", href: "/caramel/", external: true }] : []),
+    user?.caramel
+      ? { key: "caramel", label: "Caramel", href: "/caramel/", external: true }
+      : { key: "discover", label: "Discover", href: paths.discover() },
     { key: "watchlist", label: "Watchlist", href: paths.watchlist() },
     ...(user?.isAdmin ? [{ key: "manage", label: "Studio", href: "/studio", external: true }] : []),
   ];
