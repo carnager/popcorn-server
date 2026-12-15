@@ -1,6 +1,7 @@
 package media
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,5 +69,52 @@ func BenchmarkSidecarLookup(b *testing.B) {
 				c.idx.artworkPaths(lib, video)
 			}
 		})
+	}
+}
+
+func TestStudioArtworkWinsOnScopedRescan(t *testing.T) {
+	store, ctx := newTestStore(t)
+	root := t.TempDir()
+	lib := config.Library{ID: "movies", Type: "movies", Path: root}
+	dir := filepath.Join(root, "Bāhubali (2015)")
+	mustMkdirAll(t, dir)
+	stem := filepath.Join(dir, "Bāhubali - The Beginning (2015)")
+	video := stem + ".mkv"
+	mustWrite(t, video, "video")
+	oldPoster, oldBackdrop := stem+"-poster.jpg", stem+"-fanart.jpg"
+	for _, path := range []string{oldPoster, oldBackdrop, stem + "-backdrop.png"} {
+		mustWrite(t, path, "old")
+		mustChtimes(t, path, 1000)
+	}
+	info := mustStat(t, video)
+	existing := Item{Path: video, Kind: "movie", LibraryID: lib.ID, Title: "Bāhubali", DurationMS: 123000, StreamsKnown: true, SizeBytes: info.Size(), MTimeUnix: info.ModTime().Unix(), PosterPath: oldPoster, BackdropPath: oldBackdrop, PosterMTimeUnix: 1000, BackdropMTimeUnix: 1000}
+	if err := store.UpsertItem(ctx, existing); err != nil {
+		t.Fatal(err)
+	}
+	poster, backdrop := filepath.Join(dir, "poster.webp"), filepath.Join(dir, "fanart.jpg")
+	for _, path := range []string{poster, backdrop} {
+		mustWrite(t, path, "new")
+		mustChtimes(t, path, 1000)
+	}
+	scanner := NewScanner(config.Config{}, store, slog.Default())
+	if !scanner.scanFileChanged(lib, video, info, existing) {
+		t.Fatal("missed path-only artwork change")
+	}
+	if err := scanner.ScanPaths(ctx, lib, []string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := store.AllItems(ctx)
+	if err != nil || len(items) != 1 || items[0].PosterPath != poster || items[0].BackdropPath != backdrop {
+		t.Fatal(items, err)
+	}
+	existing.PosterPath, existing.BackdropPath = poster, backdrop
+	if scanner.scanFileChanged(lib, video, info, existing) {
+		t.Fatal("unchanged artwork triggered scan")
+	}
+	// The flat case must ignore generic artwork lying beside another movie.
+	lib.Path = dir
+	p, b := scanner.files.artworkPaths(lib, video)
+	if p != oldPoster || b != oldBackdrop {
+		t.Fatal(p, b)
 	}
 }

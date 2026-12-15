@@ -1261,13 +1261,13 @@ func (s *Service) studioTitleDetail(ctx context.Context, id string, readEpNFOs b
 
 	assets := map[string]StudioAssetStatus{}
 	if t.Kind == "movie" {
-		st := stem(t.item.Path)
+		posters, backdrops := media.MovieArtworkBases(t.item.Path, t.flat)
 		if t.flat {
-			assets["poster"] = statImageBase(t.dir, st+"-poster", st)
-			assets["fanart"] = statImageBase(t.dir, st+"-fanart")
+			assets["poster"] = statImageBase(t.dir, posters...)
+			assets["fanart"] = statImageBase(t.dir, backdrops...)
 		} else {
-			assets["poster"] = assetFromDir("poster", "folder", "cover", st+"-poster", st)
-			assets["fanart"] = assetFromDir("fanart", "backdrop", st+"-fanart")
+			assets["poster"] = assetFromDir(posters...)
+			assets["fanart"] = assetFromDir(backdrops...)
 			assets["logo"] = assetFromDir("clearlogo", "clearlogoart", "logo", "clearart")
 			assets["trailer"] = trailerFromDir(t.item.Path)
 		}
@@ -1900,9 +1900,27 @@ type tmdbImagesRich struct {
 // StudioArtworkOptions lists all selectable artwork candidates from TMDb and
 // Fanart.tv for a title's poster, fanart, logo, or season poster slot.
 func (s *Service) StudioArtworkOptions(ctx context.Context, id, kind string, season int) (StudioArtworkResponse, error) {
-	t, _, err := s.resolveStudioTitle(ctx, id)
+	t, _, err := s.resolveStudioTitleLite(ctx, id)
 	if err != nil {
 		return StudioArtworkResponse{}, err
+	}
+	// The gallery needs provider IDs, not an audit of every season and actor.
+	var summary []byte
+	err = s.db.QueryRowContext(ctx, "SELECT summary FROM studio_metadata WHERE title_id=?", id).Scan(&summary)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return StudioArtworkResponse{}, err
+	}
+	var title StudioTitle
+	if json.Unmarshal(summary, &title) == nil && title.Dir == t.dir && title.LibraryID == t.lib.ID {
+		t.tmdb, t.tvdb, t.imdb = title.TMDbID, title.TVDbID, title.IMDbID
+		if title.Year > 0 {
+			t.Year = title.Year
+		}
+	} else {
+		t, _, err = s.resolveStudioTitle(ctx, id)
+		if err != nil {
+			return StudioArtworkResponse{}, err
+		}
 	}
 	kind = strings.ToLower(strings.TrimSpace(kind))
 	if kind == "" {

@@ -431,7 +431,8 @@ func (s *Scanner) scanFileChanged(lib config.Library, path string, info os.FileI
 		return true
 	}
 	poster, backdrop := s.files.artworkPaths(lib, path)
-	return existing.PosterMTimeUnix != s.fileMTimeUnix(poster) || existing.BackdropMTimeUnix != s.fileMTimeUnix(backdrop)
+	return existing.PosterPath != poster || existing.BackdropPath != backdrop ||
+		existing.PosterMTimeUnix != s.fileMTimeUnix(poster) || existing.BackdropMTimeUnix != s.fileMTimeUnix(backdrop)
 }
 
 func (s *Scanner) scanLibrary(ctx context.Context, lib config.Library) (retErr error) {
@@ -935,17 +936,33 @@ func (idx *directoryIndex) artworkPaths(lib config.Library, video string) (strin
 		}
 		return poster, backdrop
 	}
-	poster := idx.findSidecar(video, []string{"-poster.jpg", "-poster.png", ".jpg", ".png"})
-	backdrop := idx.findSidecar(video, []string{"-fanart.jpg", "-fanart.png", "-backdrop.jpg", "-backdrop.png"})
-	if movieFolder := filepath.Dir(video); movieFolder != filepath.Clean(lib.Path) {
-		if poster == "" {
-			poster = idx.findNamed(movieFolder, []string{"poster.jpg", "poster.png", "folder.jpg", "folder.png"})
-		}
-		if backdrop == "" {
-			backdrop = idx.findNamed(movieFolder, []string{"fanart.jpg", "fanart.png", "backdrop.jpg", "backdrop.png"})
+	dir := filepath.Dir(video)
+	posters, backdrops := MovieArtworkBases(video, dir == filepath.Clean(lib.Path))
+	return idx.findImage(dir, posters...), idx.findImage(dir, backdrops...)
+}
+
+// MovieArtworkBases is shared by Studio, upkeep and the scanner. Studio writes
+// poster.* and fanart.* in title folders. Keep other managers' files as
+// fallbacks and never use a shared folder image for a flat library.
+func MovieArtworkBases(video string, flat bool) (posters, backdrops []string) {
+	stem := strings.TrimSuffix(filepath.Base(video), filepath.Ext(video))
+	if flat {
+		return []string{stem + "-poster", stem}, []string{stem + "-fanart", stem + "-backdrop"}
+	}
+	return []string{"poster", stem + "-poster", stem, "folder", "cover"}, []string{"fanart", stem + "-fanart", stem + "-backdrop", "backdrop"}
+}
+
+func (idx *directoryIndex) findImage(dir string, bases ...string) string {
+	for _, base := range bases {
+		for _, ext := range []string{".jpg", ".jpeg", ".png", ".webp"} {
+			p := filepath.Join(dir, base+ext)
+			if idx.exists(p) {
+				abs, _ := filepath.Abs(p)
+				return abs
+			}
 		}
 	}
-	return poster, backdrop
+	return ""
 }
 
 func EpisodeArtworkPath(video string) string { return (*directoryIndex)(nil).EpisodeArtworkPath(video) }
@@ -985,18 +1002,8 @@ func TVShowArtworkPaths(root, video string) (string, string) {
 
 func (idx *directoryIndex) TVShowArtworkPaths(root, video string) (string, string) {
 	showDir := idx.showDir(root, video)
-	poster := idx.findNamed(showDir, []string{
-		"poster.jpg", "poster.png",
-		"folder.jpg", "folder.png",
-		"cover.jpg", "cover.png",
-		"tvshow-poster.jpg", "tvshow-poster.png",
-	})
-	backdrop := idx.findNamed(showDir, []string{
-		"fanart.jpg", "fanart.png",
-		"backdrop.jpg", "backdrop.png",
-		"landscape.jpg", "landscape.png",
-		"clearart.jpg", "clearart.png",
-	})
+	poster := idx.findImage(showDir, "poster", "folder", "cover", "tvshow-poster")
+	backdrop := idx.findImage(showDir, "fanart", "backdrop", "landscape", "clearart")
 	return poster, backdrop
 }
 
@@ -1034,19 +1041,11 @@ func (idx *directoryIndex) seasonImagePath(video string, seasonNumber int) strin
 	dir := filepath.Dir(video)
 	show := filepath.Dir(dir)
 	n := fmt.Sprintf("%02d", seasonNumber)
-	names := []string{
-		"season" + n + "-poster.jpg", "season" + n + "-poster.png",
-		"season" + n + ".jpg", "season" + n + ".png",
-		"season" + strconv.Itoa(seasonNumber) + "-poster.jpg", "season" + strconv.Itoa(seasonNumber) + "-poster.png",
-		"season" + strconv.Itoa(seasonNumber) + ".jpg", "season" + strconv.Itoa(seasonNumber) + ".png",
-		"poster.jpg", "poster.png", "folder.jpg", "folder.png",
-	}
+	plain := "season" + strconv.Itoa(seasonNumber)
+	bases := []string{"season" + n + "-poster", "season" + n, plain + "-poster", plain, "poster", "folder"}
 	for _, base := range []string{dir, show} {
-		for _, name := range names {
-			candidate := filepath.Join(base, name)
-			if idx.exists(candidate) {
-				return candidate
-			}
+		if path := idx.findImage(base, bases...); path != "" {
+			return path
 		}
 	}
 	return ""

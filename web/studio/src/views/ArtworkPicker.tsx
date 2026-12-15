@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Image as ImageIcon, Loader2, RefreshCw, Sparkles, Upload } from "lucide-react";
 import { api, studioArtworkUrl, q } from "../lib/api";
 import { cx, formatBytes } from "../lib/format";
-import type { StudioArtworkCandidate, StudioArtworkResponse, StudioTitleDetail } from "../lib/types";
+import type { StudioAssetStatus, StudioArtworkCandidate, StudioArtworkResponse, StudioTitleDetail } from "../lib/types";
 import { Button, Pill } from "../components/ui";
 import { useToast } from "../components/Toast";
 
@@ -28,7 +28,7 @@ export function ArtworkPicker({
   const [applying, setApplying] = useState<string>("");
   const [lang, setLang] = useState<string>("all");
   const [source, setSource] = useState<"all" | "tmdb" | "fanart">("all");
-  const [cacheV, setCacheV] = useState<number>(Date.now());
+  const [cacheV, setCacheV] = useState<number>(0);
 
   const seasons = detail.seasons || EMPTY_SEASONS;
   const isShow = detail.title.kind === "tv";
@@ -49,6 +49,7 @@ export function ArtworkPicker({
 
   const input = useRef<HTMLInputElement>(null);
   const request = useRef(0);
+  const savedSlot = useRef<StudioAssetStatus | null>(null);
   const [upload, setUpload] = useState<File>();
   const [preview, setPreview] = useState("");
   const slot = kind === "season" ? (season ? `season ${season} poster` : "specials poster") :
@@ -72,6 +73,7 @@ export function ArtworkPicker({
 
   const load = async () => {
     const current = ++request.current;
+    savedSlot.current = null;
     setLoading(true);
     try {
       const res = await api<StudioArtworkResponse>(
@@ -81,11 +83,11 @@ export function ArtworkPicker({
           season: kind === "season" ? season : undefined,
         }),
       );
-      if (request.current === current) setData(res);
+      if (request.current === current) setData(savedSlot.current ? { ...res, current: savedSlot.current } : res);
     } catch (e) {
       if (request.current !== current) return;
       toast(`Could not load artwork: ${(e as Error).message}`, "error");
-      setData(null);
+      if (!savedSlot.current) setData(null);
     } finally {
       if (request.current === current) setLoading(false);
     }
@@ -106,17 +108,18 @@ export function ArtworkPicker({
     const current = request.current;
     setApplying(cand?.id ?? "upload");
     try {
-      if (cand) {
-        await api("/api/studio/title/artwork", { method: "POST", body: { ...target, url: cand.fullUrl } });
-      } else {
-        await api(q("/api/studio/title/artwork", target), { method: "PUT", body: upload });
-      }
+      const path = "/api/studio/title/artwork";
+      const saved = cand
+        ? await api<StudioAssetStatus>(path, { method: "POST", body: { ...target, url: cand.fullUrl } })
+        : await api<StudioAssetStatus>(q(path, target), { method: "PUT", body: upload });
       if (current !== request.current) return;
+      // Preserve the gallery and filters. A save already returns the new slot.
+      savedSlot.current = saved;
+      setData(previous => ({ kind, candidates: [], ...previous, current: saved }));
       setUpload(undefined);
       setCacheV(Date.now());
       toast(`Saved new ${slot}`, "ok");
       onApplied();
-      await load();
     } catch (e) {
       toast(`Failed to save artwork: ${(e as Error).message}`, "error");
     } finally {
@@ -145,7 +148,7 @@ export function ArtworkPicker({
 
   const currentImgUrl = useMemo(() => {
     if (!data?.current.present) return "";
-    const v = data.current.mtime || cacheV;
+    const v = Math.max((data.current.mtime || 0) * 1000, cacheV);
     if (kind !== "season") return studioArtworkUrl(detail.title.id, kind, v);
     return q("/api/studio/title/season-poster", { id: detail.title.id, season, v });
   }, [data, kind, season, detail.title.id, cacheV]);

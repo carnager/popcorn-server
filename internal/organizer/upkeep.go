@@ -1060,22 +1060,22 @@ func (s *Service) refreshUpkeepTitleWithSnap(
 		if !hasNFO {
 			t.Missing.NFO = 1
 		}
-		stemName := stem(t.item.Path)
+		posters, backdrops := media.MovieArtworkBases(t.item.Path, t.flat)
 		if t.flat {
-			if !anyImage(t.dir, stemName+"-poster", stemName) {
+			if !anyImage(t.dir, posters...) {
 				t.Missing.Poster = 1
 			}
-			if !anyImage(t.dir, stemName+"-fanart") {
+			if !anyImage(t.dir, backdrops...) {
 				t.Missing.Fanart = 1
 			}
 			t.actors = nil
 			applyUnavailable(t, unavail)
 			return
 		}
-		if !anyImageInSet(dirFiles, "poster", "folder", "cover", stemName+"-poster", stemName) {
+		if !anyImageInSet(dirFiles, posters...) {
 			t.Missing.Poster = 1
 		}
-		if !anyImageInSet(dirFiles, "fanart", "backdrop", stemName+"-fanart") {
+		if !anyImageInSet(dirFiles, backdrops...) {
 			t.Missing.Fanart = 1
 		}
 		if !anyImageInSet(dirFiles, "clearlogoart", "clearlogo", "logo", "clearart") {

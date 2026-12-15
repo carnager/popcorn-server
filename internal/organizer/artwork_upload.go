@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	_ "golang.org/x/image/webp"
+	"popcorn/internal/media"
 )
 
 const MaxArtworkBytes = 16 << 20
@@ -132,25 +133,20 @@ func (s *Service) recordArtwork(ctx context.Context, t *upkeepTitle, kind string
 }
 
 func currentArtwork(t *upkeepTitle, kind string, season int) StudioAssetStatus {
+	if t.Kind == "movie" {
+		posters, backdrops := media.MovieArtworkBases(t.item.Path, t.flat)
+		switch kind {
+		case "poster":
+			return statImageBase(t.dir, posters...)
+		case "fanart":
+			return statImageBase(t.dir, backdrops...)
+		}
+	}
 	switch kind {
 	case "poster":
-		if t.Kind == "movie" && t.flat {
-			st := stem(t.item.Path)
-			return statImageBase(t.dir, st+"-poster", st)
-		} else if t.Kind == "movie" {
-			st := stem(t.item.Path)
-			return statImageBase(t.dir, "poster", "folder", "cover", st+"-poster", st)
-		} else {
-			return statImageBase(t.dir, "poster", "folder", "cover")
-		}
+		return statImageBase(t.dir, "poster", "folder", "cover", "tvshow-poster")
 	case "fanart":
-		if t.Kind == "movie" && t.flat {
-			return statImageBase(t.dir, stem(t.item.Path)+"-fanart")
-		} else if t.Kind == "movie" {
-			return statImageBase(t.dir, "fanart", "backdrop", stem(t.item.Path)+"-fanart")
-		} else {
-			return statImageBase(t.dir, "fanart", "backdrop")
-		}
+		return statImageBase(t.dir, "fanart", "backdrop", "landscape", "clearart")
 	case "logo":
 		return statImageBase(t.dir, "clearlogo", "clearlogoart", "logo", "clearart")
 	case "season":
