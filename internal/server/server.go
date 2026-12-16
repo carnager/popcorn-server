@@ -366,7 +366,6 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("POST /api/seerr/request", a.seerrRequest)
 	mux.HandleFunc("GET /api/seerr/discover", a.seerrDiscover)
 	mux.HandleFunc("GET /api/seerr/title", a.seerrTitle)
-	mux.Handle("/api/catalog/", catalogProxy())
 	mux.HandleFunc("GET /api/items/{id}/trailer", a.itemTrailer)
 	mux.HandleFunc("GET /api/tv/theme", a.showTheme)
 	mux.HandleFunc("GET /api/items/{id}/stream", a.stream)
