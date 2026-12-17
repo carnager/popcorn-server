@@ -38,6 +38,9 @@ func mount(ctx context.Context, cfg config.Config, db *sql.DB, store *auth.Store
 			settings.Database = filepath.Join(filepath.Dir(*caramelConfig), settings.Database)
 		}
 	}
+	if settings.Compatibility == nil {
+		settings.Compatibility = cfg.CaramelCompatListen
+	}
 	required := settings.Database != "" || len(settings.Profiles) > 0
 	if settings.Database == "" {
 		settings.Database = cfg.DatabasePath + ".caramel.db"
@@ -60,7 +63,9 @@ func mount(ctx context.Context, cfg config.Config, db *sql.DB, store *auth.Store
 		if err != nil {
 			return caramel.Identity{}, err
 		}
-		return caramel.Identity{ID: user.ID, CreatedAt: user.CreatedAt, Username: user.Username, Token: token, TraktConfigured: app.CaramelTraktConfigured()}, nil
+		return caramel.Identity{ID: user.ID, CreatedAt: user.CreatedAt, Username: user.Username,
+			MetadataLanguage: auth.NormalizeMetadataLanguage(user.MetadataLanguage),
+			Token:            token, TraktConfigured: app.CaramelTraktConfigured()}, nil
 	}
 	members, err := store.Users(ctx)
 	if err != nil {

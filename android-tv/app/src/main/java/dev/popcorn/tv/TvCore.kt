@@ -240,12 +240,6 @@ fun themeUrl(session: Session?, libraryId: String, showTitle: String): String {
     return "$server/api/tv/theme?libraryId=${urlEncode(libraryId)}&showTitle=${urlEncode(showTitle)}&stream=1"
 }
 
-fun youtubeTrailerSearchUrl(title: String, year: Int): String {
-    val query = listOf(title, year.takeIf { it > 0 }?.toString(), "german", "trailer")
-        .filterNotNull()
-        .joinToString(" ")
-    return "https://www.youtube.com/results?search_query=${urlEncode(query)}"
-}
 
 private fun urlEncode(value: String): String = java.net.URLEncoder.encode(value, "UTF-8")
 

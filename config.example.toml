@@ -4,6 +4,8 @@
 
 [server]
 listen = ":8097"
+# Optional legacy Caramel redirects and stripped-prefix proxies. Use explicit IPs.
+# caramelCompatListen = ["192.168.1.10:8099"]
 logLevel = "info"
 databasePath = "./popcorn.db"
 # Optional shared folder for actor portraits (defaults to an "actors" dir next to databasePath).

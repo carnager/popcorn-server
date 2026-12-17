@@ -125,6 +125,34 @@ fun JSONObject.optIntOrNull(name: String): Int? {
 }
 
 class Api(private val session: Session) {
+    internal suspend fun inbox() = withContext(Dispatchers.IO) { InboxState(request("/api/inbox")) }
+
+    internal suspend fun scanInbox() = withContext(Dispatchers.IO) {
+        requestText("/api/inbox/scan", "POST", null)
+    }
+
+    private fun releasePath(id: String) = "/api/inbox/releases/${enc(id)}"
+
+    internal suspend fun inboxDetail(id: String) = withContext(Dispatchers.IO) {
+        InboxDetail(request(releasePath(id)))
+    }
+
+    internal suspend fun searchInbox(query: String, kind: String) = withContext(Dispatchers.IO) {
+        requestArray("/api/inbox/search?q=${enc(query)}&kind=${enc(kind)}").objects(::InboxMatch)
+    }
+
+    internal suspend fun matchInbox(detail: InboxDetail, match: InboxMatch) = withContext(Dispatchers.IO) {
+        InboxDetail(request(releasePath(detail.release.id) + "/choice", "PUT", detail.withMatch(match).toString()))
+    }
+
+    internal suspend fun importInbox(id: String) = withContext(Dispatchers.IO) {
+        request(releasePath(id) + "/import", "POST").getLong("job")
+    }
+
+    internal suspend fun cancelImport(id: Long) = withContext(Dispatchers.IO) {
+        requestText("/api/v1/inbox/jobs/$id/cancel", "POST", null)
+    }
+
     suspend fun login(username: String, password: String): Session = withContext(Dispatchers.IO) {
         val json = request("/api/auth/login", "POST", JSONObject().put("username", username).put("password", password).toString())
         authSession(json)
@@ -218,11 +246,11 @@ class Api(private val session: Session) {
     // The guide uses the same Popcorn session as the library.
     private val caramel = dev.popcorn.api.Caramel(session.server, session.token)
 
-    suspend fun caramelTitles(chip: DiscoverChip, kind: String, upcoming: String, refresh: Boolean): TraktList = withContext(Dispatchers.IO) {
+    suspend fun caramelTitles(chip: DiscoverChip, kind: String, upcoming: String, refresh: Boolean, mix: List<Int>): TraktList = withContext(Dispatchers.IO) {
         val o = if (chip == DiscoverChip.Upcoming) {
             val path = if (upcoming == "recs") "upcoming-recommendations?" else "upcoming?days=21&"
             request("/api/trakt/live/" + if (refresh) path + "refresh=1" else path.dropLast(1))
-        } else JSONObject().put("entries", caramel.feed(requireNotNull(chip.shelf), kind == "shows"))
+        } else JSONObject().put("entries", caramel.feed(requireNotNull(chip.shelf), chip != DiscoverChip.Mixer && kind == "shows", mix))
         val arr = o.optJSONArray("entries") ?: JSONArray()
         val entries = (0 until arr.length()).map { index ->
             val row = arr.getJSONObject(index)
@@ -235,6 +263,7 @@ class Api(private val session: Session) {
                 episode = row.optInt("episode"),
                 imdbId = row.optString("imdbId"),
                 tmdbId = row.optInt("tmdbId"),
+                showTmdbId = row.optInt("showTmdbId"),
                 posterUrl = row.optString("posterUrl"),
                 overview = row.optString("overview"),
                 rating = row.optDouble("rating", 0.0),
@@ -391,7 +420,7 @@ class Api(private val session: Session) {
         val arr = requestArray("/api/devices")
         (0 until arr.length()).map {
             val o = arr.getJSONObject(it)
-            Device(o.getString("id"), o.optString("name"), o.optString("kind"))
+            Device(o.getString("id"), o.optString("name"), o.optString("kind"), o.optString("lastSeenAt"))
         }
     }
 
@@ -814,8 +843,7 @@ class Api(private val session: Session) {
     }
 
     private fun parseShows(arr: JSONArray): List<ShowSummary> = (0 until arr.length()).map {
-        val o = arr.getJSONObject(it)
-        ShowSummary(o.getString("libraryId"), o.optString("title"), o.optInt("episodeCount"), o.optInt("seasonCount"), o.optLong("posterItemId"), o.optLong("posterMtimeUnix"), o.optString("overview"), o.optString("genres"), o.optDouble("rating"), o.optInt("year"), o.optInt("endYear"), o.optLong("backdropItemId"), o.optLong("backdropMtimeUnix"))
+        jsonToShow(arr.getJSONObject(it))
     }
 
     private fun parseItems(arr: JSONArray): List<PopItem> = (0 until arr.length()).map { jsonToItem(arr.getJSONObject(it)) }
@@ -1008,10 +1036,12 @@ private fun jsonToShow(o: JSONObject): ShowSummary = ShowSummary(
     o.optInt("endYear"),
     o.optLong("backdropItemId"),
     o.optLong("backdropMtimeUnix"),
+    o.optString("tmdbId"),
 )
 
 private fun showToJson(show: ShowSummary): JSONObject = JSONObject()
     .put("libraryId", show.libraryId)
+    .put("tmdbId", show.tmdbId)
     .put("title", show.title)
     .put("year", show.year)
     .put("endYear", show.endYear)

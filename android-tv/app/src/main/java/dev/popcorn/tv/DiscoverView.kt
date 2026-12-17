@@ -1,5 +1,6 @@
 package dev.popcorn.tv
 
+import androidx.compose.ui.platform.LocalContext
 import dev.popcorn.api.TvTarget
 
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +20,10 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,6 +48,8 @@ internal class DiscoverState {
     var alternate by mutableStateOf(false)
     var browseKind by mutableStateOf(BrowseKind.All)
     var search by mutableStateOf("")
+    var mixSearch by mutableStateOf("")
+    var mix by mutableStateOf<List<DiscoverTitle>>(emptyList())
     var index = 0
     var restore = false
 }
@@ -50,19 +57,20 @@ internal class DiscoverState {
 @Composable
 internal fun DiscoverView(
     session: Session, state: DiscoverState, visible: Boolean, requestsRevision: Long,
-    onOpenShow: (ShowSummary) -> Unit, onOpen: (PopItem) -> Unit,
+    onWatchlistChanged: () -> Unit, onOpenShow: (ShowSummary) -> Unit, onOpen: (PopItem) -> Unit,
 ) {
     val api = remember(session) { Api(session) }
     val tab = state.tab
     val alternate = state.alternate
     val browseKind = if (tab == DiscoverTab.Browse) state.browseKind else BrowseKind.All
-    val search = state.search
-    val query = if (tab == DiscoverTab.Browse) search.trim() else ""
-    var refresh by remember(tab, alternate, query) { mutableIntStateOf(0) }
-    var titles by remember(tab, alternate, query) { mutableStateOf<List<DiscoverTitle>?>(null) }
-    var error by remember(tab, alternate, query) { mutableStateOf("") }
+    val mixing = tab == DiscoverTab.Mixer
+    val mix = if (mixing) state.mix else emptyList()
+    val search = if (mixing) state.mixSearch else state.search
+    val query = if (mixing || tab == DiscoverTab.Browse) search.trim() else ""
+    var refresh by remember(tab, alternate, query, mix) { mutableIntStateOf(0) }
+    var titles by remember(tab, alternate, query, mix) { mutableStateOf<List<DiscoverTitle>?>(null) }
+    var error by remember(tab, alternate, query, mix) { mutableStateOf("") }
     var selected by remember { mutableStateOf<DiscoverTitle?>(null) }
-    var notice by remember { mutableStateOf("") }
     val first = remember { FocusRequester() }
     val returning = remember { state.restore }
     var restore by remember { mutableStateOf(returning) }
@@ -70,15 +78,14 @@ internal fun DiscoverView(
         state.restore = false
         first.requestFocus()
     }
-    LaunchedEffect(notice) { if (notice.isNotBlank()) { delay(3000); notice = "" } }
-    LaunchedEffect(api, tab, alternate, query, refresh, visible, requestsRevision) {
+    LaunchedEffect(api, tab, alternate, query, mix, refresh, visible, requestsRevision) {
         if (!visible) return@LaunchedEffect
         error = ""
         if (query.length == 1) return@LaunchedEffect
         if (query.isNotEmpty()) delay(350)
         try {
             do {
-                val loaded = api.discover(tab, query, alternate, refresh = refresh > 0)
+                val loaded = api.discover(tab, query, alternate, refresh = refresh > 0, mix = mix.map { it.tmdbId })
                 titles = loaded
                 if (tab != DiscoverTab.Requests) break
                 selected?.let { current ->
@@ -99,25 +106,37 @@ internal fun DiscoverView(
     }
     fun searchFor(text: String) {
         resetPosition()
-        state.search = text
+        if (mixing) state.mixSearch = text else state.search = text
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Caramel", fontWeight = FontWeight.Bold, color = TextColor, fontSize = 23.sp)
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DiscoverTab.entries.forEach { entry ->
-                    Pill(entry.label, tab == entry, modifier = if (tab == entry) Modifier.focusRequester(first) else Modifier) {
-                        if (tab == entry) refresh++ else {
-                            resetPosition()
-                            state.alternate = false
-                            state.tab = entry
-                        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DiscoverTab.entries.forEach { entry ->
+                Pill(entry.label, tab == entry, modifier = if (tab == entry) Modifier.focusRequester(first) else Modifier) {
+                    if (tab == entry) refresh++ else {
+                        resetPosition()
+                        state.alternate = false
+                        state.tab = entry
                     }
                 }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (tab == DiscoverTab.Browse) {
+            if (mixing) {
+                if (mix.size < 4) {
+                    TvTextField(search, "Add a movie · ${mix.size}/4", modifier = Modifier.width(240.dp), onChange = ::searchFor)
+                    VoiceSearch(::searchFor)
+                    if (search.isNotEmpty()) Pill("Clear", false) { searchFor(""); first.requestFocus() }
+                }
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    mix.forEach { movie ->
+                        Pill("${movie.title}  ×", true) {
+                            first.requestFocus()
+                            resetPosition()
+                            state.mix = mix - movie
+                        }
+                    }
+                }
+            } else if (tab == DiscoverTab.Browse) {
                 TvTextField(search, "Search movies and TV shows", modifier = Modifier.width(262.dp), onChange = ::searchFor)
                 VoiceSearch(::searchFor)
                 if (search.isNotEmpty()) Pill("Clear", false) { searchFor(""); first.requestFocus() }
@@ -134,28 +153,30 @@ internal fun DiscoverView(
                 Pill(filters.second, alternate) { resetPosition(); state.alternate = true }
                 if (tab == DiscoverTab.Upcoming) Text("Trakt", color = Muted, fontSize = 13.sp)
             }
-            Spacer(Modifier.weight(1f))
+            if (!mixing) Spacer(Modifier.weight(1f))
             Pill("Refresh", false) { refresh++ }
         }
-        val rows = remember(titles, browseKind) {
-            if (browseKind == BrowseKind.All) titles else titles?.filter { it.kind == browseKind.kind }
+        val rows = remember(titles, browseKind, mixing, mix, query) {
+            if (mixing && query.isNotBlank()) titles?.filter { hit ->
+                hit.kind == "movie" && hit.tmdbId > 0 && mix.none { it.tmdbId == hit.tmdbId }
+            }?.distinctBy { it.tmdbId }
+            else if (browseKind == BrowseKind.All) titles else titles?.filter { it.kind == browseKind.kind }
         }
         val message = when {
             error.isNotBlank() -> error
-            notice.isNotBlank() -> notice
             query.length == 1 -> "Type at least two characters to search."
             rows == null -> "Loading…"
+            mixing && query.isNotEmpty() && rows.isNotEmpty() -> "Select a movie to add it to your mix."
+            mixing && query.isEmpty() && mix.isEmpty() -> "Choose up to four movies. Shared suggestions appear first."
             rows.isNotEmpty() -> ""
             query.isNotEmpty() -> "No results for “$query”"
             tab == DiscoverTab.Browse -> "No recent releases. Search above to find a movie or series."
             tab == DiscoverTab.Requests -> "No requests yet"
-            tab == DiscoverTab.Wanted -> "No saved titles yet"
-            tab == DiscoverTab.History -> "No plays yet"
             tab == DiscoverTab.Upcoming -> "Nothing coming up"
             else -> "No suggestions right now"
         }
         if (message.isNotBlank()) Text(message, color = Muted, fontSize = 15.sp, maxLines = 2)
-        if (!rows.isNullOrEmpty()) key(tab, alternate, query, browseKind) {
+        if (!rows.isNullOrEmpty()) key(tab, alternate, query, browseKind, mix) {
             val start = remember {
                 if (tab == DiscoverTab.Browse && query.isEmpty() && !restore) {
                     rows.indexOfFirst { it.kind == "movie" }.coerceAtLeast(0)
@@ -168,7 +189,13 @@ internal fun DiscoverView(
                 val target = restore && position == start
                 DiscoverCard(session, title, if (target) Modifier.focusRequester(cardFocus) else Modifier,
                     onFocus = { index = position; state.index = position },
-                    onClick = { selected = title })
+                    onClick = {
+                        if (mixing && query.isNotBlank()) {
+                            first.requestFocus()
+                            state.mix = mix + title
+                            searchFor("")
+                        } else selected = title
+                    })
                 if (target) LaunchedEffect(Unit) {
                     cardFocus.requestFocus()
                     restore = false
@@ -214,7 +241,7 @@ internal fun DiscoverView(
                     }
                 }
             } else {
-                DiscoverPreview(session, current, Modifier.weight(1f))
+                DiscoverPreview(session, current, Modifier.weight(1f), mixing)
                 LazyRow(
                     state = rememberLazyListState(start),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -229,14 +256,14 @@ internal fun DiscoverView(
         DiscoverDialog(api, session, tab, title, onDismiss = { selected = null },
             onOpen = { state.restore = true; onOpen(it) },
             onOpenShow = { state.restore = true; onOpenShow(it) },
-            onAction = { action ->
+            onWatchlist = { listed ->
+                selected = title.copy(saved = listed)
+                titles = titles?.map { if (it.identity() == title.identity()) it.copy(saved = listed) else it }
+                onWatchlistChanged()
+            },
+            onAction = { _ ->
                 selected = null
                 if (tab == DiscoverTab.Requests) refresh++
-                else if (action == DiscoverAction.Add || (action == DiscoverAction.Remove && tab != DiscoverTab.Wanted)) {
-                    val saved = action == DiscoverAction.Add
-                    titles = titles?.map { if (it.kind == title.kind && it.tmdbId == title.tmdbId) it.copy(saved = saved) else it }
-                    notice = if (saved) "Saved in Caramel" else "Removed from Saved"
-                }
                 else {
                     titles = titles.orEmpty() - title
                     if (titles.isNullOrEmpty()) first.requestFocus()
@@ -252,7 +279,7 @@ internal fun DiscoverView(
 }
 
 @Composable
-private fun DiscoverPreview(session: Session, title: DiscoverTitle, modifier: Modifier) {
+private fun DiscoverPreview(session: Session, title: DiscoverTitle, modifier: Modifier, mixing: Boolean = false) {
     Box(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Surface2)) {
         val local = title.libraryItemId > 0
         val artwork = if (local) imageUrl(session, title.libraryItemId, "backdrop", width = 780) else title.posterUrl
@@ -270,14 +297,14 @@ private fun DiscoverPreview(session: Session, title: DiscoverTitle, modifier: Mo
                 else -> ""
             }
             Text(title.metadata + score, color = Accent, fontSize = 13.sp, maxLines = 1)
-            Text(title.overview.ifBlank { title.reason }, color = TextColor, fontSize = 14.sp, lineHeight = 18.sp,
+            Text(if (mixing) title.reason else title.overview.ifBlank { title.reason }, color = TextColor, fontSize = 14.sp, lineHeight = 18.sp,
                 maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
 @Composable
-private fun DiscoverCard(session: Session, title: DiscoverTitle, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
+internal fun DiscoverCard(session: Session, title: DiscoverTitle, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(modifier.onFocusChanged {
         focused = it.hasFocus
@@ -310,10 +337,69 @@ private fun DiscoverPoster(session: Session, title: DiscoverTitle, modifier: Mod
 }
 
 @Composable
-private fun DiscoverDialog(
-    api: Api, session: Session, tab: DiscoverTab, title: DiscoverTitle, onDismiss: () -> Unit,
+private fun DetailButton(
+    label: String, primary: Boolean, modifier: Modifier = Modifier,
+    icon: ImageVector? = null, active: Boolean = false, onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(9.dp)
+    val color = if (focused) Bg else if (active) Teal else if (primary) Accent else TextColor
+    Row(
+        modifier.clip(shape)
+            .background(if (focused) Accent else if (primary) Accent.copy(alpha = .14f) else Surface3)
+            .border(if (focused) 2.dp else 1.dp, if (focused) FocusGlow else if (active) Teal else if (primary) Accent else Line, shape)
+            .onFocusChanged { focused = it.hasFocus }.tvActivate(onClick)
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, Modifier.size(17.dp), tint = color)
+        Text(label, color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private val DiscoverAction.shortLabel: String get() = when (this) {
+    DiscoverAction.Hide -> "Hide"
+    else -> label
+}
+
+private val DiscoverAction.icon: ImageVector get() = when (this) {
+    DiscoverAction.Hide -> Icons.Filled.VisibilityOff
+    DiscoverAction.Approve -> Icons.Filled.Check
+    DiscoverAction.Decline, DiscoverAction.Cancel -> Icons.Filled.Close
+}
+
+@Composable
+private fun DiscoverSynopsis(title: DiscoverTitle) {
+    var clipped by remember(title.overview) { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(6.dp)
+    Column(
+        if (clipped) Modifier.clip(shape)
+            .background(if (focused) Surface3 else Color.Transparent)
+            .border(1.dp, if (focused) Accent else Color.Transparent, shape)
+            .onFocusChanged { focused = it.hasFocus }
+            .tvActivate { expanded = true }
+            .padding(horizontal = 8.dp, vertical = 5.dp)
+        else Modifier,
+    ) {
+        Text(title.overview, color = TextColor, fontSize = 14.sp, lineHeight = 19.sp,
+            maxLines = 4, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { clipped = it.hasVisualOverflow })
+        if (clipped) Text("More", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(vertical = 3.dp))
+    }
+    if (expanded) {
+        ShowFullTextDialog(title.title, title.metadata, title.overview, emptyList()) { expanded = false }
+    }
+}
+
+@Composable
+internal fun DiscoverDialog(
+    api: Api, session: Session, tab: DiscoverTab?, title: DiscoverTitle, onDismiss: () -> Unit,
     onOpen: (PopItem) -> Unit, onOpenShow: (ShowSummary) -> Unit,
-    onAction: (DiscoverAction) -> Unit, onSent: (DiscoverTitle) -> Unit,
+    onWatchlist: (Boolean) -> Unit, onAction: (DiscoverAction) -> Unit, onSent: (DiscoverTitle) -> Unit,
 ) {
     var confirm by remember(title.requestId, title.status) { mutableStateOf<DiscoverAction?>(null) }
     var ratings by remember { mutableStateOf<ExternalRatings?>(null) }
@@ -328,11 +414,28 @@ private fun DiscoverDialog(
     LaunchedEffect(canMonitor, title.tmdbId) {
         if (canMonitor) monitoring = runCatching { api.monitoring(title.tmdbId) }.getOrNull()
     }
-    var note by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val close = remember { FocusRequester() }
+    val trailer = remember { FocusRequester() }
+    val showBookmark = title.tmdbId > 0 && title.episode.isBlank() && tab != DiscoverTab.Requests
+    var listed by remember(title.kind, title.tmdbId) { mutableStateOf<Boolean?>(if (title.saved) true else null) }
+    LaunchedEffect(title.kind, title.tmdbId) {
+        if (showBookmark && listed == null) listed = runCatching { api.onWatchlist(title) }.getOrNull()
+    }
+    val details by produceState(title, title.kind, title.tmdbId) {
+        if (title.tmdbId > 0) {
+            try {
+                value = api.discoverDetails(title)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep the shelf metadata when the catalogue is unavailable.
+            }
+        }
+    }
     fun runAction(block: suspend () -> Unit) {
         if (sending) return
         sending = true
@@ -368,25 +471,108 @@ private fun DiscoverDialog(
         }
     }
     Dialog(onDismissRequest = { if (!sending) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        LaunchedEffect(title.canRequest) { close.requestFocus() }
-        Row(Modifier.width(740.dp).clip(RoundedCornerShape(16.dp)).background(SurfaceColor).padding(24.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-            DiscoverPoster(session, title, Modifier.width(184.dp))
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                Text(title.title, color = TextColor, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(title.metadata, color = Accent, fontSize = 14.sp)
-                val scores = listOfNotNull(
-                    (ratings?.imdbRating?.takeIf { it > 0 } ?: title.imdbRating).takeIf { it > 0 }?.let { "IMDb ${formatRating(it)}" },
-                    (ratings?.tmdbRating?.takeIf { it > 0 } ?: title.rating).takeIf { it > 0 }?.let { "TMDb ${formatRating(it)}" },
-                    ratings?.rottenTomatoesRating?.takeIf { it > 0 }?.let { "Rotten Tomatoes $it%" },
-                    ratings?.metacriticRating?.takeIf { it > 0 }?.let { "Metacritic $it" },
-                )
-                if (scores.isNotEmpty()) Text(scores.joinToString("   "), color = TextColor, fontSize = 13.sp)
-                if (title.overview.isNotBlank()) Text(title.overview, color = TextColor, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                if (title.reason.isNotBlank()) Text(title.reason, color = Muted, fontSize = 13.sp)
-                if (title.statusMessage.isNotBlank()) Text(title.statusMessage, color = Muted, fontSize = 13.sp)
+        LaunchedEffect(Unit) { trailer.requestFocus() }
+        val shape = RoundedCornerShape(16.dp)
+        Column(
+            Modifier.width(800.dp).heightIn(max = 480.dp).clip(shape).background(SurfaceColor)
+                .border(1.dp, Line, shape).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            val availability = check
+            Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                DiscoverPoster(session, details, Modifier.width(174.dp))
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(details.title, color = TextColor, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(title.metadata, color = Accent, fontSize = 14.sp)
+                    if (details.genres.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            details.genres.forEach { genre ->
+                                Text(genre, color = Teal, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.background(Teal.copy(alpha = .12f), RoundedCornerShape(6.dp))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp))
+                            }
+                        }
+                    }
+                    val scores = listOfNotNull(
+                        (ratings?.imdbRating?.takeIf { it > 0 } ?: title.imdbRating).takeIf { it > 0 }?.let { "IMDb ${formatRating(it)}" },
+                        (ratings?.tmdbRating?.takeIf { it > 0 } ?: title.rating).takeIf { it > 0 }?.let { "TMDb ${formatRating(it)}" },
+                        ratings?.rottenTomatoesRating?.takeIf { it > 0 }?.let { "Rotten Tomatoes $it%" },
+                        ratings?.metacriticRating?.takeIf { it > 0 }?.let { "Metacritic $it" },
+                    )
+                    if (scores.isNotEmpty()) Text(scores.joinToString("   "), color = TextColor, fontSize = 13.sp)
+                    if (details.overview.isNotBlank()) DiscoverSynopsis(details)
+                    if (title.reason.isNotBlank()) Text(title.reason, color = Muted, fontSize = 13.sp)
+                    if (title.statusMessage.isNotBlank()) Text(title.statusMessage, color = Muted, fontSize = 13.sp)
+                    if (canMonitor && monitoring != null && confirmMonitor) {
+                        val enable = monitoring == false
+                        Text(if (enable) "Automatically download new episodes for everyone. With an empty library for this show, this includes uploads from the last 14 days."
+                            else "Stop automatically downloading new episodes for everyone?", color = Muted, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val cancel = remember { FocusRequester() }
+                            LaunchedEffect(Unit) { cancel.requestFocus() }
+                            DetailButton("Cancel", false, Modifier.focusRequester(cancel)) {
+                                if (!sending) { close.requestFocus(); confirmMonitor = false }
+                            }
+                            DetailButton("Confirm", true) {
+                                runAction {
+                                    monitoring = api.setMonitoring(title.tmdbId, title.title, enable)
+                                    close.requestFocus()
+                                    confirmMonitor = false
+                                }
+                            }
+                        }
+                    }
+                    if (title.canRequest) {
+                        if (attempt > 0) {
+                            Text(availability?.message ?: if (tv && selection == null) "Loading seasons…" else "Checking availability…", color = TextColor, fontSize = 14.sp)
+                        }
+                        availability?.autoApprove?.let {
+                            Text(if (it) "Requests are approved automatically." else "An admin will review your request.", color = Muted, fontSize = 13.sp)
+                        }
+                        if (title.kind == "tv") {
+                            if (title.librarySeasons.isNotEmpty()) Text("In library · Seasons ${title.librarySeasons.joinToString()}", color = Muted, fontSize = 13.sp)
+                            val groups = remember(guide) { guide?.options.orEmpty().groupBy { it.season } }
+                            var season by remember(groups.isEmpty()) { mutableStateOf(groups.keys.firstOrNull()) }
+                            if (groups.isNotEmpty()) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    groups.keys.forEach { number ->
+                                        item(key = number) {
+                                            DetailButton("Season $number", season == number) {
+                                                season = number
+                                                target = null
+                                                manual = ""
+                                            }
+                                        }
+                                    }
+                                }
+                                val choices = groups[season].orEmpty()
+                                key(season) {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(choices.size) { i ->
+                                            val option = choices[i]
+                                            if (option.owned) Text(option.description, color = Muted, fontSize = 13.sp)
+                                            else DetailButton(option.description, target?.label == option.label) {
+                                                manual = ""
+                                                target = option
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            TvTextField(manual, "Request for later · e.g. 2 or S02E03") {
+                                manual = it
+                                target = TvTarget.parse(it)
+                                error = ""
+                            }
+                            if (manual.isNotBlank() && target == null) Text("Enter a season or episode.", color = Accent, fontSize = 13.sp)
+                        }
+                    }
+                    if (error.isNotBlank()) Text(error, color = Accent, fontSize = 13.sp)
+                }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (title.libraryItemId > 0 || (title.inLibrary && title.kind == "tv" && title.episode.isBlank())) {
-                    FocusButton("Open in library", true) {
+                    DetailButton("Library", true, icon = Icons.Filled.VideoLibrary) {
                         runAction {
                             if (title.libraryItemId > 0) onOpen(api.item(title.libraryItemId))
                             else {
@@ -400,130 +586,71 @@ private fun DiscoverDialog(
                         }
                     }
                 }
+                DetailButton("Trailer", false, Modifier.focusRequester(trailer), Icons.Filled.PlayArrow) {
+                    dev.popcorn.api.openTrailer(context, scope, session.server, session.token,
+                        title.kind, title.tmdbId.toString(), details.title, title.year, german = true)
+                }
+                if (showBookmark) {
+                    DetailButton("Watchlist", false, icon = if (listed == true) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        active = listed == true) {
+                        runAction {
+                            val next = !(listed ?: api.onWatchlist(title))
+                            api.setWatchlisted(details, next)
+                            listed = next
+                            onWatchlist(next)
+                        }
+                    }
+                }
                 val actions = title.actions(tab, session)
                 if (actions.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val pending = confirm
-                        if (pending == null) {
-                            actions.forEach { action ->
-                                Pill(action.label, false) { if (!sending) confirm = action }
-                            }
-                        } else {
-                            val cancel = remember { FocusRequester() }
-                            LaunchedEffect(pending) { cancel.requestFocus() }
-                            FocusButton("Back", false, Modifier.focusRequester(cancel)) {
-                                if (!sending) { close.requestFocus(); confirm = null }
-                            }
-                            FocusButton(if (sending) "Saving…" else "Confirm · ${pending.label}", true) {
-                                runAction {
-                                    api.discoverAction(title, pending)
-                                    onAction(pending)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (canMonitor && monitoring != null) {
-                    val enable = monitoring == false
-                    if (confirmMonitor) {
-                        Text(if (enable) "Automatically download new episodes for everyone. With an empty library for this show, this includes uploads from the last 14 days."
-                            else "Stop automatically downloading new episodes for everyone?", color = Muted, fontSize = 13.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val cancel = remember { FocusRequester() }
-                            LaunchedEffect(Unit) { cancel.requestFocus() }
-                            FocusButton("Cancel", false, Modifier.focusRequester(cancel)) {
-                                if (!sending) { close.requestFocus(); confirmMonitor = false }
-                            }
-                            FocusButton("Confirm", true) {
-                                runAction {
-                                    monitoring = api.setMonitoring(title.tmdbId, title.title, enable)
-                                    close.requestFocus()
-                                    confirmMonitor = false
-                                }
-                            }
+                    val pending = confirm
+                    if (pending == null) {
+                        actions.forEach { action ->
+                            DetailButton(action.shortLabel, false, icon = action.icon) { if (!sending) confirm = action }
                         }
                     } else {
-                        Pill(if (enable) "Monitor new episodes" else "Monitoring · Stop", !enable) {
-                            if (!sending) confirmMonitor = true
+                        val cancel = remember { FocusRequester() }
+                        LaunchedEffect(pending) { cancel.requestFocus() }
+                        DetailButton("Back", false, Modifier.focusRequester(cancel)) {
+                            if (!sending) { close.requestFocus(); confirm = null }
+                        }
+                        DetailButton(if (sending) "Saving…" else "Confirm · ${pending.label}", true) {
+                            runAction {
+                                api.discoverAction(title, pending)
+                                onAction(pending)
+                            }
                         }
                     }
                 }
-                val availability = check
+                if (canMonitor && monitoring != null && !confirmMonitor) {
+                    DetailButton(if (monitoring == true) "Stop monitoring" else "Monitor", monitoring == true) {
+                        if (!sending) confirmMonitor = true
+                    }
+                }
                 if (title.canRequest) {
-                    if (attempt > 0) {
-                        Text(availability?.message ?: if (tv && selection == null) "Loading seasons…" else "Checking availability…", color = TextColor, fontSize = 14.sp)
+                    if (attempt == 0 || availability?.state in listOf("busy", "unreachable", "guide_error")) {
+                        DetailButton(if (attempt > 0) "Retry check" else if (tv) "Seasons & episodes" else "Check availability", false) {
+                            if (!sending) { close.requestFocus(); attempt++ }
+                        }
                     }
-                    availability?.autoApprove?.let {
-                        Text(if (it) "Requests are approved automatically." else "An admin will review your request.", color = Muted, fontSize = 13.sp)
+                    val label = if (tv) target?.let { "Request ${it.label}" } else when (availability?.state) {
+                        null -> if (attempt == 0) "Request" else "Request without waiting"
+                        "available" -> "Send request"
+                        "missing", "filtered" -> "Request for later"
+                        else -> "Request anyway"
                     }
-                    if (title.kind == "tv") {
-                        if (title.librarySeasons.isNotEmpty()) Text("In library · Seasons ${title.librarySeasons.joinToString()}", color = Muted, fontSize = 13.sp)
-                        val groups = remember(guide) { guide?.options.orEmpty().groupBy { it.season } }
-                        var season by remember(groups.isEmpty()) { mutableStateOf(groups.keys.firstOrNull()) }
-                        if (groups.isNotEmpty()) {
-                            val seasons = remember { FocusRequester() }
-                            LaunchedEffect(Unit) { seasons.requestFocus() }
-                            LazyRow(Modifier.focusRequester(seasons), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                groups.keys.forEach { number ->
-                                    item(key = number) {
-                                        Pill("Season $number", season == number) {
-                                            season = number
-                                            target = null
-                                            manual = ""
-                                        }
-                                    }
-                                }
-                            }
-                            val choices = groups[season].orEmpty()
-                            key(season) {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(choices.size) { i ->
-                                        val option = choices[i]
-                                        if (option.owned) Text(option.description, color = Muted, fontSize = 13.sp)
-                                        else Pill(option.description, target?.label == option.label) {
-                                            manual = ""
-                                            target = option
-                                        }
-                                    }
-                                }
-                            }
+                    if (label != null && (selection == null || availability != null)) {
+                        val submit = remember { FocusRequester() }
+                        LaunchedEffect(target) {
+                            if (target != null && manual.isEmpty()) submit.requestFocus()
                         }
-                        TvTextField(manual, "Request for later · e.g. 2 or S02E03") {
-                            manual = it
-                            target = TvTarget.parse(it)
-                            error = ""
-                        }
-                        if (manual.isNotBlank() && target == null) Text("Enter a season or episode.", color = Accent, fontSize = 13.sp)
-                    }
-                    TvTextField(note, "Note (optional)") { note = it }
-                }
-                if (error.isNotBlank()) Text(error, color = Accent, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FocusButton("Close", false, Modifier.focusRequester(close)) { if (!sending) onDismiss() }
-                    if (title.canRequest) {
-                        if (attempt == 0 || availability?.state in listOf("busy", "unreachable", "guide_error")) {
-                            FocusButton(if (attempt > 0) "Retry check" else if (tv) "Seasons & episodes" else "Check availability", false) {
-                                if (!sending) { close.requestFocus(); attempt++ }
-                            }
-                        }
-                        val label = if (tv) target?.let { "Request ${it.label}" } else when (availability?.state) {
-                            null -> if (attempt == 0) "Send request" else "Request without waiting"
-                            "available" -> "Send request"
-                            "missing", "filtered" -> "Request for later"
-                            else -> "Request anyway"
-                        }
-                        if (label != null && (selection == null || availability != null)) {
-                            val submit = remember { FocusRequester() }
-                            LaunchedEffect(target) {
-                                if (target != null && manual.isEmpty()) submit.requestFocus()
-                            }
-                            FocusButton(if (sending) "Sending…" else label, true, Modifier.focusRequester(submit)) {
-                                val part = target
-                                runAction { onSent(api.createRequest(title, listOfNotNull(part?.season), note, part?.episode)) }
-                            }
+                        DetailButton(if (sending) "Sending…" else label, true, Modifier.focusRequester(submit)) {
+                            val part = target
+                            runAction { onSent(api.createRequest(details, listOfNotNull(part?.season), "", part?.episode)) }
                         }
                     }
                 }
+                DetailButton("Close", false, Modifier.focusRequester(close), Icons.Filled.Close) { if (!sending) onDismiss() }
             }
         }
     }

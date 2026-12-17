@@ -14,6 +14,8 @@ import (
 )
 
 type watchHistoryEntry struct {
+	Target    string      `json:"target,omitempty"`
+	ShowTitle string      `json:"showTitle,omitempty"`
 	ID        string      `json:"id"`
 	Item      *media.Item `json:"item,omitempty"`
 	Kind      string      `json:"kind"`
@@ -156,14 +158,25 @@ func (a *App) traktWatchHistory(r *http.Request, bearer string, limit int, start
 		title := ""
 		subtitle := ""
 		year := 0
+		target, showTitle := "", ""
 		switch event.Type {
 		case "movie":
 			title = event.Movie.Title
 			year = event.Movie.Year
+			if event.Movie.IDs.TMDb > 0 {
+				target = fmt.Sprintf("movie/%d", event.Movie.IDs.TMDb)
+			}
 		case "episode":
 			title = event.Episode.Title
 			subtitle = fmt.Sprintf("%s · S%02dE%02d", event.Show.Title, event.Episode.Season, event.Episode.Number)
 			year = event.Show.Year
+			showTitle = event.Show.Title
+			if event.Show.IDs.TMDb > 0 {
+				target = fmt.Sprintf("tv/%d/%d/%d", event.Show.IDs.TMDb, event.Episode.Season, event.Episode.Number)
+			}
+			if title == "" {
+				title = showTitle
+			}
 		}
 		if title == "" {
 			continue
@@ -173,7 +186,8 @@ func (a *App) traktWatchHistory(r *http.Request, bearer string, limit int, start
 			watchedAt = parsed.UTC().Format(time.RFC3339)
 		}
 		entries = append(entries, watchHistoryEntry{
-			ID:        fmt.Sprintf("trakt:%d", event.ID),
+			ID:     fmt.Sprintf("trakt:%d", event.ID),
+			Target: target, ShowTitle: showTitle,
 			Kind:      event.Type,
 			Title:     title,
 			Subtitle:  subtitle,

@@ -350,7 +350,7 @@ fun SideNavigation(
             SideNavigationItem(icon = Icons.Filled.History, label = "History", selected = selected == "history", onRight = onExit, onClick = onHistory)
             SideNavigationItem(icon = Icons.Filled.Search, label = "Search", selected = selected == "search", onRight = onExit, onClick = onSearch)
         }
-        UserMenuButton(session, showUpdate, onHistory, onUpdates, onScan, onLogout)
+        UserMenuButton(session, showUpdate, onUpdates, onScan, onLogout)
     }
 }
 
@@ -433,12 +433,28 @@ fun PageTopActions(headerActions: (@Composable () -> Unit)? = null) {
     }
 }
 
+internal enum class WatchlistFilter(val label: String) {
+    All("All"), Library("In library"), Missing("Missing")
+}
+
+@Composable
+private fun MissingTitleDialog(session: Session, title: DiscoverTitle, dismiss: () -> Unit, onBookmark: (Boolean) -> Unit) {
+    var current by remember(title) { mutableStateOf(title) }
+    DiscoverDialog(remember(session) { Api(session) }, session, null, current, onDismiss = dismiss,
+        onOpen = {}, onOpenShow = {}, onAction = {},
+        onWatchlist = { listed ->
+            current = current.copy(saved = listed)
+            onBookmark(listed)
+        },
+        onSent = { current = current.copy(status = it.status, statusMessage = it.statusMessage, requestId = it.requestId) })
+}
+
 @Composable
 fun WatchlistView(
     session: Session?,
     libraries: List<Library>,
-    movies: List<PopItem>,
-    shows: List<ShowSummary>,
+    libraryMovies: List<PopItem>,
+    libraryShows: List<ShowSummary>,
     completedItems: Set<Long>,
     completedShows: Set<String>,
     watchlistItems: Set<Long>,
@@ -460,24 +476,48 @@ fun WatchlistView(
     onShowMenu: (ShowSummary, FocusRequester?) -> Unit,
 ) {
     val memory = LocalBrowseMemory.current
-    var initialFocusPending by remember(movies.firstOrNull()?.id, shows.firstOrNull()?.title) { mutableStateOf(true) }
+    var filter by remember { mutableStateOf(memory.watchlistFilter) }
+    var selected by remember { mutableStateOf<DiscoverTitle?>(null) }
+    var remote by remember(session) { mutableStateOf<List<DiscoverTitle>?>(null) }
+    var missingError by remember(session) { mutableStateOf(false) }
+    var retry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(session, retry) {
+        if (session != null) {
+            missingError = false
+            runCatching { Api(session).missingWatchlist() }
+                .onSuccess { remote = it }.onFailure { missingError = true }
+        }
+    }
+    val movies = if (filter == WatchlistFilter.Missing) emptyList() else libraryMovies
+    val shows = if (filter == WatchlistFilter.Missing) emptyList() else libraryShows
+    val missing = if (filter == WatchlistFilter.Library) emptyList() else remote.orEmpty()
+    val filters = remember { FocusRequester() }
     var restoreContentFocus by remember { mutableStateOf<FocusRequester?>(null) }
-    // Back from a detail page lands on the card that was opened (see
-    // the Home shelves), not on the first card.
     val movieKeys = remember(movies) { movies.map { "movie:${it.id}" } }
     val showKeys = remember(shows) { shows.map { "show:${it.libraryId}:${it.title}" } }
-    val targetKey = remember(movieKeys, showKeys) {
-        memory.watchlistKey?.takeIf { it in movieKeys || it in showKeys } ?: movieKeys.firstOrNull() ?: showKeys.firstOrNull()
-    }
-    val watchlistGridState = remember(movieKeys, showKeys) {
+    val targetKey = remember { memory.watchlistKey }
+    var initialFocusPending by remember { mutableStateOf(targetKey != null) }
+    val watchlistGridState = remember(filter, movieKeys, showKeys) {
         val movieAt = movieKeys.indexOf(targetKey)
         val showAt = showKeys.indexOf(targetKey)
         val gridIndex = when {
-            movieAt >= 0 -> 2 + movieAt
-            showAt >= 0 -> 1 + (if (movieKeys.isNotEmpty()) 1 + movieKeys.size else 0) + 1 + showAt
+            movieAt >= 0 -> 1 + movieAt
+            showAt >= 0 -> (if (movieKeys.isNotEmpty()) 1 + movieKeys.size else 0) + 1 + showAt
             else -> 0
         }
         LazyGridState(firstVisibleItemIndex = gridIndex)
+    }
+    LaunchedEffect(Unit) {
+        if (targetKey !in movieKeys && targetKey !in showKeys) filters.requestFocus()
+    }
+    if (session != null) selected?.let { title ->
+        MissingTitleDialog(session, title, { selected = null }) { listed ->
+            if (!listed) {
+                remote = remote.orEmpty().filterNot { it.identity() == title.identity() }
+                selected = null
+                filters.requestFocus()
+            }
+        }
     }
     AppChrome(
         session,
@@ -497,69 +537,97 @@ fun WatchlistView(
             restoreContentFocus?.let { target -> runCatching { target.requestFocus() }.isSuccess } ?: false
         },
     ) {
-        if (movies.isEmpty() && shows.isEmpty()) {
-            EmptyState("No watchlist items")
-        } else {
-            LazyVerticalGrid(
-            columns = GridCells.Adaptive(120.dp),
-            state = watchlistGridState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 32.dp, end = 32.dp, top = 16.dp, bottom = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                GridSectionHeader("Watchlist", "${movies.size} movies · ${shows.size} shows")
+        Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Watchlist", color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                WatchlistFilter.entries.forEach { option ->
+                    Pill(option.label, option == filter, modifier = if (option == filter) Modifier.focusRequester(filters) else Modifier) {
+                        initialFocusPending = false
+                        memory.watchlistKey = null
+                        restoreContentFocus = filters
+                        filter = option
+                        memory.watchlistFilter = option
+                    }
+                }
+                if (missingError && filter != WatchlistFilter.Library) Pill("Retry missing titles", false) { retry++ }
             }
-            if (movies.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    GridSectionHeader("Movies", "${movies.size} saved", compact = true)
+            if (movies.isEmpty() && shows.isEmpty() && missing.isEmpty()) {
+                EmptyState(when {
+                    filter == WatchlistFilter.Library -> "No saved titles in your library"
+                    missingError -> "Couldn’t load missing titles"
+                    remote == null -> "Loading watchlist…"
+                    filter == WatchlistFilter.Missing -> "No missing titles"
+                    else -> "No watchlist items"
+                })
+            } else LazyVerticalGrid(
+                columns = GridCells.Adaptive(120.dp),
+                state = watchlistGridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 28.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (movies.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        GridSectionHeader("Movies", "${movies.size} saved", compact = true)
+                    }
+                    gridItemsIndexed(movies, key = { _, item -> "movie:${item.id}" }) { index, item ->
+                        val requester = remember { FocusRequester() }
+                        val focusNow = initialFocusPending && movieKeys.getOrNull(index) == targetKey
+                        ItemCard(
+                            session = session,
+                            item = item,
+                            watched = completedItems.contains(item.id),
+                            watchlisted = watchlistItems.contains(item.id),
+                            autoFocus = focusNow,
+                            focusRequester = requester,
+                            onFocus = {
+                                restoreContentFocus = requester
+                                if (focusNow) initialFocusPending = false
+                                memory.watchlistKey = "movie:${item.id}"
+                            },
+                            onClick = { onItem(item) },
+                            onLongClick = { requester -> onItemMenu(item, requester) },
+                        )
+                    }
                 }
-                gridItemsIndexed(movies, key = { _, item -> "movie:${item.id}" }) { index, item ->
-                    val requester = remember { FocusRequester() }
-                    val focusNow = initialFocusPending && movieKeys.getOrNull(index) == targetKey
-                    ItemCard(
-                        session = session,
-                        item = item,
-                        watched = completedItems.contains(item.id),
-                        watchlisted = watchlistItems.contains(item.id),
-                        autoFocus = focusNow,
-                        focusRequester = requester,
-                        onFocus = {
-                            restoreContentFocus = requester
-                            if (focusNow) initialFocusPending = false
-                            memory.watchlistKey = "movie:${item.id}"
-                        },
-                        onClick = { onItem(item) },
-                        onLongClick = { requester -> onItemMenu(item, requester) },
-                    )
+                if (shows.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        GridSectionHeader("TV Shows", "${shows.size} saved", compact = true)
+                    }
+                    gridItemsIndexed(shows, key = { _, show -> "show:${show.libraryId}:${show.title}" }) { index, show ->
+                        val requester = remember { FocusRequester() }
+                        val focusNow = initialFocusPending && showKeys.getOrNull(index) == targetKey
+                        ShowCard(
+                            session = session,
+                            show = show,
+                            watched = completedShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
+                            watchlisted = watchlistShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
+                            autoFocus = focusNow,
+                            focusRequester = requester,
+                            onFocus = {
+                                restoreContentFocus = requester
+                                if (focusNow) initialFocusPending = false
+                                memory.watchlistKey = "show:${show.libraryId}:${show.title}"
+                            },
+                            onClick = { onShow(show) },
+                            onLongClick = { requester -> onShowMenu(show, requester) },
+                        )
+                    }
+                }
+                if (missing.isNotEmpty() && session != null) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        GridSectionHeader("Missing", "${missing.size} saved", compact = true)
+                    }
+                    gridItemsIndexed(missing, key = { _, title -> "missing:${title.identity()}" }) { _, title ->
+                        val requester = remember { FocusRequester() }
+                        DiscoverCard(session, title, Modifier.focusRequester(requester),
+                            onFocus = { restoreContentFocus = requester; memory.watchlistKey = null },
+                            onClick = { selected = title })
+                    }
                 }
             }
-            if (shows.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    GridSectionHeader("TV Shows", "${shows.size} saved", compact = true)
-                }
-                gridItemsIndexed(shows, key = { _, show -> "show:${show.libraryId}:${show.title}" }) { index, show ->
-                    val requester = remember { FocusRequester() }
-                    val focusNow = initialFocusPending && showKeys.getOrNull(index) == targetKey
-                    ShowCard(
-                        session = session,
-                        show = show,
-                        watched = completedShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
-                        watchlisted = watchlistShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
-                        autoFocus = focusNow,
-                        focusRequester = requester,
-                        onFocus = {
-                            restoreContentFocus = requester
-                            if (focusNow) initialFocusPending = false
-                            memory.watchlistKey = "show:${show.libraryId}:${show.title}"
-                        },
-                        onClick = { onShow(show) },
-                        onLongClick = { requester -> onShowMenu(show, requester) },
-                    )
-                }
-            }
-        }
         }
     }
 }
@@ -593,6 +661,8 @@ fun HistoryView(
     onScan: () -> Unit,
     onLogout: () -> Unit,
     onItem: (PopItem) -> Unit,
+    onFind: (String) -> Unit,
+    onWatchlistChanged: () -> Unit,
 ) {
     val memory = LocalBrowseMemory.current
     // Shown from the last load at once and refreshed behind it: every visit
@@ -602,7 +672,10 @@ fun HistoryView(
     var error by remember(session?.token) { mutableStateOf("") }
     var restoreContentFocus by remember { mutableStateOf<FocusRequester?>(null) }
     val restoreIndex = remember { memory.focusIndex }
-    val historyContext = LocalContext.current
+    var selected by remember { mutableStateOf<DiscoverTitle?>(null) }
+    if (session != null) selected?.let { title ->
+        MissingTitleDialog(session, title, { selected = null }) { onWatchlistChanged() }
+    }
     val historyListState = rememberLazyListState(initialFirstVisibleItemIndex = restoreIndex)
 
     LaunchedEffect(session?.token) {
@@ -664,12 +737,12 @@ fun HistoryView(
                                 restoreContentFocus = requester
                                 memory.focusIndex = index
                             },
-                            // Trakt plays of titles this server doesn't have did
-                            // nothing on OK, with no hint why.
                             onClick = {
-                                val target = entry.item
-                                if (target != null) onItem(target)
-                                else android.widget.Toast.makeText(historyContext, "Not in this library", android.widget.Toast.LENGTH_SHORT).show()
+                                when {
+                                    entry.item != null -> onItem(entry.item)
+                                    entry.discovery != null -> selected = entry.discovery
+                                    else -> onFind(entry.subtitle.substringBefore(" · S").ifBlank { entry.title })
+                                }
                             },
                         )
                     }
@@ -730,7 +803,7 @@ private fun HistoryListRow(
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(historyTimestamp(entry.watchedAt), color = Muted, fontSize = 12.sp)
-            if (entry.item == null) Text("Trakt", color = Teal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            if (entry.item == null) Text(if (entry.discovery != null) "Missing" else "Find title", color = Teal, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -1341,7 +1414,6 @@ private fun tvExclusionSizeLabel(bytes: Long): String {
 private fun UserMenuButton(
     session: Session?,
     showUpdate: Boolean,
-    onHistory: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
     onLogout: () -> Unit,
@@ -1373,10 +1445,6 @@ private fun UserMenuButton(
                 page = page,
                 showUpdate = showUpdate,
                 onPage = { page = it },
-                onHistory = {
-                    close(restoreFocus = false)
-                    onHistory()
-                },
                 onUpdates = {
                     close(restoreFocus = false)
                     onUpdates()
@@ -1441,7 +1509,6 @@ private fun UserMenuDrawer(
     page: UserMenuPage,
     showUpdate: Boolean,
     onPage: (UserMenuPage) -> Unit,
-    onHistory: () -> Unit,
     onUpdates: () -> Unit,
     onScan: () -> Unit,
     onLogout: () -> Unit,
@@ -1460,7 +1527,6 @@ private fun UserMenuDrawer(
     val scope = rememberCoroutineScope()
     val entries = when (page) {
         UserMenuPage.Root -> buildList {
-            add(UserDrawerEntry("Watch history", Icons.Filled.History, action = onHistory))
             add(UserDrawerEntry("Not interested", Icons.Filled.Block, action = { onPage(UserMenuPage.NotInterested) }))
             add(UserDrawerEntry("Sign in a phone", Icons.Filled.QrCode2, "QR code", action = { onPage(UserMenuPage.PhoneLogin) }))
             add(UserDrawerEntry("Preferred audio", Icons.AutoMirrored.Filled.VolumeUp, audioOptions.firstOrNull { it.first == PlaybackPrefs.audioLang }?.second.orEmpty(), action = { onPage(UserMenuPage.Audio) }))
@@ -2125,6 +2191,7 @@ internal class BrowseMemory {
     var searchKey: String? = null
     var searchOptions = SearchOptions()
     var watchlistKey: String? = null
+    var watchlistFilter = WatchlistFilter.All
     var sectionId: String? = null
     var key: Any? = null
     var heroIndex = 0

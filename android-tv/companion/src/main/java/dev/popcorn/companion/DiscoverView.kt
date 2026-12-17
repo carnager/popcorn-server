@@ -1,5 +1,8 @@
 package dev.popcorn.companion
 
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import dev.popcorn.api.TvTarget
 
 import androidx.compose.foundation.lazy.LazyRow
@@ -75,6 +78,8 @@ import java.time.format.DateTimeFormatter
 fun DiscoverPage(
     session: Session,
     chip: DiscoverChip,
+    movieMix: List<RequestSearchHit>,
+    onMix: (List<RequestSearchHit>) -> Unit,
     onChip: (DiscoverChip) -> Unit,
     kind: String,
     onKind: (String) -> Unit,
@@ -123,6 +128,7 @@ fun DiscoverPage(
     var openedEntry by remember { mutableStateOf<TraktEntry?>(null) }
     var requestDialogTarget by remember { mutableStateOf<RequestDraft?>(null) }
     var recentVersion by remember { mutableStateOf(0) }
+    var mixQuery by remember(chip) { mutableStateOf("") }
     var requestFilter by remember { mutableStateOf("active") }
 
     val activeRequestCount = remember(requests) { requests.count { it.isActive } }
@@ -231,7 +237,12 @@ fun DiscoverPage(
                     )
                 }
 
-                if (chip == DiscoverChip.Upcoming) {
+                if (chip == DiscoverChip.Mixer) {
+                    MovieMixer(session, movieMix, mixQuery, { mixQuery = it }) {
+                        mixQuery = ""
+                        onMix(it)
+                    }
+                } else if (chip == DiscoverChip.Upcoming) {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,6 +261,11 @@ fun DiscoverPage(
                 }
 
                 when {
+                    chip == DiscoverChip.Mixer && mixQuery.isNotBlank() -> Unit
+                    chip == DiscoverChip.Mixer && movieMix.isEmpty() -> DiscoverNotice(
+                        "What are you in the mood for?",
+                        "Choose up to four movies. Suggestions shared by several picks come first.",
+                    )
                     loading && entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
                     }
@@ -268,7 +284,7 @@ fun DiscoverPage(
                                 session = session,
                                 entry = entry,
                                 wanted = wantedKeys.contains(entry.mediaRequestKey),
-                                showHide = chip == DiscoverChip.ForYou,
+                                showHide = chip == DiscoverChip.ForYou || chip == DiscoverChip.Mixer,
                                 canRequest = canRequest,
                                 requestStatus = effectiveStatus,
                                 requestProgress = effectiveProgress,
@@ -648,7 +664,7 @@ private fun RequestSearchRow(
 }
 
 @Composable
-private fun RequestsListContent(
+internal fun RequestsListContent(
     session: Session,
     requests: List<MediaRequest>,
     filter: String,
@@ -658,9 +674,11 @@ private fun RequestsListContent(
     onCancel: (MediaRequest) -> Unit,
     onApprove: (MediaRequest) -> Unit,
     onDecline: (MediaRequest) -> Unit,
+    moderation: Boolean = false,
 ) {
     val visible = remember(requests, filter, session.userId) {
         when (filter) {
+            "pending" -> requests.filter { it.status == "pending" }
             "active" -> requests.filter { it.isActive }
             "mine" -> requests.filter { it.userId == session.userId }
             else -> requests
@@ -672,9 +690,10 @@ private fun RequestsListContent(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (moderation) DiscoverPill("Pending", filter == "pending", small = true) { onFilter("pending") }
             DiscoverPill("Active", filter == "active", small = true) { onFilter("active") }
             DiscoverPill("All (${requests.size})", filter == "all", small = true) { onFilter("all") }
-            if (session.isAdmin) {
+            if (session.isAdmin && !moderation) {
                 DiscoverPill("Mine", filter == "mine", small = true) { onFilter("mine") }
             }
         }
@@ -684,6 +703,7 @@ private fun RequestsListContent(
                 CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
             }
             error.isNotBlank() -> DiscoverNotice("Could not load requests", error)
+            visible.isEmpty() && filter == "pending" -> DiscoverNotice("All caught up", "No requests are waiting for approval.")
             visible.isEmpty() -> DiscoverNotice(
                 if (filter == "active") "No active requests" else "No requests yet",
                 "Use the Request tab to search TMDb and request movies or TV shows.",
@@ -696,6 +716,7 @@ private fun RequestsListContent(
                     RequestCard(
                         session = session,
                         req = req,
+                        moderation = moderation,
                         onCancel = { onCancel(req) },
                         onApprove = { onApprove(req) },
                         onDecline = { onDecline(req) },
@@ -710,6 +731,7 @@ private fun RequestsListContent(
 private fun RequestCard(
     session: Session,
     req: MediaRequest,
+    moderation: Boolean,
     onCancel: () -> Unit,
     onApprove: () -> Unit,
     onDecline: () -> Unit,
@@ -792,6 +814,11 @@ private fun RequestCard(
                 Text("\"${req.note}\"", color = Muted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
 
+            if (moderation && session.isAdmin && req.kind == "tv" && req.tmdbId > 0) {
+                var expanded by remember(req.id) { mutableStateOf(false) }
+                if (expanded) PhoneMonitor(session, req.tmdbId, req.title)
+                else DiscoverAction("Monitoring", Icons.Default.Bookmark) { expanded = true }
+            }
             val canModerate = session.isAdmin && req.status == "pending"
             val canRemove = session.isAdmin || req.userId == session.userId
             if (canModerate || canRemove) {
@@ -867,6 +894,7 @@ private fun RequestConfirmSheet(
                         draft.year.takeIf { it > 0 }?.toString(),
                     ).joinToString(" · ")
                     Text(meta, color = Muted, fontSize = 13.sp)
+                    TrailerAction(session, draft.kind, draft.tmdbId, draft.title, draft.year)
                     if (draft.librarySeasons.isNotEmpty()) {
                         Text(
                             "In library: ${formatSeasonsCompact(draft.librarySeasons)}",
@@ -934,7 +962,7 @@ private fun RequestConfirmSheet(
             } else {
                 Text("Already requested", color = Teal, fontWeight = FontWeight.SemiBold)
             }
-            if (tv && session.isAdmin) PhoneMonitor(session, draft)
+            if (tv && session.isAdmin) PhoneMonitor(session, draft.tmdbId, draft.title)
             DiscoverAction("Close", Icons.Default.Close, onClick = onDismiss)
         }
     }
@@ -983,18 +1011,18 @@ private fun PhoneTvPicker(options: List<TvTarget>, target: TvTarget?, choose: (T
 }
 
 @Composable
-private fun PhoneMonitor(session: Session, draft: RequestDraft) {
+private fun PhoneMonitor(session: Session, tmdbId: Int, title: String) {
     val api = remember(session) { Api(session) }
-    var enabled by remember(draft) { mutableStateOf<Boolean?>(null) }
-    var confirm by remember(draft) { mutableStateOf(false) }
-    var saving by remember(draft) { mutableStateOf(false) }
-    var failed by remember(draft) { mutableStateOf(false) }
-    var retry by remember(draft) { mutableStateOf(0) }
-    LaunchedEffect(draft, retry, saving) {
+    var enabled by remember(tmdbId) { mutableStateOf<Boolean?>(null) }
+    var confirm by remember(tmdbId) { mutableStateOf(false) }
+    var saving by remember(tmdbId) { mutableStateOf(false) }
+    var failed by remember(tmdbId) { mutableStateOf(false) }
+    var retry by remember(tmdbId) { mutableStateOf(0) }
+    LaunchedEffect(tmdbId, retry, saving) {
         failed = false
         try {
-            enabled = if (saving) api.setMonitoring(draft.tmdbId, draft.title, enabled != true)
-                else api.monitoring(draft.tmdbId)
+            enabled = if (saving) api.setMonitoring(tmdbId, title, enabled != true)
+                else api.monitoring(tmdbId)
             confirm = false
         } catch (e: CancellationException) {
             throw e
@@ -1008,7 +1036,7 @@ private fun PhoneMonitor(session: Session, draft: RequestDraft) {
     when {
         failed -> DiscoverAction("Monitoring unavailable · Retry", Icons.Default.Refresh) { retry++ }
         saving -> Text("Saving…", color = Muted)
-        enabled == null -> Unit
+        enabled == null -> Text("Checking monitoring…", color = Muted)
         confirm -> {
             Text(if (enabled == true) "Stop automatically downloading new episodes for everyone?"
                 else "Automatically download new episodes for everyone. With no episodes in the library, this includes uploads from the last 14 days.",
@@ -1068,6 +1096,7 @@ private fun DiscoverSheet(
                     if (entry.genres.isNotBlank()) {
                         Text(entry.genres, color = Teal.copy(alpha = .86f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
+                    TrailerAction(session, entry.requestKind, if (entry.kind == "episode") entry.showTmdbId else entry.tmdbId, entry.displayTitle, entry.year)
                     if (entry.kind == "episode" && entry.season > 0) {
                         Text("S%02dE%02d".format(entry.season, entry.episode), color = Muted, fontSize = 13.sp)
                     }
@@ -1246,7 +1275,7 @@ private fun StatusPill(label: String, color: Color) {
 }
 
 @Composable
-private fun DiscoverPill(label: String, selected: Boolean, small: Boolean = false, onClick: () -> Unit) {
+internal fun DiscoverPill(label: String, selected: Boolean, small: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(99.dp))
@@ -1262,6 +1291,16 @@ private fun DiscoverPill(label: String, selected: Boolean, small: Boolean = fals
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun TrailerAction(session: Session, kind: String, id: Int, title: String, year: Int) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    DiscoverAction("Trailer", Icons.Default.PlayCircleOutline) {
+        dev.popcorn.api.openTrailer(context, scope, session.server, session.token, kind, id.toString(),
+            title, year, session.metadataLanguage.startsWith("de"))
     }
 }
 
@@ -1296,6 +1335,7 @@ private fun DiscoverNotice(title: String, body: String) {
 private fun emptyTitle(chip: DiscoverChip, upcomingTab: String): String = when (chip) {
     DiscoverChip.Trending -> "No trending titles"
     DiscoverChip.History -> "No plays yet"
+    DiscoverChip.Mixer -> "No new suggestions"
     DiscoverChip.ForYou -> "No suggestions right now"
     DiscoverChip.Wanted -> "No saved titles yet"
     DiscoverChip.Upcoming -> if (upcomingTab == "recs") "No upcoming picks right now" else "Nothing airing soon"
@@ -1306,6 +1346,7 @@ private fun emptyTitle(chip: DiscoverChip, upcomingTab: String): String = when (
 private fun emptyBody(chip: DiscoverChip, upcomingTab: String): String = when (chip) {
     DiscoverChip.Trending -> "Refresh to try again."
     DiscoverChip.History -> "Your recent Caramel viewing history will appear here."
+    DiscoverChip.Mixer -> "Try another combination of movies."
     DiscoverChip.ForYou -> "Recommendations use your Caramel history, ratings, saved titles and genre preferences."
     DiscoverChip.Wanted -> "Save titles in Caramel to find them here."
     DiscoverChip.Upcoming -> if (upcomingTab == "recs") {
@@ -1370,5 +1411,71 @@ private fun airsIn(airedAt: String): String? {
         days == 1L -> "tomorrow"
         days < 14 -> "in $days days"
         else -> date.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+    }
+}
+
+@Composable
+private fun MovieMixer(
+    session: Session,
+    movies: List<RequestSearchHit>,
+    query: String,
+    onQuery: (String) -> Unit,
+    change: (List<RequestSearchHit>) -> Unit,
+) {
+    val term = query.trim()
+    var hits by remember(term) { mutableStateOf<List<RequestSearchHit>?>(null) }
+    var error by remember(term) { mutableStateOf("") }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(term) {
+        if (term.length < 2) return@LaunchedEffect
+        kotlinx.coroutines.delay(300)
+        try {
+            hits = Api(session).requestsSearch(term, "movie")
+                .filter { it.kind == "movie" && it.tmdbId > 0 && movies.none { m -> m.tmdbId == it.tmdbId } }
+                .distinctBy { it.tmdbId }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "Movie search failed"
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (movies.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                movies.forEach { movie ->
+                    DiscoverPill("${movie.title}  ×", true, small = true) { change(movies - movie) }
+                }
+            }
+        }
+        if (movies.size < 4) Row(verticalAlignment = Alignment.CenterVertically) {
+            PopTextField(query, onQuery, "Add a movie · ${movies.size}/4", Modifier.weight(1f))
+            if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onQuery("") }) {
+                Icon(Icons.Default.Close, "Clear search", tint = Muted)
+            }
+        }
+        when {
+            term.isEmpty() -> Unit
+            term.length < 2 -> Text("Type at least two characters", color = Muted)
+            error.isNotBlank() -> Text(error, color = ErrorRed)
+            hits == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            hits.isNullOrEmpty() -> Text("No other matches", color = Muted)
+            else -> LazyColumn(Modifier.imePadding()) {
+                items(hits.orEmpty(), key = { it.tmdbId }) { movie ->
+                    Row(Modifier.fillMaxWidth().clickable {
+                        keyboard?.hide()
+                        change(movies + movie)
+                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PosterImage(session, movie.posterUrl, Modifier.width(42.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(movie.title, color = TextColor, fontWeight = FontWeight.Bold)
+                            if (movie.year > 0) Text(movie.year.toString(), color = Muted)
+                        }
+                        Icon(Icons.Default.Add, "Add to mix", tint = Accent)
+                    }
+                }
+            }
+        }
     }
 }

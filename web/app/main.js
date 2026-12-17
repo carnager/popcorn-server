@@ -61,8 +61,8 @@ setRoutes([
       prefetch(R.upcomingRecs("all", 45));
     },
   },
-  { name: "watchlist", match: (p) => (p[0] === "watchlist" ? {} : null), view: () => html`<${WatchlistView} />` },
-  { name: "history", match: (p) => (p[0] === "history" ? {} : null), view: () => html`<${HistoryView} />` },
+  { name: "watchlist", match: (p) => (p[0] === "watchlist" ? {} : null), view: (_, loc, user) => html`<${WatchlistView} query=${loc.query} caramel=${user?.caramel} />` },
+  { name: "history", match: (p) => (p[0] === "history" ? {} : null), view: (_, loc, user) => html`<${HistoryView} caramel=${user?.caramel} />` },
   {
     name: "actor",
     match: (p) => (p[0] === "actor" && p[1] ? { name: p.slice(1).join("/") } : null),

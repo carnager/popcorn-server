@@ -5,7 +5,7 @@
 // were open is remembered per filter set, so coming Back from a detail page
 // re-renders the same grid from memory at the same scroll position.
 import { html, useState, useEffect, useLayoutEffect, useRef, cx } from "../lib/html.js";
-import { useResource, useResources, prefetch, fetchNow } from "../lib/cache.js";
+import { useResource, useResources, prefetch, fetchNow, peek } from "../lib/cache.js";
 import { R } from "../lib/resources.js";
 import { replaceQuery } from "../lib/router.js";
 import { ItemCard, ShowCard, SkeletonCard } from "../ui/cards.js";
@@ -25,9 +25,37 @@ const SORTS = [
 const SEEN = [["", "All"], ["unseen", "Unseen"], ["started", "In progress"], ["seen", "Seen"]];
 const RATINGS = [["", "Any rating"], ["6", "6+"], ["7", "7+"], ["8", "8+"]];
 
-function readFilters(query) {
+// A link can override the saved order without changing it. Only a choice
+// in the Sort menu updates the preference for this account and library.
+function sortKey(libraryId) {
+  const id = peek("me")?.id;
+  return id ? `cinnamon.sort:${id}:${libraryId}` : null;
+}
+
+function savedSort(libraryId) {
+  const key = sortKey(libraryId);
+  try {
+    const value = key && localStorage.getItem(key);
+    return SORTS.some(([sort]) => sort === value) ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+function selectSort(libraryId, sort) {
+  const key = sortKey(libraryId);
+  if (key) {
+    try {
+      if (sort) localStorage.setItem(key, sort);
+      else localStorage.removeItem(key);
+    } catch { /* The URL still works when storage is disabled. */ }
+  }
+  replaceQuery({ sort });
+}
+
+function readFilters(libraryId, query) {
   return {
-    sort: query.get("sort") || "",
+    sort: query.get("sort") ?? savedSort(libraryId),
     seen: query.get("seen") || "",
     genre: query.get("genre") || "",
     decades: query.get("decades") || "",
@@ -94,7 +122,7 @@ function Toolbar({ library, filters, total }) {
   const anyFilter = filters.seen || filters.genre || filters.decades || filters.minRating;
   return html`<div class="toolbar">
     <div class="toolbar-filters">
-      <${FilterMenu} label="Sort" value=${filters.sort} options=${SORTS} onChange=${(v) => set({ sort: v })} />
+      <${FilterMenu} label="Sort" value=${filters.sort} options=${SORTS} onChange=${(v) => selectSort(library.id, v)} />
       <${FilterMenu} label="Show" value=${filters.seen} options=${SEEN} onChange=${(v) => set({ seen: v })} />
       <${FilterMenu} label="Genre" value=${filters.genre} multi options=${(genres || []).map((g) => [g, g])} onChange=${(v) => set({ genre: v })} />
       <${FilterMenu} label="Decade" value=${filters.decades} multi options=${(decades || []).slice().sort((a, b) => b - a).map((d) => [String(d), `${d}s`])} onChange=${(v) => set({ decades: v })} />
@@ -110,7 +138,7 @@ export function LibraryView({ libraryId, query }) {
   const library = (libraries || []).find((l) => l.id === libraryId);
   if (loading) return html`<main class="page library"><div class="grid">${Array.from({ length: 18 }, (_, i) => html`<${SkeletonCard} key=${i} />`)}</div></main>`;
   if (!library) return html`<main class="page"><${Empty} title="Library not found" /></main>`;
-  return html`<${LibraryGrid} key=${library.id} library=${library} filters=${readFilters(query)} />`;
+  return html`<${LibraryGrid} key=${library.id} library=${library} filters=${readFilters(library.id, query)} />`;
 }
 
 // Jump-to-letter rail. Only valid for a title-sorted list without seen/rating
@@ -318,5 +346,5 @@ function LibraryGrid({ library, filters }) {
 
 export function prefetchLibrary(library, query) {
   if (!library) return;
-  prefetch(R.libraryPage(library, readFilters(query || new URLSearchParams()), 0, PAGE));
+  prefetch(R.libraryPage(library, readFilters(library.id, query || new URLSearchParams()), 0, PAGE));
 }

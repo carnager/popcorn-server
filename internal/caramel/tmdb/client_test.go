@@ -273,3 +273,28 @@ func TestBilingual(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 }
+
+func TestTrailer(t *testing.T) {
+	c := mock(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/tv/3/videos":
+			if r.URL.Query().Get("language") == "de-DE" {
+				fmt.Fprint(w, `{"results":[{"site":"YouTube","type":"Clip","key":"abcdefghijk"},{"site":"YouTube","type":"Trailer","key":"bad&url=123"},{"site":"Vimeo","type":"Trailer","key":"abcdefghijk"}]}`)
+				return
+			}
+			fmt.Fprint(w, `{"results":[{"site":"YouTube","type":"Trailer","key":"abcdefghijk"},{"site":"YouTube","type":"Trailer","key":"ZYX_987-654","official":true}]}`)
+		case "/movie/1/videos":
+			fmt.Fprint(w, `{"results":[]}`)
+		default:
+			t.Error(r.URL)
+		}
+	})
+	for path, want := range map[string]string{"tv/3?language=de-DE": `{"key":"ZYX_987-654"}`, "movie/1": `{"key":""}`} {
+		if w := read(c, "trailer/"+path); w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if w := read(c, "trailer/person/1"); w.Code == 200 {
+		t.Fatal("accepted person")
+	}
+}

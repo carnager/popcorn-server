@@ -10,9 +10,8 @@ import org.json.JSONObject
 enum class DiscoverTab(val label: String, val shelf: dev.popcorn.api.Shelf? = null) {
     Trending("Trending", dev.popcorn.api.Shelf.Trending),
     ForYou("For you", dev.popcorn.api.Shelf.ForYou),
-    Wanted("Saved", dev.popcorn.api.Shelf.Saved),
-    History("History", dev.popcorn.api.Shelf.History),
-    Browse("Search"),
+    Mixer("Movie mixer", dev.popcorn.api.Shelf.Mixer),
+    Browse("tee-stube"),
     Upcoming("Upcoming"),
     Requests("Requests"),
 }
@@ -44,6 +43,7 @@ data class DiscoverTitle(
     val saved: Boolean = false,
     val libraryTitle: String = "",
     val libraryId: String = "",
+    val genres: List<String> = emptyList(),
 ) {
     val canRequest: Boolean get() = tmdbId > 0 && episode.isBlank() &&
         (!inLibrary || kind == "tv") && (status in listOf("", "failed", "declined") || (kind == "tv" && status == "available"))
@@ -69,6 +69,23 @@ data class DiscoverTitle(
 
 }
 
+private fun genreNames(row: JSONObject): List<String> {
+    val genres = row.optJSONArray("genres")
+    val names = if (genres != null) {
+        (0 until genres.length()).map { genres.optJSONObject(it)?.optString("name") ?: genres.optString(it) }
+    } else {
+        row.optString("genres").split(',', '|')
+    }
+    return names.map { it.trim() }.filter { it.isNotEmpty() && it != "null" }.distinct()
+}
+
+internal fun DiscoverTitle.withDetails(row: JSONObject): DiscoverTitle = copy(
+    genres = genreNames(row).ifEmpty { genres },
+    title = row.optString(if (kind == "tv") "name" else "title").ifBlank { title },
+    posterUrl = row.optString("poster_path").takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/w500$it" } ?: posterUrl,
+    overview = if (episode.isBlank()) row.optString("overview").ifBlank { overview } else overview,
+)
+
 // Trakt's calendar carries episode IDs. Ratings use the series ID and an
 // airing is informational, never an implicit request for the entire show.
 internal fun discoverTitle(row: JSONObject): DiscoverTitle {
@@ -84,6 +101,7 @@ internal fun discoverTitle(row: JSONObject): DiscoverTitle {
         year = row.optInt("year"),
         posterUrl = row.optString("posterUrl"),
         overview = row.optString("overview"),
+        genres = genreNames(row),
         releaseDate = row.optString("releaseDate").ifBlank { row.optString("airedAt").take(10) },
         rating = row.optDouble("rating", 0.0),
         imdbRating = if (episode) 0.0 else row.optDouble("imdbRating", 0.0),
@@ -105,11 +123,11 @@ internal fun discoverTitle(row: JSONObject): DiscoverTitle {
 }
 
 internal enum class DiscoverAction(val label: String) {
-    Add("Save"), Remove("Remove from Saved"), Hide("Hide suggestion"),
+    Hide("Hide suggestion"),
     Approve("Approve"), Decline("Decline"), Cancel("Cancel request")
 }
 
-internal fun DiscoverTitle.actions(tab: DiscoverTab, session: Session) = buildList {
+internal fun DiscoverTitle.actions(tab: DiscoverTab?, session: Session) = buildList {
     if (tab == DiscoverTab.Requests) {
         if (requestId > 0 && status == "pending") {
             if (session.isAdmin) {
@@ -119,8 +137,7 @@ internal fun DiscoverTitle.actions(tab: DiscoverTab, session: Session) = buildLi
             if (ownerId == session.userId) add(DiscoverAction.Cancel)
         }
     } else if (episode.isBlank() && (tmdbId > 0 || imdbId.isNotBlank())) {
-        add(if (saved || tab == DiscoverTab.Wanted) DiscoverAction.Remove else DiscoverAction.Add)
-        if (tab == DiscoverTab.ForYou) add(DiscoverAction.Hide)
+        if (tab == DiscoverTab.ForYou || tab == DiscoverTab.Mixer) add(DiscoverAction.Hide)
     }
 }
 
@@ -133,3 +150,16 @@ internal fun recentSections(rows: List<DiscoverTitle>) =
         val positions = rows.indices.filter { rows[it].kind == section.kind }
         if (positions.isEmpty()) null else section to positions
     }
+
+
+// A missing episode opens its series, with the episode coordinates kept as context.
+internal fun historyTitle(row: JSONObject): DiscoverTitle? {
+    val parts = row.optString("target").split('/')
+    val kind = parts.first()
+    val id = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+    if (kind != "movie" && kind != "tv") return null
+    val name = row.optString("showTitle").ifBlank { row.optString("title") }
+    val reason = if (kind == "tv" && parts.size == 4) "Watched · S${parts[2]} E${parts[3]}" else ""
+    return discoverTitle(JSONObject().put("kind", kind).put("tmdbId", id).put("title", name)
+        .put("year", row.optInt("year")).put("reason", reason))
+}

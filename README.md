@@ -213,11 +213,29 @@ login and Trakt credentials. Saved and Watchlist share a single list. The
 library client shows playable matches, and Caramel can also save a title
 before its files arrive. A matching TMDb movie or show ID connects the two.
 
+Open **Movie mixer** from Caramel’s Home or Discover page on the web,
+or from the Caramel tab on the phone and Android TV. Search for one to
+four movies and select each one to add it. Remove a pick with × to try
+a different combination. The mix updates as you go. Selecting a search
+result in the mixer never requests or saves it.
+
+The mixer puts films recommended for multiple picks first. It also uses
+shared genres, your genre preferences and TMDb’s ranking. It skips your
+picks, watched and rated movies, hidden titles and disliked genres.
+The mix is temporary and uses the existing TMDb configuration.
+
 Without a linked Trakt account, Caramel includes completed movies and
 episodes from libraries the user can access. Popcorn keeps one current
 position per file. Manual plays and imported history retain individual
 rewatches without changing that position. The Popcorn history page includes
 manual plays alongside its local or live Trakt feed.
+
+To keep legacy Caramel bookmarks and proxies after migration, set
+`caramelCompatListen` under `[server]` in the main Popcorn configuration.
+Use explicit IP addresses and ports, for example `["192.168.1.10:8099"]`.
+Direct visits redirect to the main listener under `/caramel/`. Proxies that
+strip the prefix and send `X-Forwarded-Proto` continue to work. A legacy
+`-caramel-config` file with `compat_listen` overrides this list.
 
 #### Upgrading a two-database installation
 

@@ -410,6 +410,7 @@ kbd { font: 600 11px/1 var(--font); padding: 3px 6px; border-radius: 5px; border
 .page-head .count { font-size: 14px; }
 
 /* ---------- History ---------- */
+.history .page-head { flex-wrap: wrap; }
 .history-list { list-style: none; margin: 0; padding: 0; max-width: 980px; }
 .history-row { display: flex; align-items: center; gap: 14px; padding: 8px 10px; margin: 0 -10px; border-radius: var(--radius); transition: background var(--fast); }
 a.history-row:hover { background: var(--surface); }

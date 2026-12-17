@@ -1,3 +1,4 @@
+import { Trailer } from "../ui/trailer.js";
 // Show page: header like a detail page, season tabs (in the URL, replaced not
 // pushed), and episodes as a list with stills, descriptions and state.
 import { html, useState, cx } from "../lib/html.js";
@@ -133,6 +134,7 @@ export function ShowView({ libraryId, title, query }) {
           ${next && html`<button type="button" class="btn btn-primary btn-lg" onClick=${() => playItem(next)}>
             <${Icon} name="play" size=${20} /> ${itemProgress(next.id)?.positionMs > 30_000 ? "Resume" : "Play"} S${next.seasonNumber}·E${next.episodeNumber}
           </button>`}
+          <${Trailer} item=${show} kind="tv" />
           <${ToggleButton} on=${watchlisted} onLabel="On watchlist" offLabel="Watchlist" icon="bookmark" onIcon="bookmarkFilled" onClick=${() => setShowWatchlisted(show, !watchlisted)} />
           <${ToggleButton} on=${seen} onLabel="Seen" offLabel="Mark show seen" icon="checkCircle" onClick=${() => setShowPreference(show, seen ? "unwatched" : "seen")} />
           <${ToggleButton} on=${excluded} onLabel="Not interested" offLabel="Not interested" icon="eyeOff" onClick=${() => setShowPreference(show, excluded ? "unwatched" : "not_interested")} />

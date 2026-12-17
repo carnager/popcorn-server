@@ -25,12 +25,6 @@ export function playTrailer(item) {
   navigate(`/watch/${encodeURIComponent(item.id)}/trailer`);
 }
 
-// A title without a local trailer: search for one.
-export function searchTrailer(item) {
-  const query = [item.title, item.year, "trailer"].filter(Boolean).join(" ");
-  window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`, "_blank", "noopener");
-}
-
 // The start options requested for this item, once. startMs null means resume.
 export function takeStart(itemId) {
   const request = pending;

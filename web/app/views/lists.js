@@ -1,6 +1,6 @@
 // List pages: search, watchlist, watch history, and a person's filmography.
 import { html, useState, cx } from "../lib/html.js";
-import { useResource, seed } from "../lib/cache.js";
+import { useResource, seed, setData } from "../lib/cache.js";
 import { Link, replaceQuery } from "../lib/router.js";
 import { paths } from "../lib/paths.js";
 import { Artwork } from "../ui/artwork.js";
@@ -8,7 +8,8 @@ import { initials } from "../ui/cast.js";
 import { R } from "../lib/resources.js";
 import { api, q } from "../lib/api.js";
 import { useUserState } from "../lib/userstate.js";
-import { ItemCard, ShowCard, SkeletonCard } from "../ui/cards.js";
+import { toast } from "../lib/toast.js";
+import { CatalogueCard, ItemCard, ShowCard, SkeletonCard } from "../ui/cards.js";
 import { Empty, ErrorState } from "../ui/controls.js";
 
 function Grid({ title, shows = [], items = [] }) {
@@ -71,25 +72,37 @@ function historyTime(value) {
   return date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
-function HistoryRow({ entry }) {
+function cataloguePath(target) {
+  const match = /^(movie|tv)\/([1-9]\d*)(?:\/(\d+)\/(\d+))?$/.exec(target || "");
+  if (!match) return null;
+  const [, kind, id, season, episode] = match;
+  return q(`/caramel/${kind}/${id}`, { season, episode });
+}
+
+function HistoryRow({ entry, caramel }) {
+  const href = caramel && !entry.item && (cataloguePath(entry.target) ||
+    "/caramel" + paths.search(entry.showTitle || entry.subtitle?.split(" · S")[0] || entry.title));
   const body = html`
     <div class="history-art">${entry.item ? html`<${Artwork} item=${entry.item} kind="poster" width=${160} />` : html`<span>${entry.kind === "episode" ? "TV" : "FILM"}</span>`}</div>
     <div class="history-copy"><strong>${entry.title}</strong><span>${[entry.subtitle, entry.year].filter(Boolean).join(" · ")}</span></div>
-    ${!entry.item && html`<span class="chip">Trakt</span>`}
+    ${!entry.item && html`<span class="chip">${href ? (entry.target ? "Missing" : "Find title") : "Trakt"}</span>`}
     <time datetime=${entry.watchedAt}>${historyTime(entry.watchedAt)}</time>`;
   return html`<li>${entry.item
     ? html`<${Link} href=${paths.item(entry.item)} class="history-row" onPointerEnter=${() => seed(`item:${entry.item.id}`, entry.item)}>${body}<//>`
+    : href ? html`<a class="history-row" href=${href}>${body}</a>`
     : html`<div class="history-row">${body}</div>`}</li>`;
 }
 
-export function HistoryView() {
+export function HistoryView({ caramel }) {
   const { data, error } = useResource(R.history());
   return html`<main class="page list-page history">
-    <header class="page-head"><h1 class="display">Watch history</h1>${data && html`<span class="count">${data.traktLinked ? "Local + Trakt" : "This server"}</span>`}</header>
+    <header class="page-head"><h1 class="display">Watch history</h1>${data && html`<span class="count">${data.source === "trakt" ? "Trakt" : "This server"}</span>`}
+      ${caramel && html`<a class="btn btn-ghost" href="/caramel/journal">Viewing calendar</a>`}
+    </header>
     ${error ? html`<${ErrorState} error=${error} />`
       : !data ? html`<ul class="history-list is-loading">${Array.from({ length: 8 }, (_, i) => html`<li key=${i}><div class="history-row is-skeleton"><div class="history-art"><div class="art"></div></div></div></li>`)}</ul>`
       : !data.items?.length ? html`<${Empty} title="Nothing watched yet" />`
-      : html`<ul class="history-list">${data.items.map((entry, i) => html`<${HistoryRow} key=${entry.id || i} entry=${entry} />`)}</ul>`}
+      : html`<ul class="history-list">${data.items.map((entry, i) => html`<${HistoryRow} key=${entry.id || i} entry=${entry} caramel=${caramel} />`)}</ul>`}
   </main>`;
 }
 
@@ -118,19 +131,62 @@ export function ActorView({ name }) {
   </main>`;
 }
 
-const watchlistResource = () => ({ key: "watchlist", fetch: () => api(q("/api/watchlist", { limit: 1000 })), maxAge: 15_000 });
+const watchlistResource = (caramel) => ({
+  key: "watchlist",
+  fetch: () => api(q("/api/watchlist", { limit: 1000, catalogue: caramel ? 1 : undefined })),
+  maxAge: 15_000,
+});
 
-export function WatchlistView() {
+async function removeSaved(entry, episode) {
+  try {
+    if (episode) {
+      await api("/caramel/api/v1/episode-saves", { method: "PUT", body: { target: entry.target, name: entry.title, saved: false } });
+    } else {
+      await api("/caramel/api/v1/wishlist/" + entry.target, { method: "DELETE" });
+    }
+    const group = episode ? "episodes" : "missing";
+    setData("watchlist", (list) => ({ ...list, [group]: list[group].filter((e) => e.target !== entry.target) }));
+  } catch {
+    toast("Watchlist not updated", { tone: "error" });
+  }
+}
+
+function SavedGrid({ title, entries, episodes = false }) {
+  if (!entries.length) return null;
+  return html`<section class="section">
+    <h2>${title} <span class="count">${entries.length}</span></h2>
+    <div class="grid">${entries.map((entry) => {
+      const [kind, id, season, episode] = entry.target.split("/");
+      const name = entry.name || entry.title || `${kind === "tv" ? "Show" : "Movie"} #${id}`;
+      const poster = /^\/[a-zA-Z0-9_-]+\.(jpg|webp|png)$/.test(entry.poster || "")
+        ? "/caramel/api/v1/tmdb/image/w500" + entry.poster
+        : `/caramel/api/v1/tmdb/poster/${kind}/${id}`;
+      const subtitle = episodes ? `S${season} E${episode} · ${entry.item ? "In library" : "Missing"}`
+        : [kind === "tv" ? "TV show" : "Movie", entry.year].filter(Boolean).join(" · ");
+      return html`<${CatalogueCard} key=${entry.target} href=${entry.item ? paths.item(entry.item) : cataloguePath(entry.target)}
+        name=${name} poster=${poster} subtitle=${subtitle} onRemove=${() => removeSaved(entry, episodes)} />`;
+    })}</div>
+  </section>`;
+}
+
+export function WatchlistView({ query, caramel }) {
   const state = useUserState();
-  const { data, error } = useResource(watchlistResource());
-  // Drop entries removed since the list was fetched, without a refetch.
-  const items = (data?.items || []).filter((i) => !state.ready || state.watchlistItems.has(Number(i.id)));
-  const shows = (data?.shows || []).filter((s) => !state.ready || state.watchlistShows.has(`${s.libraryId}\u0000${s.title}`));
+  const { data, error } = useResource(watchlistResource(caramel));
+  const mode = caramel && ["library", "missing"].includes(query.get("filter")) ? query.get("filter") : "";
+  const items = mode === "missing" ? [] : (data?.items || []).filter((i) => !state.ready || state.watchlistItems.has(Number(i.id)));
+  const shows = mode === "missing" ? [] : (data?.shows || []).filter((s) => !state.ready || state.watchlistShows.has(`${s.libraryId}\u0000${s.title}`));
+  const missing = mode === "library" ? [] : (data?.missing || []);
+  const episodes = (data?.episodes || []).filter((e) => !mode || Boolean(e.item) === (mode === "library"));
   return html`<main class="page list-page">
     <header class="page-head"><h1 class="display">Watchlist</h1></header>
+    ${caramel && html`<${Chips} label="Availability" options=${[["", "All"], ["library", "In library"], ["missing", "Missing"]]}
+      isOn=${(v) => mode === v} onPick=${(filter) => replaceQuery({ filter })} />`}
     ${error ? html`<${ErrorState} error=${error} />`
       : !data ? html`<div class="grid">${Array.from({ length: 12 }, (_, i) => html`<${SkeletonCard} key=${i} />`)}</div>`
-      : !items.length && !shows.length ? html`<${Empty} title="Your watchlist is empty">Save something with the bookmark on any poster.<//>`
-      : html`<${Grid} title="Shows" shows=${shows} /><${Grid} title="Movies" items=${items} />`}
+      : !items.length && !shows.length && !missing.length && !episodes.length
+        ? html`<${Empty} title=${mode === "missing" ? "No missing titles" : mode ? "No saved titles in your library" : "Your watchlist is empty"} />`
+      : html`<${Grid} title="Shows" shows=${shows} /><${Grid} title="Movies" items=${items} />
+        <${SavedGrid} title="Episodes" entries=${episodes} episodes />
+        <${SavedGrid} title="Missing" entries=${missing} />`}
   </main>`;
 }

@@ -15,7 +15,8 @@ import {
   useUserState, itemProgress, isItemSeen, isItemWatchlisted, isItemExcluded, itemRating,
   setItemSeen, setItemWatchlisted, setItemRating, setItemPreference,
 } from "../lib/userstate.js";
-import { playItem, playTrailer, searchTrailer } from "../lib/play.js";
+import { Trailer } from "../ui/trailer.js";
+import { playItem } from "../lib/play.js";
 import { preferredAudioIndex, preferredSubtitleIndex, isTextSubtitleStream, trackLabel as playerTrackLabel } from "../lib/playback.js";
 import { Cast } from "../ui/cast.js";
 import { Artwork } from "../ui/artwork.js";
@@ -137,7 +138,7 @@ export function DetailView({ itemId, query }) {
             <${Icon} name="play" size=${20} /> ${resumeMs ? `Resume ${formatClock(resumeMs)}` : "Play"}
           </button>
           ${resumeMs > 0 && html`<button type="button" class="btn btn-glass" onClick=${() => playItem(item, { fromStart: true, tracks })}><${Icon} name="restart" size=${18} /> From start</button>`}
-          <button type="button" class="btn btn-ghost" onClick=${() => (sidecars?.trailer ? playTrailer(item) : searchTrailer(item))}><${Icon} name="film" size=${18} /> Trailer</button>
+          <${Trailer} item=${item} local=${sidecars?.trailer} />
           <${ToggleButton} on=${watchlisted} onLabel="On watchlist" offLabel="Watchlist" icon="bookmark" onIcon="bookmarkFilled" onClick=${() => setItemWatchlisted(item, !watchlisted)} />
           <${ToggleButton} on=${seen} onLabel="Seen" offLabel="Mark seen" icon="checkCircle" onClick=${() => setItemPreference(item, seen ? "unwatched" : "seen")} />
           ${!isEpisode && html`<${ToggleButton} on=${excluded} onLabel="Not interested" offLabel="Not interested" icon="eyeOff" onClick=${() => setItemPreference(item, excluded ? "unwatched" : "not_interested")} />`}

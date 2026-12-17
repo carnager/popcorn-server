@@ -407,7 +407,7 @@ export function Personal({ children }: { children: ReactNode }) {
       }}
     >
       {children}
-      {error && (loaded || routePath() !== "/history") ? (
+      {error && (loaded || !["/history", "/journal"].includes(routePath())) ? (
         <div className="toast" role="alert">
           {error}
           <button onClick={() => (retry ? send(retry) : location.reload())}>
@@ -861,7 +861,7 @@ export function EpisodeSave({
       className="btn episode-save"
       disabled={busy}
       aria-pressed={saved}
-      title={german ? "Lokale Merkliste in Caramel" : "Local Caramel watchlist"}
+      title={label}
       onClick={() =>
         send({
           path: "episode-saves",

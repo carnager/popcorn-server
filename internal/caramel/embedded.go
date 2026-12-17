@@ -17,6 +17,7 @@ import (
 )
 
 type Identity struct {
+	MetadataLanguage           string
 	TraktConfigured            bool
 	ID                         int64
 	CreatedAt, Username, Token string
@@ -78,7 +79,8 @@ func Mount(ctx context.Context, api http.Handler, o Options) (http.Handler, func
 			return server.Session{}, errors.New("invalid Popcorn identity")
 		}
 		identify(u)
-		return server.Session{UserID: u.ID, Profile: u.Profile(), Name: u.Username, Token: u.Token, TraktConfigured: u.TraktConfigured}, nil
+		return server.Session{UserID: u.ID, Profile: u.Profile(), Name: u.Username,
+			MetadataLanguage: u.MetadataLanguage, Token: u.Token, TraktConfigured: u.TraktConfigured}, nil
 	}
 	handler, err := server.Embedded(db, files, o.TMDB, trakt, api, lookup)
 	if err != nil {

@@ -49,6 +49,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Block
@@ -106,6 +107,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -129,7 +131,7 @@ import kotlin.math.abs
 val PosterColumnWidth = 110.dp
 
 @Composable
-fun BottomNavigation(page: Page, onHome: () -> Unit, onMovies: () -> Unit, onShows: () -> Unit, onDiscover: () -> Unit) {
+fun BottomNavigation(page: Page, onHome: () -> Unit, onMovies: () -> Unit, onShows: () -> Unit, onDiscover: () -> Unit, onAdmin: (() -> Unit)?, pending: Int) {
     val colors = NavigationBarItemDefaults.colors(
         selectedIconColor = Accent,
         selectedTextColor = TextColor,
@@ -174,6 +176,19 @@ fun BottomNavigation(page: Page, onHome: () -> Unit, onMovies: () -> Unit, onSho
             label = { Text("Caramel") },
             colors = colors,
         )
+        if (onAdmin != null) {
+            NavigationBarItem(
+                selected = page == Page.Admin,
+                onClick = onAdmin,
+                icon = {
+                    androidx.compose.material3.BadgedBox(badge = {
+                        if (pending > 0) androidx.compose.material3.Badge { Text(pending.toString()) }
+                    }) { Icon(Icons.Default.AdminPanelSettings, contentDescription = null) }
+                },
+                label = { Text("Admin") },
+                colors = colors,
+            )
+        }
     }
 }
 
@@ -628,6 +643,7 @@ fun SeasonList(
     recommendationExcluded: Boolean,
     onBack: () -> Unit,
     onPlayEpisode: (PopItem) -> Unit,
+    onCastEpisode: (Device, PopItem) -> Unit,
     onOpenEpisode: (PopItem) -> Unit,
     onSetEpisodeWatched: (PopItem, Boolean) -> Unit,
     onSetPreference: (MediaPreference) -> Unit,
@@ -679,7 +695,11 @@ fun SeasonList(
     val listState = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
     LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item(key = "hero") { ShowHero(session, show, onBack) }
+        item(key = "hero") {
+            ShowHero(session, show, onBack, nextEpisode?.let { episode ->
+                { device -> onCastEpisode(device, episode) }
+            })
+        }
         if (nextEpisode != null) {
             item(key = "continue") {
                 ContinueEpisodeButton(
@@ -706,6 +726,7 @@ fun SeasonList(
             }
         }
         item(key = "status") {
+            val trailerScope = rememberCoroutineScope()
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterPill(
                     text = when (preference) {
@@ -716,6 +737,10 @@ fun SeasonList(
                     selected = preference != MediaPreference.Unwatched,
                     onClick = { preferenceOpen = true },
                 )
+                FilterPill("Trailer", selected = false) {
+                    dev.popcorn.api.openTrailer(context, trailerScope, session.server, session.token,
+                        "tv", show.tmdbId, show.title, show.year, session.metadataLanguage.startsWith("de"))
+                }
             }
         }
         if (seasonTabs.isNotEmpty()) {
@@ -909,7 +934,7 @@ fun SeenToggle(watched: Boolean, onToggle: () -> Unit, modifier: Modifier = Modi
 // ShowHero mirrors the movie DetailHero: full-bleed backdrop with a gradient
 // scrim, poster, title, run years, season/episode counts and genre chips.
 @Composable
-fun ShowHero(session: Session, show: ShowSummary, onBack: () -> Unit) {
+fun ShowHero(session: Session, show: ShowSummary, onBack: () -> Unit, onCast: ((Device) -> Unit)?) {
     val backdropUrl = if (show.backdropItemId > 0) imageUrl(session, show.backdropItemId, show.backdropMtimeUnix, "backdrop", ArtworkFull) else ""
     val genres = show.genres.split(Regex("[,;/]")).map { it.trim() }.filter { it.isNotBlank() }.take(3)
     // Any episode finds the show's logo; the poster's item is one.
@@ -919,6 +944,7 @@ fun ShowHero(session: Session, show: ShowSummary, onBack: () -> Unit) {
         backdropUrl = backdropUrl,
         logoUrl = imageUrl(session, logoItem, show.posterMtimeUnix.coerceAtLeast(show.backdropMtimeUnix), "clearlogo"),
         title = show.title,
+        onCast = onCast,
         onBack = onBack,
     ) {
         Text(

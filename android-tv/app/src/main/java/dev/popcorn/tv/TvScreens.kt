@@ -55,6 +55,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -275,6 +276,7 @@ fun ShowView(
                 ShowTitleBlock(show)
                 Spacer(Modifier.height(16.dp))
                 ShowActionRow(
+                    session = session,
                     show = show,
                     watched = showWatched,
                     watchlisted = showWatchlisted,
@@ -818,6 +820,7 @@ private fun ShowTitleBlock(show: ShowSummary) {
 
 @Composable
 private fun ShowActionRow(
+    session: Session?,
     show: ShowSummary,
     watched: Boolean,
     watchlisted: Boolean,
@@ -871,6 +874,23 @@ private fun ShowActionRow(
             onDown = onDown,
             onClick = onWatchlistChange,
         )
+        if (session != null) {
+            val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            ActionIcon(
+                icon = Icons.Filled.PlayCircleOutline,
+                label = "Trailer",
+                contentDescription = "Trailer",
+                active = false,
+                activeTint = Teal,
+                onUp = { true },
+                onDown = onDown,
+                onClick = {
+                    dev.popcorn.api.openTrailer(context, scope, session.server, session.token,
+                        "tv", show.tmdbId, show.title, show.year, german = true)
+                },
+            )
+        }
     }
     if (preferenceOpen) {
         MediaPreferenceDialog(

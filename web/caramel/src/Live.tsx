@@ -28,7 +28,11 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Play,
   Search,
+  Shuffle,
+  Plus,
+  X,
   Eye,
   Languages,
   SlidersHorizontal,
@@ -537,6 +541,98 @@ function StatusFilter({
     </label>
   );
 }
+const mixLabel = german ? "Film-Mixer" : "Movie mixer";
+
+function MixLink() {
+  return (
+    <Link path="/mix" className="mix-link" tab="Discover">
+      <Shuffle aria-hidden="true" size={21} />
+      <span>
+        <b>{mixLabel}</b>
+        <small>{german ? "Filme kombinieren und neue entdecken" : "Pick a few films to find your next one"}</small>
+      </span>
+      <ArrowRight aria-hidden="true" size={18} />
+    </Link>
+  );
+}
+
+function MovieMixer() {
+  const [movies, setMovies] = useState<Item[]>(() => history.state?.mix ?? []);
+  const [input, setInput] = useState("");
+  const term = input.trim();
+  const field = useRef<HTMLInputElement>(null);
+  function change(next: Item[]) {
+    history.replaceState({ ...history.state, mix: next, focus: null, y: 0 }, "");
+    setMovies(next);
+    setInput("");
+    field.current?.focus();
+  }
+  return (
+    <>
+      <Back />
+      <h1>{mixLabel}</h1>
+      <p>{german ? "Wähle bis zu vier Filme. Gemeinsame Empfehlungen erscheinen zuerst." : "Choose up to four movies. Suggestions shared by several picks come first."}</p>
+      <section className="mix-editor">
+        {!!movies.length && (
+          <div className="mix-seeds">
+            {movies.map((movie) => (
+              <button key={movie.id}
+                aria-label={tr("Remove") + " " + nameOf(movie)}
+                onClick={() => change(movies.filter((m) => m.id !== movie.id))}>
+                <Artwork item={movie} />
+                <span>{nameOf(movie)}</span>
+                <X size={16} />
+              </button>
+            ))}
+          </div>
+        )}
+        {movies.length < 4 && (
+          <label className="field">
+            <Search size={20} />
+            <input ref={field} type="search" maxLength={100} value={input}
+              aria-label={german ? "Film hinzufügen" : "Add a movie"}
+              placeholder={german ? "Filmtitel suchen…" : "Search for a movie to add…"}
+              onChange={(e) => setInput(e.target.value)} />
+          </label>
+        )}
+        {term.length >= 2 && (
+          <Read<Results> delay={300} path={"search?kind=movie&bilingual=1&q=" + encodeURIComponent(term)}>
+            {({results}) => {
+              const matches = results.filter((m) => !m.adult && kindOf(m) === "movie" && !movies.some((x) => x.id === m.id));
+              return matches.length ? (
+                <div className="mix-search">
+                  {matches.slice(0, 10).map((m) => (
+                    <button key={m.id} onClick={() => change([...movies, m])}>
+                      <Artwork item={m} />
+                      <span>{nameOf(m)} <small>{yearOf(m)}</small></span>
+                      <Plus size={18} />
+                    </button>
+                  ))}
+                </div>
+              ) : <p>{german ? "Keine weiteren Treffer." : "No other matches."}</p>;
+            }}
+          </Read>
+        )}
+      </section>
+      {!!movies.length && (
+        <Read<{results: (Item & {reason: string})[]}> path={"mix?ids=" + movies.map((m) => m.id).join(",")}>
+          {({results}) => (
+            <section>
+              <h2>{german ? "Dein Mix" : "Your mix"}</h2>
+              {!results.length && <p>{german ? "Keine neuen Vorschläge. Versuche andere Filme." : "No new suggestions. Try another combination."}</p>}
+              <div className="grid gap-5 posters">
+                {results.map((movie) => (
+                  <Card key={movie.id} item={movie} prefix="mix" caption={movie.reason} />
+                ))}
+              </div>
+            </section>
+          )}
+        </Read>
+      )}
+    </>
+  );
+}
+
 function Browse() {
   const { seen } = useActivity();
   const [params, change] = useState(query);
@@ -614,6 +710,7 @@ function Browse() {
   ].includes(list);
   return (
     <>
+      <MixLink />
       <Filters
         options={["Movies", "TV"]}
         value={kind === "movie" ? "Movies" : "TV"}
@@ -862,8 +959,9 @@ function Home() {
           );
         }}
       </Read>
+      <MixLink />
       <Recommendations />
-      <Recent />
+      {!catalog.popcornSession && <Recent />}
       <div className="row mt-8">
         <h2>{tr("Collections")}</h2>
         <StatusFilter
@@ -1420,6 +1518,33 @@ function PersonIntro({ person }: { person: Details }) {
     </div>
   );
 }
+function Trailer({ item }: { item: Item }) {
+  const title = keyOf(item);
+  const [video, setVideo] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    personalFetch("tmdb/trailer/" + title + "?language=" + prefs.language, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted && /^[a-zA-Z0-9_-]{11}$/.test(data?.key ?? ""))
+          setVideo(data.key);
+      })
+      .catch(() => {}); // The search link also works without catalogue data.
+    return () => controller.abort();
+  }, [title]);
+  const query = [nameOf(item), yearOf(item), kindOf(item) === "tv" && (german ? "Serie" : "TV series"), "trailer", german && "deutsch"].filter(Boolean).join(" ");
+  const href = video
+    ? "https://www.youtube.com/watch?v=" + video
+    : "https://www.youtube.com/results?search_query=" + encodeURIComponent(query);
+  return (
+    <a className="btn" href={href} target="_blank" rel="noopener noreferrer">
+      <Play size={18} /> Trailer
+    </a>
+  );
+}
+
 function DetailPage({ path }: { path: string }) {
   return (
     <>
@@ -1511,6 +1636,7 @@ function DetailPage({ path }: { path: string }) {
               actions={
                 <>
                   <Save t={summary(t)} />
+                  <Trailer key={keyOf(t)} item={t} />
                   {series ? (
                     <BulkWatch show={t} />
                   ) : (
@@ -1643,14 +1769,17 @@ export function Live() {
   const screens: Record<string, ReactNode> = {
     home: <Home />,
     search: <SearchPage />,
-    saved: <Saved />,
-    history: <Journal />,
+    ...(catalog.popcornSession
+      ? { journal: <Journal /> }
+      : { saved: <Saved />, history: <Journal /> }),
     discover: <Browse />,
   };
   return (
     <>
       {!catalog.popcornSession && path !== "search" && path !== "home" && <GlobalSearch />}
-      {path === "requests" ? (
+      {path === "mix" ? (
+        <MovieMixer />
+      ) : path === "requests" ? (
         <Requests />
       ) : path === "taste" ? (
         <ForYou mode="taste" />
@@ -1664,7 +1793,7 @@ export function Live() {
         <>
           <header className={path === "home" ? "home-header" : "row"}>
             <h1 className={path === "home" ? "sr-only" : undefined}>
-              {tr(path[0].toUpperCase() + path.slice(1))}
+              {path === "journal" ? (german ? "Wiedergabekalender" : "Viewing calendar") : tr(path[0].toUpperCase() + path.slice(1))}
             </h1>
             {!catalog.popcornSession && <Account compact />}
             {!catalog.popcornSession && path === "home" && <GlobalSearch />}

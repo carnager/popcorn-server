@@ -1740,7 +1740,8 @@ SELECT mi.library_id,
 	COALESCE(ms.overview, MAX(NULLIF(mi.overview, '')), ''),
 	COALESCE(ms.genres, MAX(NULLIF(mi.genres, '')), ''),
 	COALESCE(ms.rating, MAX(mi.rating), 0),
-	COALESCE(ms.premiered, MAX(NULLIF(mi.premiered, '')), '')
+	COALESCE(ms.premiered, MAX(NULLIF(mi.premiered, '')), ''),
+	COALESCE(ms.tmdb_id, '')
 FROM media_items mi
 LEFT JOIN media_shows ms ON ms.library_id = mi.library_id AND ms.show_title = mi.show_title
 LEFT JOIN playback_progress pp ON pp.user_id = ? AND pp.item_id = mi.id
@@ -1776,7 +1777,7 @@ LIMIT ? OFFSET ?`, append(append(append(append(append(append(append([]any{userID
 	shows := []ShowSummary{}
 	for rows.Next() {
 		var show ShowSummary
-		if err := rows.Scan(&show.LibraryID, &show.Title, &show.SortTitle, &show.OriginalTitle, &show.Year, &show.EndYear, &show.EpisodeCount, &show.SeasonCount, &show.PosterItemID, &show.PosterMTimeUnix, &show.BackdropItemID, &show.BackdropMTimeUnix, &show.PosterThumbhash, &show.BackdropThumbhash, &show.Overview, &show.Genres, &show.Rating, &show.Premiered); err != nil {
+		if err := rows.Scan(&show.LibraryID, &show.Title, &show.SortTitle, &show.OriginalTitle, &show.Year, &show.EndYear, &show.EpisodeCount, &show.SeasonCount, &show.PosterItemID, &show.PosterMTimeUnix, &show.BackdropItemID, &show.BackdropMTimeUnix, &show.PosterThumbhash, &show.BackdropThumbhash, &show.Overview, &show.Genres, &show.Rating, &show.Premiered, &show.TMDbID); err != nil {
 			return nil, err
 		}
 		shows = append(shows, show)
@@ -2798,6 +2799,7 @@ SELECT mi.library_id,
 	COALESCE(ms.genres, MAX(NULLIF(mi.genres, '')), ''),
 	COALESCE(ms.rating, MAX(mi.rating), 0),
 	COALESCE(ms.premiered, MAX(NULLIF(mi.premiered, '')), ''),
+	COALESCE(ms.tmdb_id, ''),
 	MAX(w.updated_at)
 FROM library_watchlist w
 JOIN media_items mi ON mi.library_id = w.library_id AND mi.show_title = w.show_title
@@ -2814,7 +2816,7 @@ LIMIT ?`, userID, limit)
 	for rows.Next() {
 		var show ShowSummary
 		var updatedAt string
-		if err := rows.Scan(&show.LibraryID, &show.Title, &show.SortTitle, &show.OriginalTitle, &show.Year, &show.EndYear, &show.EpisodeCount, &show.SeasonCount, &show.PosterItemID, &show.PosterMTimeUnix, &show.BackdropItemID, &show.BackdropMTimeUnix, &show.PosterThumbhash, &show.BackdropThumbhash, &show.Overview, &show.Genres, &show.Rating, &show.Premiered, &updatedAt); err != nil {
+		if err := rows.Scan(&show.LibraryID, &show.Title, &show.SortTitle, &show.OriginalTitle, &show.Year, &show.EndYear, &show.EpisodeCount, &show.SeasonCount, &show.PosterItemID, &show.PosterMTimeUnix, &show.BackdropItemID, &show.BackdropMTimeUnix, &show.PosterThumbhash, &show.BackdropThumbhash, &show.Overview, &show.Genres, &show.Rating, &show.Premiered, &show.TMDbID, &updatedAt); err != nil {
 			return nil, err
 		}
 		shows = append(shows, show)

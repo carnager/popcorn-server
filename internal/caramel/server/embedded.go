@@ -16,6 +16,7 @@ import (
 
 // Session is supplied only by the hosting daemon, never by browser headers.
 type Session struct {
+	MetadataLanguage     string
 	UserID               int64
 	Profile, Name, Token string
 	TraktConfigured      bool
@@ -87,6 +88,10 @@ func Embedded(db *sql.DB, files fs.FS, token string, trakt *Trakt, api http.Hand
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/caramel/", http.StripPrefix("/caramel", h))
+	// The embedded client shares the library's lists. Standalone Caramel
+	// still serves its own Saved and History pages.
+	mux.Handle("GET /caramel/saved", http.RedirectHandler("/watchlist", http.StatusFound))
+	mux.Handle("GET /caramel/history", http.RedirectHandler("/history", http.StatusFound))
 	// Preserve bookmarks from Cinnamon's former Discover and Requests tabs.
 	for _, pattern := range []string{"GET /discover", "GET /discover/{$}", "GET /requests", "GET /requests/{$}"} {
 		mux.HandleFunc(pattern, legacyDiscover)

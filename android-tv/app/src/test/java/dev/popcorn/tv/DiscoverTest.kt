@@ -48,11 +48,19 @@ class DiscoverTest {
                         "GET /api/v1/requests/ratings?kind=tv&tmdbId=123" -> """{"imdbRating":8.1}"""
                         "POST /api/v1/requests/availability" -> """{"state":"missing","message":"No matches","autoApprove":false}"""
                         "POST /api/requests" -> JSONObject(show).put("status", "pending").toString()
+                        "GET /caramel/api/v1/tmdb/trailer/movie/42?language=de-DE" -> """{"key":"abc_DEF-123"}"""
+                        "GET /caramel/api/v1/tmdb/movie/42?language=de-DE" ->
+                            """{"overview":"Ein Film","genres":[{"name":"Drama"},{"name":"Komödie"},{"name":"Drama"},{"name":""}]}"""
                         "GET /caramel/api/v1/catalog" -> """{"preferences":{"language":"de-DE"}}"""
                         "GET /caramel/api/v1/wishlist" -> """["movie/1","tv/3"]"""
                         "GET /caramel/api/v1/tmdb/saved" -> """{"tv/3":{"name":"Saved show","poster":"/saved.jpg"}}"""
                         "GET /caramel/api/v1/tmdb/browse?kind=movie&list=trending&language=de-DE" ->
                             """{"results":[{"id":42,"title":"Film","poster_path":"/film.jpg","release_date":"2026-03-03"}]}"""
+                        "GET /caramel/api/v1/tmdb/mix?ids=10,22&language=de-DE" ->
+                            """{"results":[{"id":1,"title":"Film","reason":"Ähnlich wie Regen + Sonne · Drama","release_date":"1998-02-01"}]}"""
+                        "POST /api/caramel/library" -> """{"1":{"libraryId":"movies","libraryItemId":61}}"""
+                        "GET /api/history?limit=120" ->
+                            """{"items":[{"kind":"episode","target":"tv/3/1/5","title":"Pilot","showTitle":"Series"}]}"""
                         "GET /caramel/api/v1/history" ->
                             """{"plays":[{"id":6,"target":"tv/3/1/5","name":"Show","watched":"2026-12-01T10:00:00Z"}],"ratings":{}}"""
                         "GET /api/requests?mine=1" -> """[{"kind":"movie","id":9,"status":"pending"}]"""
@@ -82,19 +90,41 @@ class DiscoverTest {
             val body = JSONObject(calls.last().third)
             assertEquals("[2,4]", body.getJSONArray("seasons").toString())
             assertEquals("original language", body.getString("note"))
-            val wanted = api.discover(DiscoverTab.Wanted, "", alternate = true, refresh = true)
+            val wanted = api.missingWatchlist()
             assertEquals(3, wanted.single().tmdbId)
             assertTrue(wanted.single().saved)
             val trending = api.discover(DiscoverTab.Trending, "", false).single()
             assertEquals(42, trending.tmdbId)
-            api.discoverAction(trending, DiscoverAction.Add)
+            val details = api.discoverDetails(trending)
+            assertEquals(listOf("Drama", "Komödie"), details.genres)
+            assertEquals("Ein Film", details.overview)
+            api.setWatchlisted(trending, true)
             assertEquals("PUT /caramel/api/v1/wishlist/movie/42", calls.last().first)
             assertEquals("/film.jpg", JSONObject(calls.last().third).getString("poster"))
-            val play = api.discover(DiscoverTab.History, "", true).single()
-            assertEquals("S1 E5 · 2026-12-01", play.reason)
+            api.setWatchlisted(trending, false)
+            assertEquals("DELETE /caramel/api/v1/wishlist/movie/42", calls.last().first)
+            val play = api.watchHistory().items.single().discovery!!
+            assertEquals("Watched · S1 E5", play.reason)
+            assertEquals("Series", play.title)
+            assertEquals(3, play.tmdbId)
+            assertTrue(play.canRequest)
             assertTrue(calls.all { it.second == "Bearer test-token" })
             val mine = api.discover(DiscoverTab.Requests, "", alternate = true)
             assertEquals(9L, mine.single().requestId)
+            val before = calls.size
+            assertTrue(api.discover(DiscoverTab.Mixer, "", false).isEmpty())
+            assertEquals(before, calls.size)
+            val mix = api.discover(DiscoverTab.Mixer, "", false, mix = listOf(10, 22)).single()
+            assertTrue(mix.saved && mix.inLibrary)
+            assertEquals(61L, mix.libraryItemId)
+            assertEquals(1998, mix.year)
+            assertEquals("Ähnlich wie Regen + Sonne · Drama", mix.reason)
+            assertTrue(DiscoverAction.Hide in mix.actions(DiscoverTab.Mixer, Session("test", "token")))
+            assertFalse(calls.drop(before).any { it.first.startsWith("POST /api/requests") })
+            val caramel = dev.popcorn.api.Caramel("http://127.0.0.1:${server.localPort}", "test-token")
+            assertEquals("https://www.youtube.com/watch?v=abc_DEF-123", caramel.trailerUrl("movie", "42", "Film", 2026, true))
+            assertEquals("https://www.youtube.com/results?search_query=A+%26+B+2015+TV+series+trailer",
+                caramel.trailerUrl("tv", "3", "A & B", 2015, false))
         } finally {
             server.close()
         }
@@ -103,6 +133,10 @@ class DiscoverTest {
     @Test
     fun calendarUsesSeriesForRatingsAndNeverRequestsAnEpisodeAsAShow() {
         val title = discoverTitle(JSONObject("""{"kind":"episode","tmdbId":12,"showTmdbId":34,"showTitle":"Series","season":3,"episode":5}"""))
+        val episode = title.copy(overview = "Pilot").withDetails(JSONObject("""{"overview":"Series summary","genres":["Drama","Mystery"]}"""))
+        assertEquals("Pilot", episode.overview)
+        assertEquals(listOf("Drama", "Mystery"), episode.genres)
+        assertEquals(episode, episode.withDetails(JSONObject()))
         assertEquals(34, title.tmdbId)
         assertEquals("S3 E5", title.episode)
         assertFalse(title.canRequest)

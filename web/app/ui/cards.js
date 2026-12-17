@@ -96,3 +96,16 @@ export function ShowCard({ show, eager = false, offset }) {
 export function SkeletonCard() {
   return html`<div class="card is-skeleton" aria-hidden="true"><div class="card-art"><div class="art"></div></div><div class="card-text"><strong> </strong><span> </span></div></div>`;
 }
+
+export function CatalogueCard({ href, name, poster, subtitle, onRemove }) {
+  return html`<a href=${href} class="card">
+    <div class="card-art">
+      <div class="art art-poster is-loaded"><img loading="lazy" src=${poster} alt="" onError=${(e) => { e.currentTarget.hidden = true; }} /></div>
+      <${Marks} watchlisted />
+      <div class="card-actions">
+        <${QuickAction} label="Remove from watchlist" active activeIcon="bookmarkFilled" onClick=${onRemove} />
+      </div>
+    </div>
+    <div class="card-text"><strong>${name}</strong><span>${subtitle}</span></div>
+  </a>`;
+}

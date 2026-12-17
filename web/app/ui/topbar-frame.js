@@ -44,7 +44,6 @@ function UserMenu({ user, Link, onLogout }) {
     </button>
     ${open && html`<div class="menu" role="menu">
       <div class="menu-head"><strong>${user?.displayName || user?.username}</strong><span>${user?.isAdmin ? "Admin" : "User"}</span></div>
-      <${Link} role="menuitem" href=${paths.history()} onClick=${() => setOpen(false)}><${Icon} name="history" size=${18} /> Watch history<//>
       <${Link} role="menuitem" href=${paths.settings("playback")} onClick=${() => setOpen(false)}><${Icon} name="play" size=${18} /> Playback<//>
       <${Link} role="menuitem" href=${paths.settings()} onClick=${() => setOpen(false)}><${Icon} name="settings" size=${18} /> Settings<//>
       <button type="button" role="menuitem" onClick=${logout}><${Icon} name="logout" size=${18} /> Sign out</button>
@@ -84,6 +83,7 @@ export function TopBarFrame({ user, overlay = false, section, Link = "a", search
       ? { key: "caramel", label: "Caramel", href: "/caramel/", external: true }
       : { key: "discover", label: "Discover", href: paths.discover() },
     { key: "watchlist", label: "Watchlist", href: paths.watchlist() },
+    { key: "history", label: "History", href: paths.history() },
     ...(user?.isAdmin ? [{ key: "manage", label: "Studio", href: "/studio", external: true }] : []),
   ];
   return html`<header class=${cx("topbar", overlay && "is-overlay", scrolled && "is-scrolled")}>

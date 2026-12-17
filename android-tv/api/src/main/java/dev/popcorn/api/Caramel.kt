@@ -5,7 +5,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-enum class Shelf { Trending, ForYou, Saved, History }
+enum class Shelf { Trending, ForYou, Mixer, Saved, History }
 
 // Shared by phone and TV. Use the existing Popcorn session only on the server.
 // Do not forward credentials to a redirect or the image CDN.
@@ -42,6 +42,19 @@ class Caramel(private val server: String, private val token: String) {
         if (artPattern.matches(art)) "https://image.tmdb.org/t/p/w500$art"
         else "${base}tmdb/poster/$key?language=$language"
 
+    fun trailerUrl(kind: String, id: String, title: String, year: Int, german: Boolean): String {
+        val key = "$kind/$id"
+        if (keyPattern.matches(key)) {
+            val language = if (german) "de-DE" else "en-US"
+            val video = runCatching { read("tmdb/trailer/$key?language=$language").optString("key") }.getOrNull()
+            if (video != null && Regex("[a-zA-Z0-9_-]{11}").matches(video))
+                return "https://www.youtube.com/watch?v=$video"
+        }
+        val query = listOfNotNull(title, year.takeIf { it > 0 }?.toString(),
+            if (kind == "tv") "TV series" else null, if (german) "german" else null, "trailer").joinToString(" ")
+        return "https://www.youtube.com/results?search_query=" + java.net.URLEncoder.encode(query, "UTF-8")
+    }
+
     fun saved(): Set<String> {
         val keys = JSONArray(call("wishlist"))
         return (0 until keys.length()).map { keys.getString(it) }.filter(keyPattern::matches).toSet()
@@ -64,9 +77,17 @@ class Caramel(private val server: String, private val token: String) {
         call("taste", "PUT", JSONObject().put("title", "$kind/$id").put("name", name).put("hide", true))
     }
 
-    fun feed(shelf: Shelf, tv: Boolean): JSONArray {
-        val cards = load(shelf, tv)
-        val rows = cards.rows()
+    fun feed(shelf: Shelf, tv: Boolean, mix: List<Int> = emptyList()): JSONArray {
+        if (shelf == Shelf.Mixer) {
+            require(!tv && mix.size <= 4 && mix.distinct() == mix && mix.all { it in 1..999999999 })
+            if (mix.isEmpty()) return JSONArray()
+        }
+        val cards = load(shelf, tv, mix)
+        matchLibrary(cards.rows(), tv)
+        return cards
+    }
+
+    private fun matchLibrary(rows: List<JSONObject>, tv: Boolean) {
         for (group in rows.chunked(500)) {
             val ids = group.map { it.getInt("tmdbId") }.distinct()
             val body = JSONObject().put("kind", if (tv) "tv" else "movie").put("ids", JSONArray(ids))
@@ -77,25 +98,57 @@ class Caramel(private val server: String, private val token: String) {
                     .put("libraryItemId", match.optLong("libraryItemId")).put("libraryTitle", match.optString("libraryTitle"))
             }
         }
-        return cards
     }
 
-    private fun load(shelf: Shelf, tv: Boolean): JSONArray {
+    fun missingWatchlist(): List<JSONObject> {
+        val keys = saved()
+        if (keys.isEmpty()) return emptyList()
+        val cards = savedCards(keys, catalogueLanguage())
+        for ((kind, rows) in cards.groupBy { it.getString("kind") }) {
+            matchLibrary(rows, kind == "tv")
+        }
+        return cards.filterNot { it.optBoolean("inLibrary") }
+    }
+
+    private fun savedCards(keys: Collection<String>, language: String): List<JSONObject> {
+        val summaries = read("tmdb/saved")
+        return keys.map { key ->
+            val row = summaries.optJSONObject(key) ?: JSONObject()
+            JSONObject().put("kind", key.substringBefore('/')).put("tmdbId", key.substringAfter('/').toInt())
+                .put("title", row.text("name").ifBlank { key }).put("year", row.optInt("year"))
+                .put("posterUrl", poster(key, row.text("poster"), language)).put("saved", true)
+        }
+    }
+
+    private fun catalogueLanguage(): String =
+        if (read("catalog").optJSONObject("preferences")?.optString("language") == "de-DE") "de-DE" else "en-US"
+
+    fun details(kind: String, id: Int): JSONObject {
+        val key = "$kind/$id"
+        require(keyPattern.matches(key))
+        return read("tmdb/$key?language=${catalogueLanguage()}")
+    }
+
+    private fun load(shelf: Shelf, tv: Boolean, mix: List<Int>): JSONArray {
         val kind = if (tv) "tv" else "movie"
-        val prefs = read("catalog").optJSONObject("preferences")
-        val language = if (prefs?.optString("language") == "de-DE") "de-DE" else "en-US"
+        val language = catalogueLanguage()
         val saved = saved()
         fun card(key: String, title: String, art: String, reason: String) = JSONObject()
             .put("kind", kind).put("tmdbId", key.substringAfter('/').toInt())
             .put("title", title.ifBlank { key }).put("posterUrl", poster(key, art, language))
             .put("reason", reason).put("saved", key in saved)
 
-        if (shelf == Shelf.Saved) {
-            val summaries = read("tmdb/saved")
-            return JSONArray(saved.filter { it.startsWith("$kind/") }.map { key ->
-                val row = summaries.optJSONObject(key) ?: JSONObject()
-                card(key, row.text("name"), row.text("poster"), "").put("year", row.optInt("year"))
+        if (shelf == Shelf.Mixer) {
+            val rows = read("tmdb/mix?ids=${mix.joinToString(",")}&language=$language").getJSONArray("results")
+            return JSONArray(rows.rows().map { row ->
+                val date = row.text("release_date")
+                card("movie/${row.getInt("id")}", row.text("title"), row.text("poster_path"), row.text("reason"))
+                    .put("releaseDate", date).put("year", date.take(4).toIntOrNull() ?: 0)
+                    .put("overview", row.text("overview")).put("rating", row.optDouble("vote_average", 0.0))
             })
+        }
+        if (shelf == Shelf.Saved) {
+            return JSONArray(savedCards(saved.filter { it.startsWith("$kind/") }, language))
         }
         val history = if (shelf == Shelf.Trending) null else read("history")
         val plays = history?.getJSONArray("plays")?.rows().orEmpty()

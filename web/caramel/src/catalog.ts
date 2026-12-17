@@ -26,7 +26,7 @@ type Preferences = Record<keyof typeof preferenceKeys, string>;
 type Catalog = {
   loginRequired?: boolean;
   popcornSession?: boolean;
-  preferences?: Preferences;
+  preferences?: Partial<Preferences>;
   provider?: string;
   profile?: { id: string; name: string };
   titles: Title[];
@@ -75,8 +75,11 @@ export async function initialize(): Promise<string[]> {
       if (res.ok) catalog.preferences = prefs;
     }
     if (catalog.preferences) {
-      for (const k of keys)
-        localStorage.setItem(preferenceKeys[k], catalog.preferences[k]);
+      // Popcorn may supply just the inherited catalogue language.
+      for (const k of keys) {
+        const value = catalog.preferences[k];
+        if (value) localStorage.setItem(preferenceKeys[k], value);
+      }
       localStorage.setItem("caramel.preferences.owner", catalog.profile!.id);
     }
   }

@@ -136,6 +136,7 @@ type ScanStatus struct {
 }
 
 type ShowSummary struct {
+	TMDbID            string  `json:"tmdbId,omitempty"`
 	LibraryID         string  `json:"libraryId"`
 	Title             string  `json:"title"`
 	SortTitle         string  `json:"sortTitle"`

@@ -1,3 +1,4 @@
+import { catalog } from "./catalog";
 import { appPath, routePath } from "./paths";
 import { tr, german } from "./language";
 import { createContext, useContext, type ReactNode } from "react";
@@ -163,7 +164,9 @@ function Save({
       onClick={() => toggle(t.key, t.snapshot)}
     >
       <Bookmark size={compact ? 18 : 20} fill={saved ? "currentColor" : "none"} />
-      {!compact && (saved ? (german ? "Gemerkt" : "Saved") : tr("Save"))}
+      {!compact && (catalog.popcornSession
+        ? (german ? "Merkliste" : "Watchlist")
+        : saved ? (german ? "Gemerkt" : "Saved") : tr("Save"))}
     </button>
   );
   return compact ? (

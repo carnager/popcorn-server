@@ -152,6 +152,17 @@ Administrators can read `GET /api/requests/monitored` and send
 `POST /api/requests/monitored` with `tmdbId`, `title` and `enabled` to
 control ongoing monitoring independently of the one-time request.
 
+## Caramel movie mixer
+
+With Caramel enabled, use the Popcorn session to call
+`GET /caramel/api/v1/tmdb/mix?ids=157336,329865&language=en-US`.
+Pass one to four distinct positive TMDb movie IDs separated by commas.
+The language defaults to `en-US` and also accepts `de-DE`.
+The response contains up to 30 ranked movies in `results`. Each includes
+TMDb movie fields and a localized `reason` naming the inputs that suggested
+it. This read uses the current profile’s history and preferences. It does
+not add to Saved, submit requests or change the profile.
+
 ## Library events
 
 Use `GET /api/v1/events` with a session cookie or Bearer header. Events use

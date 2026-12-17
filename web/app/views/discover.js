@@ -1,3 +1,4 @@
+import { Trailer } from "../ui/trailer.js";
 // Discover & Requests: upcoming episodes, personalized Trakt upcoming
 // recommendations, TMDb search-to-request, and live request status tracking.
 import { html, useState, useEffect, useCallback, cx } from "../lib/html.js";
@@ -761,6 +762,7 @@ export function DiscoverView({ query, user }) {
                   ${selected.releaseDate && html`<span class="req-date">${formatDateFull(selected.releaseDate)}</span>`}
                   ${selected.runtime > 0 && html`<span>${selected.runtime} min</span>`}
                 </div>
+                <${Trailer} item=${selected} />
                 <${DiscoverRatings} key=${selectedKey} item=${selected} />
                 ${selected.genres && html`<div class="discover-modal-genres">${selected.genres}</div>`}
                 ${selected.reason && html`<div class="req-reason">${selected.reason}</div>`}

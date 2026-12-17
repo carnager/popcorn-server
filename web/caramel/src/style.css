@@ -433,7 +433,8 @@ dialog::backdrop {
   }
   nav {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
   }
   nav a {
     flex-direction: column;
@@ -1360,3 +1361,30 @@ html:has(#popcorn-nav) {
   #popcorn-nav .global-search { width: 100%; }
   #popcorn-nav .global-search input { font-size: 16px; }
 }
+
+.mix-link, .mix-editor {
+  margin: 20px 0;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: linear-gradient(110deg, #ffbc5f10, transparent), #191a1f;
+}
+.mix-link, .mix-seeds, .mix-editor button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mix-link svg, .mix-editor button svg { flex: none; color: var(--gold); }
+.mix-link span, .mix-editor button span { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.mix-link small, .mix-editor small { display: block; color: var(--muted); }
+.mix-link:hover, .mix-editor button:hover { background-color: #303039; }
+.mix-seeds { flex-wrap: wrap; }
+.mix-seeds + .field { margin-top: 16px; }
+.mix-editor .field { width: 100%; margin-bottom: 0; }
+.mix-editor input { min-width: 0; }
+.mix-editor button { min-width: 0; padding: 6px 12px 6px 6px; border-radius: 10px; }
+.mix-seeds button { border: 1px solid #ffbc5f66; background: #ffbc5f0d; }
+.mix-search { margin-top: 12px; max-height: 320px; overflow-y: auto; padding: 6px; }
+.mix-search button { width: 100%; }
+.mix-editor .art { width: 36px; flex: none; border-radius: 6px; }
+.mix-editor .art strong { display: none; }

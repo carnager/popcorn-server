@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
 
+	"popcorn/internal/auth"
 	"popcorn/internal/media"
 )
 
@@ -19,7 +21,11 @@ func (a *App) watchlistGet(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return nil, err
 		}
-		return filterWatchlistForUser(user, entries), nil
+		entries = filterWatchlistForUser(user, entries)
+		if a.caramel && r.URL.Query().Get("catalogue") == "1" {
+			return a.catalogueWatchlist(r.Context(), user, entries)
+		}
+		return entries, nil
 	}
 	// Discovery saves and Trakt imports can change the list outside these handlers.
 	if a.caramel {
@@ -125,4 +131,66 @@ func (a *App) lookupShowFromQuery(w http.ResponseWriter, r *http.Request) (media
 	}
 	http.NotFound(w, r)
 	return media.ShowSummary{}, false
+}
+
+type savedTitle struct {
+	Target string `json:"target"`
+	Name   string `json:"name"`
+	Year   string `json:"year"`
+	Poster string `json:"poster"`
+}
+
+type combinedWatchlist struct {
+	media.Watchlist
+	Missing  []savedTitle        `json:"missing"`
+	Episodes []watchHistoryEntry `json:"episodes"`
+}
+
+// Only the full watchlist page needs catalogue summaries and episode saves.
+// Keep the library response used by playback and poster badges lightweight.
+func (a *App) catalogueWatchlist(ctx context.Context, user auth.User, library media.Watchlist) (combinedWatchlist, error) {
+	out := combinedWatchlist{Watchlist: library}
+	local := make(map[string]bool)
+	for _, i := range library.Items {
+		local["movie/"+i.TMDbID] = true
+	}
+	for _, s := range library.Shows {
+		local["tv/"+s.TMDbID] = true
+	}
+	rows, err := a.store.DB().QueryContext(ctx, `
+        SELECT w.title,coalesce(s.name,''),coalesce(s.year,''),coalesce(s.poster,'')
+        FROM wishlist w LEFT JOIN summaries s ON s.user=w.user AND s.title=w.title
+        WHERE w.user=? ORDER BY w.rowid DESC`, user.ID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v savedTitle
+		if err := rows.Scan(&v.Target, &v.Name, &v.Year, &v.Poster); err != nil {
+			return out, err
+		}
+		if !local[v.Target] {
+			out.Missing = append(out.Missing, v)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	rows, err = a.store.DB().QueryContext(ctx, "SELECT target,name FROM episode_saves WHERE user=? ORDER BY rowid DESC", user.ID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var episode watchHistoryEntry
+		if err := rows.Scan(&episode.Target, &episode.Title); err != nil {
+			return out, err
+		}
+		out.Episodes = append(out.Episodes, episode)
+	}
+	if err := rows.Err(); err != nil {
+		return out, err
+	}
+	return out, a.matchHistoryItems(ctx, user, out.Episodes)
 }

@@ -119,6 +119,7 @@ func TestLoadSupportsSectionedTOML(t *testing.T) {
 	configPath := writeTOMLConfig(t, `
 [server]
 listen = "127.0.0.1:8099"
+caramelCompatListen = ["127.0.0.1:8100", "[::1]:8100"]
 logLevel = "warn"
 databasePath = "/tmp/popcorn.db"
 
@@ -150,6 +151,14 @@ path = "/media/movies"
 	cfg, err := Load(configPath)
 	if err != nil {
 		t.Fatalf("Load sectioned TOML: %v", err)
+	}
+	if got := cfg.Clone().CaramelCompatListen; len(got) != 2 || got[0] != "127.0.0.1:8100" || got[1] != "[::1]:8100" {
+		t.Fatalf("Caramel listeners = %v", got)
+	} else {
+		got[0] = ""
+		if cfg.CaramelCompatListen[0] == "" {
+			t.Fatal("clone shares Caramel listeners")
+		}
 	}
 	if cfg.Listen != "127.0.0.1:8099" || cfg.LogLevel != "warn" || cfg.DatabasePath != "/tmp/popcorn.db" {
 		t.Fatalf("server section = %+v", cfg)

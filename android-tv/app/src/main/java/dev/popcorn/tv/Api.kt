@@ -88,6 +88,7 @@ private fun jsonToUser(o: JSONObject): User {
 private fun jsonToShow(o: JSONObject): ShowSummary {
     return ShowSummary(
         sortTitle = o.optString("sortTitle"),
+        tmdbId = o.optString("tmdbId"),
         libraryId = o.getString("libraryId"),
         title = o.getString("title"),
         episodeCount = o.optInt("episodeCount"),
@@ -570,8 +571,11 @@ class Api(private val session: Session) {
         query: String,
         alternate: Boolean,
         refresh: Boolean = false,
+        mix: List<Int> = emptyList(),
     ): List<DiscoverTitle> = withContext(Dispatchers.IO) {
         val rows = when (tab) {
+            DiscoverTab.Mixer -> if (query.isBlank()) caramel.feed(dev.popcorn.api.Shelf.Mixer, false, mix)
+                else requestArray(Requests.search(query, "movie"))
             DiscoverTab.Browse -> if (query.isBlank()) requestArray(Requests.recent)
                 else requestArray(Requests.search(query))
             DiscoverTab.Requests -> requestArray(Requests.list(alternate))
@@ -592,10 +596,20 @@ class Api(private val session: Session) {
             DiscoverAction.Decline -> requestText("$path/decline", "POST", "{}")
             DiscoverAction.Cancel -> requestText(path, "DELETE", null)
             DiscoverAction.Hide -> caramel.hide(title.kind, title.tmdbId, title.title)
-            DiscoverAction.Add, DiscoverAction.Remove -> caramel.save(title.kind, title.tmdbId,
-                title.title, title.year, title.posterUrl, action == DiscoverAction.Add)
         }
         Unit
+    }
+
+    suspend fun missingWatchlist(): List<DiscoverTitle> = withContext(Dispatchers.IO) {
+        caramel.missingWatchlist().map(::discoverTitle)
+    }
+
+    suspend fun onWatchlist(title: DiscoverTitle) = withContext(Dispatchers.IO) {
+        "${title.kind}/${title.tmdbId}" in caramel.saved()
+    }
+
+    suspend fun setWatchlisted(title: DiscoverTitle, listed: Boolean) = withContext(Dispatchers.IO) {
+        caramel.save(title.kind, title.tmdbId, title.title, title.year, title.posterUrl, listed)
     }
 
     suspend fun monitoring(id: Int): Boolean = withContext(Dispatchers.IO) {
@@ -618,6 +632,10 @@ class Api(private val session: Session) {
 
     suspend fun createRequest(title: DiscoverTitle, seasons: List<Int>, note: String, episode: Int? = null): DiscoverTitle = withContext(Dispatchers.IO) {
         discoverTitle(request(Requests.queue, "POST", title.requestBody(seasons, note, episode).toString()))
+    }
+
+    suspend fun discoverDetails(title: DiscoverTitle): DiscoverTitle = withContext(Dispatchers.IO) {
+        title.withDetails(caramel.details(title.kind, title.tmdbId))
     }
 
     suspend fun discoverRatings(title: DiscoverTitle): ExternalRatings = withContext(Dispatchers.IO) {
@@ -675,7 +693,7 @@ class Api(private val session: Session) {
     }
 
     suspend fun watchlist(): Watchlist = withContext(Dispatchers.IO) {
-        parseWatchlist(request("/api/watchlist?limit=300"))
+        parseWatchlist(request("/api/watchlist?limit=1000"))
     }
 
     suspend fun watchHistory(limit: Int = 120): WatchHistory = withContext(Dispatchers.IO) {
@@ -693,6 +711,7 @@ class Api(private val session: Session) {
                     year = row.optInt("year"),
                     watchedAt = row.optString("watchedAt"),
                     source = row.optString("source"),
+                    discovery = if (row.isNull("item")) historyTitle(row) else null,
                 )
             },
             source = json.optString("source", "local"),

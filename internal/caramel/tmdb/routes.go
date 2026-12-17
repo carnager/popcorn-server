@@ -120,6 +120,9 @@ func (c *Client) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Location", "../../image/w500"+title.Poster)
 		w.WriteHeader(http.StatusFound)
 		return
+	case strings.HasPrefix(path, "trailer/") && ValidTitle(strings.TrimPrefix(path, "trailer/")):
+		c.reply(w, c.trailer(r.Context(), strings.TrimPrefix(path, "trailer/"), lang))
+		return
 	case ValidTitle(path):
 		q.Set("append_to_response", "credits,recommendations,external_ids")
 	case detail.MatchString(path):

@@ -635,7 +635,7 @@ export function App({ initial }: { initial: string[] }) {
           Caramel
         </div>
         <nav>
-          {destinations.map(([d, Icon]) => (
+          {destinations.filter(([d]) => !catalog.popcornSession || (d !== "Saved" && d !== "History")).map(([d, Icon]) => (
             <Link
               key={d}
               tab={d}

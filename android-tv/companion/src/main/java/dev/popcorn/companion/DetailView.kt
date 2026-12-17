@@ -1,6 +1,5 @@
 package dev.popcorn.companion
 
-import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -89,7 +88,6 @@ fun DetailPage(
     session: Session,
     api: Api,
     item: PopItem,
-    playbackTarget: PlaybackTarget,
     watched: Boolean,
     watchlisted: Boolean,
     recommendationExcluded: Boolean,
@@ -97,7 +95,7 @@ fun DetailPage(
     onSetPreference: (MediaPreference) -> Unit,
     onBack: () -> Unit,
     onPlay: (PopItem, Int?, Int?, Long) -> Unit,
-    onPlayLocal: (PopItem, Int?, Int?, Long) -> Unit,
+    onCast: (Device, PopItem, Int?, Int?, Long) -> Unit,
     onOpenSimilar: (PopItem) -> Unit,
     onActor: (Actor) -> Unit,
 ) {
@@ -118,7 +116,7 @@ fun DetailPage(
     var audioOpen by remember(item.id) { mutableStateOf(false) }
     var subtitleOpen by remember(item.id) { mutableStateOf(false) }
     var preferenceOpen by remember(item.id) { mutableStateOf(false) }
-    val ratingScope = rememberCoroutineScope()
+    val detailScope = rememberCoroutineScope()
     val audioTracks = streams.filter { it.type == "audio" }
     val subtitleTracks = streams.filter { it.type == "subtitle" }
 
@@ -151,18 +149,14 @@ fun DetailPage(
         else -> MediaPreference.Unwatched
     }
 
-    fun start(positionMs: Long) {
-        if (playbackTarget == PlaybackTarget.Phone) {
-            onPlayLocal(detailItem, selectedAudio, selectedSubtitle, positionMs)
-        } else {
-            onPlay(detailItem, selectedAudio, selectedSubtitle, positionMs)
-        }
-    }
-
     val listState = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
     LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-        item { DetailHero(session, detailItem, ratings, streams, onBack) }
+        item {
+            DetailHero(session, detailItem, ratings, streams, onBack, if (progressLoaded) { device ->
+                onCast(device, detailItem, selectedAudio, selectedSubtitle, resumeMs)
+            } else null)
+        }
         if (error.isNotBlank()) item { Text(error, color = ErrorRed, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -171,7 +165,7 @@ fun DetailPage(
                     // starting over sits beside it: two direct buttons instead
                     // of a sheet asking which one on every press.
                     Button(
-                        onClick = { start(resumeMs) },
+                        onClick = { onPlay(detailItem, selectedAudio, selectedSubtitle, resumeMs) },
                         enabled = progressLoaded,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Accent,
@@ -196,7 +190,7 @@ fun DetailPage(
                     }
                     if (resumeMs > 0) {
                         OutlinedButton(
-                            onClick = { start(0) },
+                            onClick = { onPlay(detailItem, selectedAudio, selectedSubtitle, 0) },
                             modifier = Modifier.height(52.dp),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 14.dp),
@@ -206,9 +200,6 @@ fun DetailPage(
                         }
                     }
                 }
-                // Timing only. Where playback lands, and changing it, is the
-                // top bar's cast chip — which is pinned and visible from here,
-                // so repeating it under the button was just clutter.
                 val remainingMs = (detailItem.durationMs - resumeMs).coerceAtLeast(0)
                 val endsAround = fmtEndsAround(remainingMs)
                 if (endsAround.isNotBlank()) {
@@ -251,8 +242,9 @@ fun DetailPage(
                         icon = Icons.Filled.PlayCircleOutline,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            val query = Uri.encode(listOf(displayTitle(detailItem), detailItem.year.takeIf { it > 0 }?.toString(), "trailer").filterNotNull().joinToString(" "))
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$query"))) }
+                            dev.popcorn.api.openTrailer(context, detailScope, session.server, session.token,
+                                detailItem.kind, detailItem.tmdbId, detailItem.showTitle.ifBlank { displayTitle(detailItem) },
+                                detailItem.year, session.metadataLanguage.startsWith("de"))
                         },
                     )
                 }
@@ -292,7 +284,7 @@ fun DetailPage(
             selected = userRating,
             onDismiss = { ratingOpen = false },
             onSelect = { value ->
-                ratingScope.launch {
+                detailScope.launch {
                     runCatching {
                         if (value > 0) api.setItemRating(item.id, value) else api.deleteItemRating(item.id)
                     }.onSuccess {
@@ -381,6 +373,7 @@ fun MediaHero(
     logoUrl: String,
     title: String,
     onBack: () -> Unit,
+    onCast: ((Device) -> Unit)?,
     subtitle: String = "",
     facts: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -398,8 +391,8 @@ fun MediaHero(
             // Keeps the clock and the two buttons readable on bright art.
             Box(Modifier.fillMaxWidth().height(statusTop + 64.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .5f), Color.Transparent))))
             HeroIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp), onClick = onBack)
-            LocalPlaybackTarget.current?.let { target ->
-                PlaybackTargetSwitcher(target, compact = true, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp))
+            if (onCast != null) {
+                CastButton(onCast, Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp))
             }
             TitleLogo(session, logoUrl, title, Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp).fillMaxWidth(.78f))
         }
@@ -443,7 +436,7 @@ private fun TitleLogo(session: Session, logoUrl: String, title: String, modifier
 }
 
 @Composable
-fun DetailHero(session: Session, item: PopItem, ratings: ExternalRatings?, streams: List<StreamInfo>, onBack: () -> Unit) {
+fun DetailHero(session: Session, item: PopItem, ratings: ExternalRatings?, streams: List<StreamInfo>, onBack: () -> Unit, onCast: ((Device) -> Unit)?) {
     val backdropUrl = if (item.backdropMtimeUnix > 0) imageUrl(session, item.id, item.backdropMtimeUnix, "backdrop", ArtworkFull) else ""
     val genres = item.genres.split(Regex("[,;/]")).map { it.trim() }.filter { it.isNotBlank() }.take(3)
     val episode = item.kind == "episode"
@@ -454,6 +447,7 @@ fun DetailHero(session: Session, item: PopItem, ratings: ExternalRatings?, strea
         logoUrl = imageUrl(session, item.id, item.posterMtimeUnix.coerceAtLeast(item.backdropMtimeUnix), "clearlogo"),
         title = if (episode) item.showTitle.ifBlank { displayTitle(item) } else displayTitle(item),
         onBack = onBack,
+        onCast = onCast,
         subtitle = if (episode) displayTitle(item) else "",
     ) {
         // Year, runtime and age rating; then the ratings with the file's

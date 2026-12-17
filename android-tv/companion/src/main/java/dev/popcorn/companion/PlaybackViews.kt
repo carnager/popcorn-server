@@ -55,6 +55,9 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Replay30
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -310,6 +313,7 @@ fun RemotePage(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalPlayerPage(
     session: Session,
@@ -491,75 +495,101 @@ fun LocalPlayerPage(
             exit = fadeOut(animationSpec = tween(180)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
+            val compact = LocalConfiguration.current.screenWidthDp >= 480 && (fullscreen || orientation == Configuration.ORIENTATION_LANDSCAPE)
             Column(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = .68f))
-                    .padding(horizontal = 18.dp, vertical = if (fullscreen) 10.dp else 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .85f))))
+                    .padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 8.dp),
             ) {
-                if (fullscreen) {
-                    Text(displayTitle(item), color = TextColor, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val elapsed = if (dragging) scrub.toLong() else position
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(formatTime(elapsed), color = TextColor, fontSize = 12.sp)
+                    Slider(
+                        modifier = Modifier.weight(1f),
+                        thumb = { Box(Modifier.size(12.dp).background(Accent, RoundedCornerShape(50))) },
+                        track = { slider ->
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = .32f))) {
+                                Box(Modifier.fillMaxWidth((slider.value / duration.coerceAtLeast(1)).coerceIn(0f, 1f)).height(4.dp).background(Accent))
+                            }
+                        },
+                        value = scrub.coerceIn(0f, duration.coerceAtLeast(1).toFloat()),
+                        onValueChange = {
+                            revealControls()
+                            dragging = true
+                            scrub = it
+                        },
+                        onValueChangeFinished = {
+                            dragging = false
+                            onSeekTo(scrub.toLong())
+                        },
+                        valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                    )
+                    Text(formatTime(duration), color = TextColor, fontSize = 12.sp)
                 }
-                Slider(
-                    value = scrub.coerceIn(0f, duration.coerceAtLeast(1).toFloat()),
-                    onValueChange = {
-                        revealControls()
-                        dragging = true
-                        scrub = it
-                    },
-                    onValueChangeFinished = {
-                        dragging = false
-                        onSeekTo(scrub.toLong())
-                    },
-                    valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(if (dragging) scrub.toLong() else position), color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text(formatTime(duration), color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                @Composable
+                fun option(label: String, icon: ImageVector, action: () -> Unit) {
+                    if (compact) IconButton(onClick = action) {
+                        Icon(icon, contentDescription = label, tint = TextColor)
+                    } else PlayerMaterialIconButton(label, icon, action)
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = { revealControls(); onSeekTo(boundarySeekTarget(position, forward = false)) }) {
-                        Icon(Icons.Default.Replay30, contentDescription = "Back 30 seconds", tint = TextColor, modifier = Modifier.size(34.dp))
-                    }
-                    Surface(
-                        modifier = Modifier.size(76.dp),
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ) {
-                        Box(
-                            Modifier.fillMaxSize().clickable {
-                                revealControls()
-                                player.playWhenReady = !player.isPlaying
-                            },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play or pause", modifier = Modifier.size(40.dp))
-                        }
-                    }
-                    IconButton(onClick = { revealControls(); onSeekTo(boundarySeekTarget(position, forward = true)) }) {
-                        Icon(Icons.Default.Forward30, contentDescription = "Forward 30 seconds", tint = TextColor, modifier = Modifier.size(34.dp))
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.SpaceEvenly, modifier = Modifier.fillMaxWidth()) {
-                    PlayerMaterialIconButton(BandwidthOptions.firstOrNull { it.kbps == selectedBandwidth }?.label ?: "Direct", Icons.Default.Speed, { revealControls(); showQuality = true })
-                    PlayerMaterialIconButton(shortTrackLabel(audioTracks.firstOrNull { it.index == selectedAudio }, "Audio"), Icons.Default.MusicNote, { revealControls(); showAudio = true })
-                    PlayerMaterialIconButton(shortTrackLabel(subtitleTracks.firstOrNull { it.index == selectedSubtitle }, "Subs"), Icons.Default.SubdirectoryArrowRight, { revealControls(); showSubtitles = true })
-                    PlayerMaterialIconButton(if (fullscreen) "Window" else "Full", Icons.Default.LiveTv, {
+                @Composable
+                fun options() {
+                    option(BandwidthOptions.firstOrNull { it.kbps == selectedBandwidth }?.label ?: "Direct", Icons.Default.Speed, { revealControls(); showQuality = true })
+                    option(shortTrackLabel(audioTracks.firstOrNull { it.index == selectedAudio }, "Audio"), Icons.Default.MusicNote, { revealControls(); showAudio = true })
+                    option(shortTrackLabel(subtitleTracks.firstOrNull { it.index == selectedSubtitle }, "Subs"), Icons.Default.SubdirectoryArrowRight, { revealControls(); showSubtitles = true })
+                    option(if (fullscreen) "Window" else "Full", if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.LiveTv, {
                         revealControls()
                         fullscreen = !fullscreen
                         lockLandscape = fullscreen && orientation != Configuration.ORIENTATION_LANDSCAPE
                         rotatedIntoFullscreen = false
                     })
-                    if (nextEpisode != null) PlayerMaterialIconButton("Next", Icons.Default.SkipNext, { revealControls(); onPlayNext() })
+                    if (nextEpisode != null) option("Next", Icons.Default.SkipNext, { revealControls(); onPlayNext() })
                 }
-                OutlinedButton(onClick = { revealControls(); onStop() }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Stop phone playback")
+                @Composable
+                fun transport() {
+                    Row(
+                        if (compact) Modifier else Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (compact) Arrangement.Start else Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { revealControls(); onSeekTo(boundarySeekTarget(position, forward = false)) }) {
+                            Icon(Icons.Default.Replay30, contentDescription = "Back 30 seconds", tint = TextColor, modifier = Modifier.size(if (compact) 24.dp else 34.dp))
+                        }
+                        Surface(
+                            modifier = Modifier.size(if (compact) 48.dp else 76.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ) {
+                            Box(
+                                Modifier.fillMaxSize().clickable {
+                                    revealControls()
+                                    player.playWhenReady = !player.isPlaying
+                                },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(if (player.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play or pause", modifier = Modifier.size(if (compact) 28.dp else 40.dp))
+                            }
+                        }
+                        IconButton(onClick = { revealControls(); onSeekTo(boundarySeekTarget(position, forward = true)) }) {
+                            Icon(Icons.Default.Forward30, contentDescription = "Forward 30 seconds", tint = TextColor, modifier = Modifier.size(if (compact) 24.dp else 34.dp))
+                        }
+                    }
+                }
+                if (compact) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        transport()
+                        Text(displayTitle(item), Modifier.weight(1f).padding(horizontal = 10.dp), color = TextColor,
+                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        options()
+                        option("Stop phone playback", Icons.Default.Stop) { onStop() }
+                    }
+                } else {
+                    transport()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { options() }
+                    OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) { Text("Stop phone playback") }
                 }
             }
         }
@@ -694,6 +724,37 @@ fun PopcornBottomSheet(
 }
 
 @Composable
+internal fun CastButton(onCast: (Device) -> Unit, modifier: Modifier) {
+    val control = LocalPlaybackTarget.current ?: return
+    var open by remember { mutableStateOf(false) }
+    HeroIconButton(Icons.Default.Cast, "Cast to TV", modifier, tint = Accent) {
+        control.onRefreshDevices()
+        open = true
+    }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Cast to TV") },
+        text = {
+            LazyColumn {
+                item { Text("Open Popcorn on your TV, then select it here.", color = Muted) }
+                control.devices.forEach { device ->
+                    item(key = device.id) {
+                        val offline = device.offline()
+                        PlaybackTargetRow(device.displayName(), if (offline) "Offline" else "Play on TV",
+                            Icons.Default.LiveTv, selected = false, enabled = !offline) {
+                            open = false
+                            onCast(device)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = control.onRefreshDevices) { Text("Refresh TVs") } },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
 fun PlaybackTargetSheet(
     devices: List<Device>,
     selectedDevice: Device?,
@@ -708,10 +769,10 @@ fun PlaybackTargetSheet(
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("PLAYBACK DESTINATION", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Black, letterSpacing = 1.2.sp)
             Spacer(Modifier.height(8.dp))
-            PlaybackTargetRow("This phone", phoneStatus, Icons.Default.PhoneAndroid, playbackTarget == PlaybackTarget.Phone, onSelectPhone)
+            PlaybackTargetRow("This phone", phoneStatus, Icons.Default.PhoneAndroid, playbackTarget == PlaybackTarget.Phone, onClick = onSelectPhone)
             devices.forEach { device ->
                 val selected = playbackTarget == PlaybackTarget.Shield && selectedDevice?.id == device.id
-                PlaybackTargetRow(device.displayName(), if (selected) deviceStatus else "Available", Icons.Default.LiveTv, selected) { onSelectDevice(device) }
+                PlaybackTargetRow(device.displayName(), if (device.offline()) "Offline" else if (selected) deviceStatus else "Available", Icons.Default.LiveTv, selected) { onSelectDevice(device) }
             }
             if (devices.isEmpty()) Text("No TVs are currently available.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 16.dp))
         }
@@ -719,9 +780,9 @@ fun PlaybackTargetSheet(
 }
 
 @Composable
-private fun PlaybackTargetRow(title: String, subtitle: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun PlaybackTargetRow(title: String, subtitle: String, icon: ImageVector, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 10.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

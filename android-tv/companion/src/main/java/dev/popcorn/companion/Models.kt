@@ -15,7 +15,15 @@ data class Session(
     val metadataLanguage: String = "",
 )
 data class Library(val id: String, val name: String, val type: String)
-data class Device(val id: String, val name: String, val kind: String)
+data class Device(val id: String, val name: String, val kind: String, val lastSeenAt: String = "") {
+    // The TV polls every two seconds. Allow a few missed polls and small clock differences.
+    fun offline(now: java.time.Instant = java.time.Instant.now()): Boolean {
+        val seen = runCatching { java.time.Instant.parse(lastSeenAt.replace(' ', 'T').let {
+            if (it.endsWith("Z")) it else it + "Z"
+        }) }.getOrNull() ?: return false
+        return seen.isBefore(now.minusSeconds(30))
+    }
+}
 data class PlayerState(val itemId: Long, val title: String, val state: String, val positionMs: Long, val durationMs: Long)
 data class PlaybackProgress(val itemId: Long, val positionMs: Long, val durationMs: Long, val completed: Boolean)
 data class ShowProgress(val libraryId: String, val showTitle: String, val episodeCount: Int, val completedCount: Int, val completed: Boolean)
@@ -201,6 +209,7 @@ data class ShowSummary(
     val endYear: Int = 0,
     val backdropItemId: Long = 0,
     val backdropMtimeUnix: Long = 0,
+    val tmdbId: String = "",
 )
 
 // yearsLabel renders a show's run as "2019" or "2009–2012"; empty when unknown.
@@ -321,6 +330,7 @@ data class TraktEntry(
     val libraryItemId: Long = 0,
     val requestStatus: String = "",
     val requestId: Long = 0,
+    val showTmdbId: Int = 0,
 ) {
     val displayTitle: String get() = if (kind == "episode") showTitle.ifBlank { title } else title
     val requestKind: String get() = if (kind == "movie") "movie" else "tv"
@@ -399,6 +409,7 @@ data class RequestSearchHit(
 enum class DiscoverChip(val label: String, val shelf: dev.popcorn.api.Shelf? = null) {
     Trending("Trending", dev.popcorn.api.Shelf.Trending),
     ForYou("For you", dev.popcorn.api.Shelf.ForYou),
+    Mixer("Movie mixer", dev.popcorn.api.Shelf.Mixer),
     Wanted("Saved", dev.popcorn.api.Shelf.Saved),
     History("History", dev.popcorn.api.Shelf.History),
     Search("Search"),
@@ -409,6 +420,7 @@ enum class DiscoverChip(val label: String, val shelf: dev.popcorn.api.Shelf? = n
 sealed interface Page {
     data object Home : Page
     data object Discover : Page
+    data object Admin : Page
     data object Movies : Page
     data object Shows : Page
     data object Search : Page
@@ -427,6 +439,7 @@ sealed interface Page {
 fun Page.stateKey(): String = when (this) {
     Page.Home -> "home"
     Page.Discover -> "discover"
+    Page.Admin -> "admin"
     Page.Movies -> "movies"
     Page.Shows -> "shows"
     Page.Search -> "search"
@@ -442,6 +455,6 @@ fun Page.stateKey(): String = when (this) {
 
 // The bottom-navigation destinations (and search), whose state lasts the
 // session rather than until the page is left.
-fun Page.isTabRoot(): Boolean = this == Page.Home || this == Page.Movies || this == Page.Shows || this == Page.Discover || this == Page.Search
+fun Page.isTabRoot(): Boolean = this == Page.Home || this == Page.Movies || this == Page.Shows || this == Page.Discover || this == Page.Admin || this == Page.Search
 
 data class ReleaseAvailability(val state: String, val message: String, val autoApprove: Boolean?, val options: List<TvTarget> = emptyList())

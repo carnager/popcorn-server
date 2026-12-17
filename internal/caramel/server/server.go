@@ -85,7 +85,9 @@ func WithProviders(db *sql.DB, files fs.FS, token string, trakt *Trakt, popcorn 
 		tasteRoutes(mux, db)
 		trakt.routes(mux, db)
 		popcorn.routes(mux, db)
-		mux.Handle("GET /api/v1/tmdb/", tmdb.New(token))
+		client := tmdb.New(token)
+		mux.Handle("GET /api/v1/tmdb/", client)
+		mux.HandleFunc("GET /api/v1/tmdb/mix", movieMix(db, client))
 		mux.HandleFunc("GET /api/v1/tmdb/saved", savedSummaries(db))
 	}
 	mux.HandleFunc("GET /api/v1/catalog", func(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +100,18 @@ func WithProviders(db *sql.DB, files fs.FS, token string, trakt *Trakt, popcorn 
 			err := db.QueryRowContext(r.Context(), "SELECT ui,language,region,zone FROM preferences WHERE user=?", dbUser(r)).Scan(&prefs.UI, &prefs.Language, &prefs.Region, &prefs.Zone)
 			if err == nil {
 				data["preferences"] = prefs
-			} else if err != sql.ErrNoRows {
+			} else if err == sql.ErrNoRows {
+				// Inherit dynamically so later Popcorn language changes reach all
+				// clients until the user explicitly saves Caramel settings.
+				if s, ok := r.Context().Value(sessionKey{}).(Session); ok {
+					switch strings.SplitN(s.MetadataLanguage, "-", 2)[0] {
+					case "de":
+						data["preferences"] = map[string]string{"language": "de-DE"}
+					case "en":
+						data["preferences"] = map[string]string{"language": "en-US"}
+					}
+				}
+			} else {
 				fail(w)
 				return
 			}

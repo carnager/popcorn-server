@@ -154,6 +154,7 @@ data class ShowSummary(
     val endYear: Int = 0,
     // Server sort key (articles stripped); the grid is ordered by it.
     val sortTitle: String = "",
+    val tmdbId: String = "",
 )
 
 // yearsLabel renders a show's run as "2019" or "2009–2012"; empty when unknown.
@@ -199,6 +200,7 @@ data class WatchHistoryEntry(
     val year: Int,
     val watchedAt: String,
     val source: String,
+    val discovery: DiscoverTitle? = null,
 )
 data class WatchHistory(val items: List<WatchHistoryEntry>, val source: String, val traktLinked: Boolean)
 data class UserRatingRow(val kind: String, val itemId: Long, val libraryId: String, val showTitle: String, val rating: Int)

@@ -74,7 +74,7 @@ class PlaybackTargetControl(
 val LocalPlaybackTarget = compositionLocalOf<PlaybackTargetControl?> { null }
 
 @Composable
-fun PlaybackTargetSwitcher(control: PlaybackTargetControl, compact: Boolean, modifier: Modifier = Modifier) {
+fun PlaybackTargetSwitcher(control: PlaybackTargetControl, modifier: Modifier = Modifier) {
     var sheetOpen by remember { mutableStateOf(false) }
     val onPhone = control.playbackTarget == PlaybackTarget.Phone
     val icon = if (onPhone) Icons.Default.PhoneAndroid else Icons.Default.Cast
@@ -82,16 +82,12 @@ fun PlaybackTargetSwitcher(control: PlaybackTargetControl, compact: Boolean, mod
         control.onRefreshDevices()
         sheetOpen = true
     }
-    if (compact) {
-        HeroIconButton(icon, if (onPhone) "Playing on this phone. Choose playback device" else "Playing on the TV. Choose playback device", modifier, tint = Accent, onClick = open)
-    } else {
-        PlaybackTargetButton(
-            label = if (onPhone) "This phone" else control.selectedDevice?.displayName() ?: "Choose TV",
-            icon = icon,
-            modifier = modifier,
-            onClick = open,
-        )
-    }
+    PlaybackTargetButton(
+        label = if (onPhone) "This phone" else control.selectedDevice?.displayName() ?: "Choose TV",
+        icon = icon,
+        modifier = modifier,
+        onClick = open,
+    )
     if (sheetOpen) {
         PlaybackTargetSheet(
             devices = control.devices,
@@ -148,7 +144,7 @@ fun CompanionTopAppBar(
             IconButton(onClick = onSearch) {
                 Icon(Icons.Default.Search, contentDescription = "Search", tint = TextColor)
             }
-            PlaybackTargetSwitcher(target, compact = false, modifier = Modifier.padding(start = 2.dp, end = 10.dp).widthIn(max = 200.dp))
+            PlaybackTargetSwitcher(target, modifier = Modifier.padding(start = 2.dp, end = 10.dp).widthIn(max = 200.dp))
             UserAvatar(
                 session = session,
                 size = 34,

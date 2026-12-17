@@ -17,6 +17,7 @@ import (
 type Config struct {
 	ConfigPath          string          `json:"-" toml:"-"`
 	Listen              string          `json:"listen" toml:"listen"`
+	CaramelCompatListen []string        `json:"caramelCompatListen,omitempty" toml:"caramelCompatListen"`
 	LogLevel            string          `json:"logLevel" toml:"logLevel"`
 	DatabasePath        string          `json:"databasePath" toml:"databasePath"`
 	ActorsDir           string          `json:"actorsDir" toml:"actorsDir"`
@@ -51,6 +52,7 @@ type Config struct {
 // Clone returns a deep copy of Config safe for concurrent readers.
 func (c Config) Clone() Config {
 	out := c
+	out.CaramelCompatListen = append([]string(nil), c.CaramelCompatListen...)
 	if c.Libraries != nil {
 		out.Libraries = append([]Library(nil), c.Libraries...)
 	}
@@ -102,6 +104,7 @@ type AppUpdate struct {
 
 type serverSection struct {
 	Listen              string  `json:"listen" toml:"listen"`
+	CaramelCompatListen []string `json:"caramelCompatListen,omitempty" toml:"caramelCompatListen"`
 	LogLevel            string  `json:"logLevel" toml:"logLevel"`
 	DatabasePath        string  `json:"databasePath" toml:"databasePath"`
 	ActorsDir           string  `json:"actorsDir" toml:"actorsDir"`
@@ -266,6 +269,7 @@ func merge(cfg *Config, raw diskConfig) error {
 	if raw.Server.Listen != "" {
 		cfg.Listen = raw.Server.Listen
 	}
+	cfg.CaramelCompatListen = raw.Server.CaramelCompatListen
 	if raw.LogLevel != "" {
 		cfg.LogLevel = raw.LogLevel
 	}

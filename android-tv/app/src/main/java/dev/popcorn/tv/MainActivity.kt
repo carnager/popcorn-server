@@ -2,7 +2,6 @@ package dev.popcorn.tv
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
@@ -866,13 +865,6 @@ private fun AccountScreens(account: SessionViewModel) {
         screen = s.returnTo
     }
 
-    fun openExternalTrailer(item: PopItem) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(youtubeTrailerSearchUrl(item.title, item.year)))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
-            .onFailure { error = "No app can open trailer search" }
-    }
-
     fun openSearch() {
         if (screen !is Screen.Search && screen !is Screen.Login && screen !is Screen.Loading) {
             searchReturnScreen = screen
@@ -1105,8 +1097,8 @@ private fun AccountScreens(account: SessionViewModel) {
         Screen.Watchlist -> WatchlistView(
             session = session,
             libraries = libraries,
-            movies = watchlistMovies,
-            shows = watchlistTvShows,
+            libraryMovies = watchlistMovies,
+            libraryShows = watchlistTvShows,
             completedItems = completedItems,
             completedShows = completedShows,
             watchlistItems = watchlistItems,
@@ -1152,7 +1144,7 @@ private fun AccountScreens(account: SessionViewModel) {
             onLogout = ::logout,
         ) {
             session?.let { active ->
-                DiscoverView(active, discover, appVisible, requestsRevision, onOpenShow = {
+                DiscoverView(active, discover, appVisible, requestsRevision, onWatchlistChanged = { refreshWatchlist(active) }, onOpenShow = {
                     showFocusSeason = null
                     screen = Screen.Show(it, Screen.Discover)
                 }) { item ->
@@ -1176,6 +1168,15 @@ private fun AccountScreens(account: SessionViewModel) {
             onUpdates = { updateDialogOpen = true },
             onScan = ::scanLibraries,
             onLogout = ::logout,
+            onWatchlistChanged = { session?.let { refreshWatchlist(it) } },
+            onFind = { query ->
+                discover.tab = DiscoverTab.Browse
+                discover.search = query
+                discover.browseKind = BrowseKind.All
+                discover.index = 0
+                discover.restore = false
+                screen = Screen.Discover
+            },
             onItem = { screen = Screen.Detail(it, current) },
         )
         is Screen.LibraryPage -> LibraryPageView(
@@ -1310,8 +1311,10 @@ private fun AccountScreens(account: SessionViewModel) {
                     if (localTrailer) {
                         val title = if (current.item.kind == "episode") current.item.episodeTitle.ifBlank { current.item.title } else current.item.title
                         screen = Screen.SidecarPlayer(trailerUrl(session, current.item.id), "$title Trailer", current)
-                    } else {
-                        openExternalTrailer(current.item)
+                    } else if (session != null) {
+                        val item = current.item
+                        dev.popcorn.api.openTrailer(context, scope, session.server, session.token,
+                            item.kind, item.tmdbId, item.showTitle.ifBlank { item.title }, item.year, german = true)
                     }
             },
             onWatchlistChange = { listed ->

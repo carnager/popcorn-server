@@ -32,10 +32,20 @@ func TestSharedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateUser(t.Context(), auth.CreateUserInput{Username: "viewer", Password: "password123", RestrictLibraries: true, AllowedLibraries: []string{"other"}}); err != nil {
+	viewer, err := store.CreateUser(t.Context(), auth.CreateUserInput{Username: "viewer", Password: "password123", RestrictLibraries: true, AllowedLibraries: []string{"other"}})
+	if err != nil {
 		t.Fatal(err)
 	}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/sync/history/movies":
+			fmt.Fprint(w, `[{"id":10,"watched_at":"2026-02-01T10:00:00Z","movie":{"title":"Test","ids":{"tmdb":42}}}]`)
+			return
+		case "/sync/history/episodes":
+			fmt.Fprint(w, `[{"id":11,"watched_at":"2026-02-02T10:00:00Z","show":{"title":"Series","ids":{"tmdb":343}},"episode":{"season":1,"number":2,"title":"Pilot","ids":{"tmdb":999}}},
+             {"id":12,"watched_at":"2026-02-03T10:00:00Z","show":{"title":"Series","ids":{"tmdb":343}},"episode":{"season":1,"number":3,"title":"Next"}}]`)
+			return
+		}
 		if r.URL.Path != "/users/settings" || r.Header.Get("trakt-api-key") != "popcorn-app" {
 			w.WriteHeader(404)
 			return
@@ -96,6 +106,8 @@ func TestSharedSession(t *testing.T) {
 		cookie = call("POST", "/api/auth/login", fmt.Sprintf(`{"username":%q,"password":"password123"}`, name), 200).Result().Cookies()[0]
 	}
 	for old, want := range map[string]string{
+		"/caramel/history":                     "/history",
+		"/caramel/saved":                       "/watchlist",
 		"/discover":                            "/caramel/discover",
 		"/discover/?tab=upcoming":              "/caramel/discover",
 		"/discover?tab=request&q=M%26M+Berlin": "/caramel/search?q=M%26M+Berlin",
@@ -107,7 +119,7 @@ func TestSharedSession(t *testing.T) {
 		}
 	}
 	const base = "/caramel/api/v1/"
-	if !strings.Contains(call("GET", "/caramel/history", "", 200).Body.String(), `<base href="/caramel/">`) {
+	if !strings.Contains(call("GET", "/caramel/journal", "", 200).Body.String(), `<base href="/caramel/">`) {
 		t.Fatal("missing embedded UI")
 	}
 	if !strings.Contains(call("GET", base+"catalog", "", 200).Body.String(), `"loginRequired":true`) {
@@ -181,9 +193,31 @@ func TestSharedSession(t *testing.T) {
 	if w := library(); len(w.Items) != 1 || len(w.Shows) != 1 || w.Items[0].ID != itemID || w.Shows[0].Title != "Series" {
 		t.Fatalf("shared watchlist: %+v", w)
 	}
+	call("PUT", base+"episode-saves", `{"target":"tv/343/1/2","name":"Pilot","saved":true}`, 204)
+	checkWatchlist := func(n int) {
+		t.Helper()
+		var data struct {
+			Missing  []struct{ Target, Name string }
+			Episodes []struct {
+				Target string
+				Item   *media.Item
+			}
+		}
+		if err := json.Unmarshal(call("GET", "/api/watchlist?catalogue=1&limit=1000", "", 200).Body.Bytes(), &data); err != nil {
+			t.Fatal(err)
+		}
+		if len(data.Missing) != n || n == 1 && (data.Missing[0].Target != "movie/900" || data.Missing[0].Name != "Later") {
+			t.Fatalf("missing titles: %v", data.Missing)
+		}
+		if len(data.Episodes) != 1 || data.Episodes[0].Item == nil || data.Episodes[0].Item.EpisodeNumber != 2 {
+			t.Fatal("saved episode not linked")
+		}
+	}
+	checkWatchlist(1)
 	if err := media.NewStore(db).UpsertItem(t.Context(), media.Item{LibraryID: "movies", Path: filepath.Join(dir, "later.mp4"), Kind: "movie", Title: "Later", TMDbID: "900"}); err != nil {
 		t.Fatal(err)
 	}
+	checkWatchlist(0)
 	if len(library().Items) != 2 {
 		t.Fatal("newly available title did not appear")
 	}
@@ -218,7 +252,33 @@ func TestSharedSession(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	checkMatches := func(allowed bool) {
+		t.Helper()
+		var data struct {
+			Source string
+			Items  []struct {
+				Target, ShowTitle string
+				Item              *media.Item
+			}
+		}
+		if err := json.Unmarshal(call("GET", "/api/history", "", 200).Body.Bytes(), &data); err != nil || data.Source != "trakt" {
+			t.Fatalf("Trakt history: %v %s", err, data.Source)
+		}
+		found := map[string]bool{}
+		for _, entry := range data.Items {
+			found[entry.Target] = entry.Item != nil
+			if entry.Target == "tv/343/1/3" && entry.ShowTitle != "Series" {
+				t.Fatal("missing series name")
+			}
+		}
+		for target, want := range map[string]bool{"movie/42": allowed, "tv/343/1/2": allowed, "tv/343/1/3": false} {
+			if got, ok := found[target]; !ok || got != want {
+				t.Fatalf("library match for %s: %v", target, found)
+			}
+		}
+	}
 	link("first")
+	checkMatches(true)
 	if strings.Contains(history(), `"local":true`) {
 		t.Fatal("linked user received local progress")
 	}
@@ -272,6 +332,35 @@ func TestSharedSession(t *testing.T) {
 	call("POST", "/api/auth/logout", "", 204)
 	call("GET", base+"history", "", 401)
 	login("viewer")
+	if err := media.NewStore(db).SaveTraktAccount(t.Context(), media.TraktAccount{UserID: viewer.ID, AccessToken: "fixture", ExpiresAt: "2099-01-01T00:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	checkMatches(false)
+	checkLanguage := func(want string) {
+		t.Helper()
+		for _, bearer := range []bool{false, true} {
+			req := httptest.NewRequest("GET", base+"catalog", nil)
+			if bearer {
+				req.Header.Set("Authorization", "Bearer "+cookie.Value)
+			} else {
+				req.AddCookie(cookie)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, req)
+			var catalog struct{ Preferences struct{ Language string } }
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || catalog.Preferences.Language != want {
+				t.Fatalf("bearer=%v: got catalogue language %q, want %q", bearer, catalog.Preferences.Language, want)
+			}
+		}
+	}
+	for _, pair := range [][2]string{{"de-DE", "de-DE"}, {"en-GB", "en-US"}, {"de-AT", "de-DE"}} {
+		if err := store.SetMetadataLanguage(t.Context(), viewer.ID, pair[0]); err != nil {
+			t.Fatal(err)
+		}
+		checkLanguage(pair[1])
+	}
+	call("PUT", base+"preferences", `{"ui":"de","language":"en-US","region":"AT","zone":"Europe/Vienna"}`, 204)
+	checkLanguage("en-US")
 	if strings.Contains(call("POST", "/api/caramel/library", lookup, 200).Body.String(), "libraryItemId") {
 		t.Fatal("restricted library leaked")
 	}

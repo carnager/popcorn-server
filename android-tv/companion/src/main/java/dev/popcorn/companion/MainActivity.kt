@@ -108,6 +108,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.setValue
@@ -390,6 +391,7 @@ fun BrowserView(
     val controlPrefs = remember { context.getSharedPreferences("cinnamon-playback-target", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf<Page>(Page.Home) }
+    var movieMix by remember(session.token) { mutableStateOf<List<RequestSearchHit>>(emptyList()) }
     var discoverChip by remember { mutableStateOf(DiscoverChip.Trending) }
     var feedJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var discoverKind by remember { mutableStateOf("movies") }
@@ -579,7 +581,7 @@ fun BrowserView(
         loadRequests(silent = true)
         feedJob = scope.launch {
             try {
-                val list = api.caramelTitles(chip, kind, upcomingTab, force)
+                val list = api.caramelTitles(chip, kind, upcomingTab, force, movieMix.map { it.tmdbId })
                 discoverFetchedAt = list.fetchedAt
                 discoverEntries = list.entries
                 wantedKeys = list.entries.filter { it.saved }.map { it.mediaRequestKey }.toSet()
@@ -908,21 +910,21 @@ fun BrowserView(
     // positionMs is sent explicitly so the TV starts exactly where the user
     // asked: resuming and starting over are both a deliberate choice here, not
     // something the TV should second-guess.
-    fun play(itemId: Long, audioIndex: Int?, subtitleIndex: Int?, positionMs: Long = 0) {
+    fun cast(device: Device, itemId: Long, audioIndex: Int?, subtitleIndex: Int?, positionMs: Long) {
         val payload = JSONObject().put("itemId", itemId).put("positionMs", positionMs.coerceAtLeast(0))
         if (audioIndex != null) payload.put("audioIndex", audioIndex)
         if (subtitleIndex != null) payload.put("subtitleIndex", subtitleIndex)
         val bandwidth = selectedBandwidth
         scope.launch {
             runCatching {
-                if (selectedDevice == null) refreshDevices()
-                val device = selectedDevice ?: error("No Shield selected")
-                val remoteState = runCatching { api.deviceState(device.id) }.getOrNull() ?: state
+                val remoteState = api.deviceState(device.id)
                 if (remoteState.isActivePlayback()) {
                     api.sendCommand(device.id, "stop", JSONObject())
                     delay(900)
                 }
                 api.sendCommand(device.id, "playItem", payload)
+                selectTvTarget(device)
+                onError("Sent to ${device.displayName()}")
                 // The idle poll is slow; fetch the new state once playback had
                 // a moment to start, so the mini player turns up promptly.
                 scope.launch {
@@ -1017,7 +1019,10 @@ fun BrowserView(
     }
 
     fun applyPhonePlan(item: PopItem, plan: PlaybackPlan, bandwidthKbps: Int?, requestedStartMs: Long) {
-        if (!plan.playable || plan.url.isBlank()) return
+        if (!plan.playable || plan.url.isBlank()) {
+            onError("No playable stream available for this phone")
+            return
+        }
         phoneHlsSession?.let { sessionId ->
             scope.launch { runCatching { api.stopHls(sessionId) } }
         }
@@ -1125,7 +1130,7 @@ fun BrowserView(
     // language preferences and the start the saved progress, as Play on the
     // detail page would. In the phone player the new episode replaces the
     // current one instead of stacking another player page.
-    fun startEpisode(episode: PopItem, replacePlayer: Boolean = false) {
+    fun startEpisode(episode: PopItem, replacePlayer: Boolean = false, castTo: Device? = null) {
         scope.launch {
             val (streams, progress) = coroutineScope {
                 val streams = async { runCatching { api.streams(episode.id) }.getOrDefault(emptyList()) }
@@ -1136,7 +1141,7 @@ fun BrowserView(
             val subtitle = preferredSubtitleIndex(streams.filter { it.type == "subtitle" })
             val start = progress?.takeIf { progressResumable(it.positionMs, it.durationMs) }?.positionMs ?: 0L
             when {
-                playbackTarget != PlaybackTarget.Phone -> play(episode.id, audio, subtitle, start)
+                castTo != null -> cast(castTo, episode.id, audio, subtitle, start)
                 replacePlayer -> {
                     loadPhonePlayback(episode, audio, subtitle, phoneState.bandwidthKbps, start)
                     // Playing on with the player in the background (audio
@@ -1676,8 +1681,12 @@ fun BrowserView(
         requestSearchLoading = false
     }
 
+    LaunchedEffect(api) {
+        if (session.isAdmin) loadRequests(silent = true)
+    }
+
     LaunchedEffect(page, requests.any { it.isInFlight }) {
-        if (page != Page.Discover) return@LaunchedEffect
+        if (page != Page.Discover && page != Page.Admin) return@LaunchedEffect
         if (requests.none { it.isInFlight }) return@LaunchedEffect
         while (true) {
             delay(6_000)
@@ -1825,6 +1834,8 @@ fun BrowserView(
                             switchTab(Page.Shows)
                             if (shows.isEmpty()) loadShows()
                         },
+                        onAdmin = if (session.isAdmin) ({ switchTab(Page.Admin) }) else null,
+                        pending = requests.count { it.status == "pending" },
                         onDiscover = {
                             switchTab(Page.Discover)
                             loadDiscover(discoverChip, discoverKind)
@@ -1936,6 +1947,7 @@ fun BrowserView(
                                 recommendationExcluded = recommendationExclusionKeys.contains("show:${current.show.libraryId.trim().lowercase()}:${current.show.title.trim().lowercase()}"),
                                 onBack = ::goBack,
                                 onPlayEpisode = { startEpisode(it) },
+                                onCastEpisode = { device, episode -> startEpisode(episode, castTo = device) },
                                 onOpenEpisode = ::openDetail,
                                 onSetEpisodeWatched = ::setItemWatched,
                                 onSetPreference = { setShowPreference(current.show, it) },
@@ -1946,21 +1958,35 @@ fun BrowserView(
                                 session,
                                 api,
                                 current.item,
-                                playbackTarget = playbackTarget,
                                 watched = completedItems.contains(current.item.id),
                                 watchlisted = watchlistItems.contains(current.item.id),
                                 recommendationExcluded = current.item.kind == "movie" && recommendationExclusionKeys.contains("item:${current.item.id}"),
                                 onSetWatchlisted = { setItemWatchlisted(current.item, it) },
                                 onSetPreference = { setItemPreference(current.item, it) },
                                 onBack = ::goBack,
-                                onPlay = { target, audio, subtitle, position -> play(target.id, audio, subtitle, position) },
-                                onPlayLocal = { target, audio, subtitle, position -> playLocally(target, audio, subtitle, position) },
+                                onPlay = ::playLocally,
+                                onCast = { device, target, audio, subtitle, position -> cast(device, target.id, audio, subtitle, position) },
                                 onOpenSimilar = ::openDetail,
                                 onActor = ::openActor,
                             )
+                            Page.Admin -> if (session.isAdmin) {
+                                AdminPage(api, requests.count { it.status == "pending" }, { loadRequests() }) {
+                                    var filter by rememberSaveable { mutableStateOf("pending") }
+                                    RequestsListContent(
+                                        session, requests, filter, { filter = it }, requestsLoading, requestsError,
+                                        ::cancelRequest, ::approveRequest, ::declineRequest, moderation = true,
+                                    )
+                                }
+                            }
                             Page.Discover -> DiscoverPage(
                                 session = session,
                                 chip = discoverChip,
+                                movieMix = movieMix,
+                                onMix = {
+                                    movieMix = it
+                                    discoverEntries = emptyList()
+                                    loadDiscover(DiscoverChip.Mixer, discoverKind)
+                                },
                                 onChip = { chip ->
                                     discoverChip = chip
                                     if (chip != DiscoverChip.Search && chip != DiscoverChip.Requests) {

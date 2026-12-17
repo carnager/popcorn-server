@@ -64,6 +64,8 @@ test.beforeEach(async ({ page }) => {
             ? [{ ...film, title: "Page two film" }]
             : [film, { ...director, media_type: "person" }],
       },
+      "tmdb/trailer/movie/10": { key: "abc_DEF-123" },
+      "tmdb/trailer/tv/10": { key: "" },
       "tmdb/movie/10": {
         ...film,
         credits: { cast: [], crew: [director] },
@@ -99,6 +101,9 @@ test("provider search, credits, collection, cached details and saved summary", a
   await page.getByText("Paper Sun", { exact: true }).first().click();
   await expect(page.getByText(/cached copy/)).toBeVisible();
   await expect(page.getByText(/7.1\/10/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Trailer" })).toHaveAttribute(
+    "href", "https://www.youtube.com/watch?v=abc_DEF-123",
+  );
   await page.getByText("Léa Winter").click();
   await expect(page.getByRole("heading", { name: "Directing" })).toBeVisible();
   await page.goBack();
@@ -140,6 +145,9 @@ test("regional settings and only the selected season", async ({ page }) => {
   await expect(page.getByText("Papiersonne").first()).toBeVisible();
   await page.getByText("View series").click();
   await expect(page.getByText(/Keeper/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Trailer" })).toHaveAttribute(
+    "href", /youtube.com\/results.*Northlight.*2015.*trailer/,
+  );
   expect(seasons).toEqual(["/api/v1/tmdb/tv/10/season/2"]);
   await page.getByRole("combobox", { name: "Season" }).selectOption("1");
   await expect(page.locator(".episode-name")).toContainText(
@@ -755,4 +763,54 @@ test("German search cooldown still allows explicit episode confirmation", async 
   await dialog.getByText("Trotzdem anfragen").click();
   await expect(dialog).toContainText("Wartet auf Freigabe");
   expect(sends).toBe(1);
+});
+
+test("movie mixer combines picks and keeps them when returning from a result", async ({ page }) => {
+  await page.route("**/api/v1/tmdb/search?kind=movie**", route => {
+    const term = new URL(route.request().url()).searchParams.get("q");
+    return route.fulfill({ json: { results: [term === "sun" ? film : { ...film, id: 11, title: "Rain" }] } });
+  });
+  await page.route("**/api/v1/tmdb/mix?**", route => {
+    const ids = new URL(route.request().url()).searchParams.get("ids");
+    return route.fulfill({ json: { results: [{ ...film, id: 12, title: "Moon", reason: ids === "10,11" ? "Like Paper Sun + Rain" : "Like Paper Sun" }] } });
+  });
+  await page.route("**/api/v1/tmdb/movie/12?**", route =>
+    route.fulfill({ json: { ...film, id: 12, title: "Moon" } }));
+  await page.goto("/discover");
+  await page.getByRole("link", { name: /Movie mixer/ }).click();
+  const search = page.getByRole("searchbox", { name: "Add a movie" });
+  await search.fill("sun");
+  await page.getByRole("button", { name: /Paper Sun 2026/ }).click();
+  await search.fill("rain");
+  await page.getByRole("button", { name: /Rain 2026/ }).click();
+  const result = page.getByRole("link", { name: /Like Paper Sun \+ Rain/ });
+  await result.click();
+  await expect(page).toHaveURL(/movie\/12/);
+  await page.goBack();
+  await expect(result).toBeVisible();
+  await page.getByRole("button", { name: "Remove Rain" }).click();
+  await expect(result).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /Like Paper Sun/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("inherited catalogue language leaves interface and region alone", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("caramel.ui", "en");
+    localStorage.setItem("tmdb.language", "en-US");
+    localStorage.setItem("tmdb.region", "AT");
+    localStorage.setItem("tmdb.zone", "Europe/Vienna");
+  });
+  await page.route("**/api/v1/catalog", (route) => route.fulfill({ json: {
+    provider: "tmdb",
+    profile: { id: "user-3", name: "Viewer" },
+    preferences: { language: "de-DE" },
+  } }));
+  await page.goto("/");
+  await expect(page.getByText("Papiersonne").first()).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByLabel("Interface language")).toHaveValue("en");
+  await expect(page.getByLabel("Catalogue language")).toHaveValue("de-DE");
+  await expect(page.getByLabel("Movie release region")).toHaveValue("AT");
+  await expect(page.getByLabel("Time zone")).toHaveValue("Europe/Vienna");
 });
