@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"regexp"
 	"time"
+
+	"popcorn/internal/auth"
 )
 
 // Match one shelf against the user's library without querying TMDB or a tracker.
@@ -22,43 +24,16 @@ func (a *App) caramelLibrary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid shelf", 400)
 		return
 	}
-	ids, _ := json.Marshal(in.IDs)
-	query := `SELECT tmdb_id, library_id, id, '', COALESCE(imdb_id,'') FROM media_items WHERE kind='movie' AND tmdb_id!='' AND tmdb_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) ORDER BY id`
-	if in.Kind == "tv" {
-		query = `SELECT tmdb_id, library_id, 0, show_title, COALESCE(imdb_id,'') FROM media_shows WHERE tmdb_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) ORDER BY library_id,show_title`
-	}
-	rows, err := a.store.DB().QueryContext(r.Context(), query, string(ids))
+	found, err := a.matchLibraryTitles(r.Context(), user, in.Kind, in.IDs)
 	if err != nil {
 		http.Error(w, "library unavailable", 500)
 		return
 	}
-	defer rows.Close()
-	type match struct {
-		caramelScore
-		imdbID  string
-		Library string `json:"libraryId"`
-		Item    int64  `json:"libraryItemId,omitempty"`
-		Show    string `json:"libraryTitle,omitempty"`
-	}
-	found := map[string]match{}
 	var imdbIDs []string
-	for rows.Next() {
-		var key string
-		var m match
-		if rows.Scan(&key, &m.Library, &m.Item, &m.Show, &m.imdbID) != nil {
-			http.Error(w, "library unavailable", 500)
-			return
+	for _, m := range found {
+		if m.imdbID != "" {
+			imdbIDs = append(imdbIDs, m.imdbID)
 		}
-		if _, exists := found[key]; !exists && user.CanAccessLibrary(m.Library) {
-			found[key] = m
-			if m.imdbID != "" {
-				imdbIDs = append(imdbIDs, m.imdbID)
-			}
-		}
-	}
-	if rows.Err() != nil {
-		http.Error(w, "library unavailable", 500)
-		return
 	}
 	// Do not hold up the availability badges while a cold index loads.
 	ctx, cancel := context.WithTimeout(r.Context(), 250*time.Millisecond)
@@ -70,6 +45,43 @@ func (a *App) caramelLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, 200, found)
+}
+
+type libraryMatch struct {
+	caramelScore
+	imdbID  string
+	Library string `json:"libraryId"`
+	Item    int64  `json:"libraryItemId,omitempty"`
+	Show    string `json:"libraryTitle,omitempty"`
+}
+
+func (a *App) matchLibraryTitles(ctx context.Context, user auth.User, kind string, titleIDs []int) (map[string]libraryMatch, error) {
+	ids, _ := json.Marshal(titleIDs)
+	query := `SELECT tmdb_id, library_id, id, '', COALESCE(imdb_id,'') FROM media_items WHERE kind='movie' AND tmdb_id!='' AND tmdb_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) ORDER BY id`
+	if kind == "tv" {
+		query = `SELECT tmdb_id, library_id, 0, show_title, COALESCE(imdb_id,'') FROM media_shows WHERE tmdb_id IN (SELECT CAST(value AS TEXT) FROM json_each(?)) ORDER BY library_id,show_title`
+	}
+	rows, err := a.store.DB().QueryContext(ctx, query, string(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	found := map[string]libraryMatch{}
+
+	for rows.Next() {
+		var key string
+		var m libraryMatch
+		if err := rows.Scan(&key, &m.Library, &m.Item, &m.Show, &m.imdbID); err != nil {
+			return nil, err
+		}
+		if _, exists := found[key]; !exists && user.CanAccessLibrary(m.Library) {
+			found[key] = m
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
 type caramelScore struct {

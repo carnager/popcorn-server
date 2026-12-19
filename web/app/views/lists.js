@@ -1,6 +1,6 @@
 // List pages: search, watchlist, watch history, and a person's filmography.
 import { html, useState, cx } from "../lib/html.js";
-import { useResource, seed, setData } from "../lib/cache.js";
+import { useResource, seed, setData, invalidate } from "../lib/cache.js";
 import { Link, replaceQuery } from "../lib/router.js";
 import { paths } from "../lib/paths.js";
 import { Artwork } from "../ui/artwork.js";
@@ -10,7 +10,9 @@ import { api, q } from "../lib/api.js";
 import { useUserState } from "../lib/userstate.js";
 import { toast } from "../lib/toast.js";
 import { CatalogueCard, ItemCard, ShowCard, SkeletonCard } from "../ui/cards.js";
-import { Empty, ErrorState } from "../ui/controls.js";
+import { Icon } from "../ui/icons.js";
+import { RequestModal } from "./discover.js";
+import { Empty, ErrorState, SelectField } from "../ui/controls.js";
 
 function Grid({ title, shows = [], items = [] }) {
   if (!shows.length && !items.length) return null;
@@ -106,7 +108,85 @@ export function HistoryView({ caramel }) {
   </main>`;
 }
 
-export function ActorView({ name }) {
+const CREDIT_SCOPES = [["", "All"], ["library", "In library"], ["missing", "Missing"], ["upcoming", "Upcoming"]];
+const CREDIT_KINDS = [["", "Movies & TV"], ["movie", "Movies"], ["tv", "TV shows"]];
+const CREDIT_JOBS = [["", "All roles"], ...["Acting", "Directing", "Writing"].map(job => [job, job])];
+
+function CreditCard({ credit, job, onOpen }) {
+  const tv = credit.kind === "tv";
+  const role = (job ? credit.roles[job] : Object.values(credit.roles).flat()).join(" · ");
+  const badge = credit.inLibrary ? "In library" : credit.requestStatus ? "Requested" : "";
+  const content = html`
+    <div class="card-art">
+      <div class="art art-poster is-loaded">
+        <${Icon} name="film" size=${32} />
+        ${credit.posterUrl && html`<img loading="lazy" decoding="async" src=${credit.posterUrl} alt="" onError=${e => { e.currentTarget.style.display = "none"; }} />`}
+      </div>
+      ${badge && html`<span class="credit-badge">${badge}</span>`}
+    </div>
+    <div class="card-text">
+      <strong title=${credit.title}>${credit.title}</strong>
+      <span>${[tv ? "TV show" : "Movie", credit.year].filter(Boolean).join(" · ")}</span>
+      <span title=${role}>${role}</span>
+    </div>`;
+  if (credit.inLibrary) {
+    const href = tv ? paths.show(credit.libraryId, credit.libraryTitle) : paths.item({ libraryId: credit.libraryId, id: credit.libraryItemId });
+    return html`<${Link} class="card credit" href=${href}>${content}<//>`;
+  }
+  return html`<button type="button" class="card credit" aria-haspopup="dialog"
+    onClick=${() => onOpen({ ...credit, reason: role })}>${content}</button>`;
+}
+
+function Filmography({ personId, movies, shows, user, query }) {
+  const key = `filmography:${personId}:${user.metadataLanguage || ""}`;
+  const { data: credits, error, loading } = useResource(personId ? {
+    key, fetch: () => api(q("/api/actors/filmography", { id: personId })),
+  } : null);
+  const [selected, setSelected] = useState(null);
+  const local = html`<${Grid} title="Movies" items=${movies} /><${Grid} title="TV shows" shows=${shows} />`;
+  if (!credits?.length) return html`
+    ${loading && html`<p role="status">Loading filmography…</p>`}
+    ${error && html`<p role="status">TMDb credits are unavailable. <button class="btn btn-text" onClick=${() => invalidate(key)}>Retry</button></p>`}
+    ${movies.length || shows.length ? local : !loading && html`<${Empty} title="Nothing in your library" />`}`;
+
+  const pick = (param, options) => options.find(([value]) => value === query.get(param))?.[0] || "";
+  const scope = pick("scope", CREDIT_SCOPES);
+  const kind = pick("kind", CREDIT_KINDS);
+  const job = pick("job", CREDIT_JOBS);
+  const today = new Date().toISOString().slice(0, 10);
+  const visible = credits.filter(c => (!kind || c.kind === kind) && (!job || c.roles[job]) &&
+    (!scope || (scope === "library" && c.inLibrary) || (scope === "missing" && !c.inLibrary) ||
+      (scope === "upcoming" && c.releaseDate > today)));
+  // Local NFO credits can be absent from TMDb, or lack a TMDb ID.
+  const matched = new Set(credits.filter(c => c.inLibrary).map(c => c.kind === "movie"
+    ? "movie:" + c.libraryItemId : JSON.stringify([c.libraryId, c.libraryTitle])));
+  const extras = (!scope || scope === "library") && !job;
+  const moreMovies = extras && kind !== "tv" ? movies.filter(m => !matched.has("movie:" + m.id)) : [];
+  const moreShows = extras && kind !== "movie" ? shows.filter(s => !matched.has(JSON.stringify([s.libraryId, s.title]))) : [];
+  const count = visible.length + moreMovies.length + moreShows.length;
+  const requested = (payload, created) => {
+    invalidate("requests:");
+    if (payload.seasons?.length) return;
+    setData(key, rows => rows.map(c => c.kind === payload.kind && c.tmdbId === payload.tmdbId
+      ? { ...c, requestStatus: created.status } : c));
+  };
+  return html`<section class="section">
+    <h2>Filmography <span class="count">${count}</span></h2>
+    <div class="credit-filters">
+      <${Chips} label="Show" options=${CREDIT_SCOPES} isOn=${v => v === scope} onPick=${scope => replaceQuery({ scope })} />
+      <${SelectField} class="is-bare" label="Format" options=${CREDIT_KINDS} value=${kind} onChange=${kind => replaceQuery({ kind })} />
+      <${SelectField} class="is-bare" label="Role" options=${CREDIT_JOBS} value=${job} onChange=${job => replaceQuery({ job })} />
+    </div>
+    ${count ? html`<div class="grid">
+      ${visible.map(c => html`<${CreditCard} key=${c.kind + c.tmdbId} credit=${c} job=${job} onOpen=${setSelected} />`)}
+      ${moreMovies.map(m => html`<${ItemCard} key=${m.id} item=${m} />`)}
+      ${moreShows.map(s => html`<${ShowCard} key=${JSON.stringify([s.libraryId, s.title])} show=${s} />`)}
+    </div>` : html`<${Empty} title="No credits match these filters" />`}
+    ${selected && html`<${RequestModal} user=${user} selected=${selected} setSelected=${setSelected} onRequested=${requested} />`}
+  </section>`;
+}
+
+export function ActorView({ name, user, query }) {
   const { data, error } = useResource(R.actor(name));
   const [open, setOpen] = useState(false);
   if (error) return html`<main class="page"><${ErrorState} error=${error} /></main>`;
@@ -126,8 +206,7 @@ export function ActorView({ name }) {
       </div>
     </header>
     ${!data ? html`<div class="grid">${Array.from({ length: 12 }, (_, i) => html`<${SkeletonCard} key=${i} />`)}</div>`
-      : !movies.length && !shows.length ? html`<${Empty} title="Nothing in your library" />`
-      : html`<${Grid} title="Movies" items=${movies} /><${Grid} title="TV shows" shows=${shows} />`}
+      : html`<${Filmography} personId=${info.tmdbId} movies=${movies} shows=${shows} user=${user} query=${query} />`}
   </main>`;
 }
 

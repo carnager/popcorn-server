@@ -433,6 +433,17 @@ a.history-row:hover { background: var(--surface); }
 .actor-copy .display { font-size: clamp(2rem, 4.4vw, 3.6rem); }
 a.person:hover strong { color: var(--accent); }
 
+.credit-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 20px; }
+.credit-filters .chips { margin-right: auto; }
+.credit-filters .select-field.is-bare { width: auto; }
+button.credit { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.credit .art { display: grid; place-items: center; color: var(--text-3); }
+.credit .card-text span:last-child { color: var(--text-2); }
+.credit-badge {
+  position: absolute; bottom: 8px; left: 8px; padding: 4px 8px; border-radius: 6px;
+  background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700;
+}
+
 /* ---------- Settings ---------- */
 .set-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: clamp(24px, 4vw, 56px); align-items: start; max-width: 1120px; }
 .set-nav { position: sticky; top: calc(var(--topbar) + 20px); display: grid; gap: 2px; }

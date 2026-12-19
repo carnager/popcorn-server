@@ -67,7 +67,7 @@ setRoutes([
   {
     name: "actor",
     match: (p) => (p[0] === "actor" && p[1] ? { name: p.slice(1).join("/") } : null),
-    view: ({ name }) => html`<${ActorView} key=${name} name=${name} />`,
+    view: ({ name }, loc, user) => html`<${ActorView} key=${name} name=${name} query=${loc.query} user=${user} />`,
     prefetch: ({ name }) => prefetch(R.actor(name)),
   },
   {

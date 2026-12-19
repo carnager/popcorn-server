@@ -218,6 +218,7 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/alphabet", a.alphabet)
 	mux.HandleFunc("GET /api/decades", a.decades)
 	mux.HandleFunc("GET /api/actors", a.actorDetail)
+	mux.HandleFunc("GET /api/actors/filmography", a.actorFilmography)
 	mux.HandleFunc("GET /api/actors/image", a.actorImage)
 	mux.HandleFunc("GET /api/tv/shows", a.tvShows)
 	mux.HandleFunc("GET /api/tv/shows/actors", a.tvShowActors)

@@ -213,7 +213,6 @@ export function DiscoverView({ query, user }) {
   const [kind, setKind] = useState("all");
 
   const [recent, setRecent] = useState([]);
-  const [availability, setAvailability] = useState(null);
   useEffect(() => {
     if (tab !== "upcoming" && tab !== "request") return;
     let active = true;
@@ -235,7 +234,7 @@ export function DiscoverView({ query, user }) {
   const [hits, setHits] = useState([]);
   const [searching, setSearching] = useState(false);
   const [searchedOnce, setSearchedOnce] = useState(false);
-  const [busyKey, setBusyKey] = useState("");
+
 
   // Requests queue state (hydrated from client cache for instant navigation)
   const initialCachedReqs = peek(R.requests(false).key);
@@ -253,15 +252,6 @@ export function DiscoverView({ query, user }) {
 
   // Detail preview modal
   const [selected, setSelected] = useState(null);
-
-  useEffect(() => {
-    if (!selected) return undefined;
-    const onKey = (e) => {
-      if (e.key === "Escape") setSelected(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selected]);
 
   const switchTab = (next) => {
     setTab(next);
@@ -406,52 +396,30 @@ export function DiscoverView({ query, user }) {
     }
   }, []);
 
-  const submitRequest = async (payload, e) => {
-    e?.stopPropagation?.();
-    const key = `${payload.kind}:${payload.tmdbId}`;
-    setBusyKey(key);
-    try {
-      const created = await api("/api/requests", { method: "POST", body: payload });
-      toast(
-        created.status === "upcoming"
-          ? `Added to upcoming queue: ${created.title} (${formatDateShort(created.releaseDate)})`
-          : created.status === "approved"
-            ? `Requested & approved: ${created.title}`
-            : `Requested: ${created.title} (pending approval)`,
-      );
-      setRecent(prev => prev.map(item => item.kind === payload.kind && item.tmdbId === payload.tmdbId
-        ? { ...item, requestStatus: created.status, requestId: created.id } : item));
-      setHits((prev) =>
-        prev.map((h) =>
-          h.kind === payload.kind && h.tmdbId === payload.tmdbId
-            ? { ...h, requestStatus: created.status, requestId: created.id }
-            : h,
-        ),
-      );
-      setRecs((prev) =>
-        prev
-          ? {
-              ...prev,
-              entries: (prev.entries || []).map((en) => {
-                const ek = en.kind === "movie" ? "movie" : "tv";
-                return ek === payload.kind && en.tmdbId === payload.tmdbId
-                  ? { ...en, requestStatus: created.status, requestId: created.id }
-                  : en;
-              }),
-            }
-          : prev,
-      );
-      setSelected((prev) =>
-        prev && prev.kind === payload.kind && prev.tmdbId === payload.tmdbId
-          ? { ...prev, requestStatus: created.status, requestId: created.id }
-          : prev,
-      );
-      void loadRequests();
-    } catch (err) {
-      toast(err.message || "Could not submit request");
-    } finally {
-      setBusyKey("");
-    }
+  const onRequested = (payload, created) => {
+    setRecent(prev => prev.map(item => item.kind === payload.kind && item.tmdbId === payload.tmdbId
+      ? { ...item, requestStatus: created.status, requestId: created.id } : item));
+    setHits((prev) =>
+      prev.map((h) =>
+        h.kind === payload.kind && h.tmdbId === payload.tmdbId
+          ? { ...h, requestStatus: created.status, requestId: created.id }
+          : h,
+      ),
+    );
+    setRecs((prev) =>
+      prev
+        ? {
+            ...prev,
+            entries: (prev.entries || []).map((en) => {
+              const ek = en.kind === "movie" ? "movie" : "tv";
+              return ek === payload.kind && en.tmdbId === payload.tmdbId
+                ? { ...en, requestStatus: created.status, requestId: created.id }
+                : en;
+            }),
+          }
+        : prev,
+    );
+    void loadRequests();
   };
 
   const cancelRequest = async (id) => {
@@ -476,8 +444,6 @@ export function DiscoverView({ query, user }) {
   const activeCount = requests.filter((r) => ACTIVE_STATUSES.has(r.status)).length;
   const visibleRequests = reqFilter === "active" ? requests.filter((r) => ACTIVE_STATUSES.has(r.status)) : requests;
 
-  const canChooseTV = selected?.kind === "tv" && !ACTIVE_STATUSES.has(selected.requestStatus);
-  const selectedKey = selected ? `${selected.kind}:${selected.tmdbId}` : "";
   return html`<main class="page list-page discover-page">
     <header class="page-head discover-head">
       <div>
@@ -738,7 +704,50 @@ export function DiscoverView({ query, user }) {
       </div>
     `}
 
-    ${selected && html`
+    ${selected && html`<${RequestModal} user=${user} selected=${selected} setSelected=${setSelected} onRequested=${onRequested} />`}
+  </main>`;
+}
+
+export function RequestModal({ user, selected, setSelected, onRequested }) {
+  const [availability, setAvailability] = useState(null);
+  const [busyKey, setBusyKey] = useState("");
+  useEffect(() => {
+    if (!selected) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setSelected(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
+
+  const submitRequest = async (payload) => {
+    const key = `${payload.kind}:${payload.tmdbId}`;
+    setBusyKey(key);
+    try {
+      const created = await api("/api/requests", { method: "POST", body: payload });
+      toast(
+        created.status === "upcoming"
+          ? `Added to upcoming queue: ${created.title} (${formatDateShort(created.releaseDate)})`
+          : created.status === "approved"
+            ? `Requested & approved: ${created.title}`
+            : `Requested: ${created.title} (pending approval)`,
+      );
+      onRequested(payload, created);
+      setSelected((prev) =>
+        prev && prev.kind === payload.kind && prev.tmdbId === payload.tmdbId
+          ? { ...prev, requestStatus: created.status, requestId: created.id }
+          : prev,
+      );
+    } catch (err) {
+      toast(err.message || "Could not submit request");
+    } finally {
+      setBusyKey("");
+    }
+  };
+
+  const canChooseTV = selected?.kind === "tv" && !ACTIVE_STATUSES.has(selected.requestStatus);
+  const selectedKey = selected ? `${selected.kind}:${selected.tmdbId}` : "";
+  return html`
       <div class="modal-backdrop" onClick=${() => setSelected(null)}>
         <div class="modal discover-modal" role="dialog" aria-modal="true" aria-label=${selected.title} onClick=${(e) => e.stopPropagation()}>
           <div class="modal-head">
@@ -840,6 +849,5 @@ export function DiscoverView({ query, user }) {
           </div>
         </div>
       </div>
-    `}
-  </main>`;
+  `;
 }

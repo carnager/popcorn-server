@@ -21,6 +21,14 @@ query by changing `/api/items?libraryId=movies` to
 Permissions are applied before paging. Item IDs are unique within a server.
 The server caps a page at 2,000 items, 1,000 shows or 500 search hits.
 
+For an actor page, load `GET /api/actors?name=…` first. If `info.tmdbId` is
+present, `GET /api/actors/filmography?id=…` returns the person's TMDb movie
+and TV credits in the viewer's metadata language, newest first. Each title
+appears once per `kind` and `tmdbId`, with character or job names grouped in
+`roles` under `Acting`, `Directing` and `Writing`. For `inLibrary` entries,
+use `libraryId` with `libraryItemId` for movies or `libraryTitle` for shows.
+Keep the local actor results available when TMDb is unavailable.
+
 Send `Accept: application/json, application/problem+json` to opt into errors
 with `status`, `code`, `title` and `detail`. Check the status before parsing a
 successful response. A stale metadata revision returns HTTP 409 with code
