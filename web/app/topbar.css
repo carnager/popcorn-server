@@ -11,9 +11,9 @@
   --text-2: #a9b1b9;
   --text-3: #6e7882;
   --accent: #f47b35;
-  --accent-hover: #ff8c4a;
+  --accent-hover: color-mix(in srgb, var(--accent), white 16%);
   --accent-ink: #1a0c04;
-  --accent-soft: rgba(244, 123, 53, 0.16);
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --seen: #49c48f;
   --danger: #ef5a5a;
   --glass: rgba(255, 255, 255, 0.1);

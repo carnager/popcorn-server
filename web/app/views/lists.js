@@ -4,7 +4,7 @@ import { useResource, seed, setData } from "../lib/cache.js";
 import { Link, replaceQuery } from "../lib/router.js";
 import { paths } from "../lib/paths.js";
 import { Artwork } from "../ui/artwork.js";
-import { initials } from "../ui/cast.js";
+import { ActorPhoto } from "../ui/cast.js";
 import { R } from "../lib/resources.js";
 import { api, q } from "../lib/api.js";
 import { useUserState } from "../lib/userstate.js";
@@ -111,13 +111,13 @@ export function ActorView({ name }) {
   const [open, setOpen] = useState(false);
   if (error) return html`<main class="page"><${ErrorState} error=${error} /></main>`;
   const info = data?.info || {};
-  const photo = data?.profileUrl || data?.actor?.thumb || `/api/actors/image?name=${encodeURIComponent(name)}`;
+  const photo = data?.profileUrl || data?.actor?.thumb;
   const meta = [info.knownForDepartment, info.birthday, info.placeOfBirth].filter(Boolean);
   const movies = data?.movies || [];
   const shows = data?.shows || [];
   return html`<main class="page actor">
     <header class="actor-head">
-      <span class="actor-photo" style=${`background-image:url("${photo.replace(/"/g, "%22")}")`}>${initials(name)}</span>
+      <${ActorPhoto} class="actor-photo" name=${name} src=${photo} />
       <div class="actor-copy">
         <h1 class="display">${data?.actor?.name || name}</h1>
         ${meta.length > 0 && html`<p class="meta">${meta.map((m, i) => html`${i ? html`<i>·</i>` : ""}<span>${m}</span>`)}</p>`}

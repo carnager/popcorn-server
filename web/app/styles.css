@@ -169,8 +169,12 @@ kbd { font: 600 11px/1 var(--font); padding: 3px 6px; border-radius: 5px; border
   display: grid; place-items: center; font: 700 28px var(--font-display); color: var(--text-3);
   background: var(--surface) center / cover no-repeat; box-shadow: 0 0 0 1px var(--line) inset;
 }
+.person-photo, .actor-photo { position: relative; }
+.person-photo img, .actor-photo img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit;
+}
 .person strong { font-size: 13px; font-weight: 600; line-height: 1.25; }
-.person span { font-size: 12px; color: var(--text-3); line-height: 1.25; }
+.person span:not(.person-photo) { font-size: 12px; color: var(--text-3); line-height: 1.25; }
 
 /* ---------- Home hero ---------- */
 .home.has-hero { padding-top: 0; }
@@ -444,6 +448,16 @@ a.person:hover strong { color: var(--accent); }
 .set-rows { border-radius: var(--radius); background: var(--bg-raised); border: 1px solid var(--line); overflow: visible; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 60px; padding: 12px 16px; }
 .set-row + .set-row { border-top: 1px solid var(--line); }
+.accent-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.accent-options label { position: relative; display: grid; place-items: center; width: 40px; height: 40px; }
+.accent-options input {
+  appearance: none; margin: 0; width: 32px; height: 32px; border-radius: 50%;
+  background: var(--swatch); cursor: pointer; transition: transform var(--fast);
+}
+.accent-options input:hover { transform: scale(1.08); }
+.accent-options input:checked { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--swatch); }
+.accent-options input:focus-visible { outline: 2px solid var(--text); outline-offset: 5px; }
+.accent-options .icon { position: absolute; pointer-events: none; color: var(--accent-ink); }
 .set-row.is-stacked { display: grid; justify-content: stretch; gap: 8px; }
 .set-copy { display: grid; gap: 1px; min-width: 0; }
 .set-copy strong { font-size: 14.5px; font-weight: 600; }
@@ -875,7 +889,7 @@ a.person:hover strong { color: var(--accent); }
 }
 .req-pill.is-ok { border-color: rgba(73, 196, 143, 0.4); background: rgba(73, 196, 143, 0.14); color: var(--seen); }
 .req-pill.is-warn { border-color: rgba(244, 179, 53, 0.4); background: rgba(244, 179, 53, 0.14); color: #f4b335; }
-.req-pill.is-active { border-color: rgba(244, 123, 53, 0.4); background: var(--accent-soft); color: var(--accent); }
+.req-pill.is-active { border-color: color-mix(in srgb, var(--accent) 40%, transparent); background: var(--accent-soft); color: var(--accent); }
 .req-pill.is-danger { border-color: rgba(239, 90, 90, 0.4); background: rgba(239, 90, 90, 0.14); color: var(--danger); }
 
 .req-search-bar {

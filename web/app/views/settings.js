@@ -9,6 +9,7 @@ import { Link } from "../lib/router.js";
 import { paths, formatBytes } from "../lib/paths.js";
 import { preferences, QUALITY_OPTIONS } from "../lib/playback.js";
 import { loadUserState, setItemExcluded, setShowExcluded } from "../lib/userstate.js";
+import { accents, savedAccent, saveAccent } from "../lib/accent.js";
 import { toast } from "../lib/toast.js";
 import { Artwork } from "../ui/artwork.js";
 import { Icon } from "../ui/icons.js";
@@ -140,6 +141,28 @@ function AvatarImage({ user, size = 64 }) {
   </span>`;
 }
 
+function AccentPicker({ userId }) {
+  const [selected, setSelected] = useState(() => savedAccent(userId));
+  function choose(accent) {
+    setSelected(accent);
+    try {
+      saveAccent(userId, accent);
+    } catch {
+      toast("Color applied for now. Browser storage is unavailable.");
+    }
+  }
+  return html`<${Group} title="Appearance" description="Saved for your account in this browser.">
+    <${Row} title="Accent color" description=${selected[0]}>
+      <div class="accent-options" role="radiogroup" aria-label="Accent color">
+        ${accents.map((accent) => html`<label key=${accent[0]} title=${accent[0]} style=${{ "--swatch": accent[1] }}>
+          <input type="radio" name="accent" aria-label=${accent[0]} checked=${selected === accent} onChange=${() => choose(accent)} />
+          ${selected === accent && html`<${Icon} name="check" size=${19} />`}
+        </label>`)}
+      </div>
+    <//>
+  <//>`;
+}
+
 function AccountSection({ user }) {
   const { data: server } = useResource({ key: "capabilities", fetch: () => api("/api/v1/capabilities") });
   const build = new URL(import.meta.url).pathname.split("/").find((part) => part.startsWith("@"))?.slice(1) || "dev";
@@ -174,6 +197,7 @@ function AccountSection({ user }) {
         <button type="button" class="btn btn-ghost" onClick=${logout}><${Icon} name="logout" size=${18} /> Sign out</button>
       </div>
     <//>
+    <${AccentPicker} key=${user.id} userId=${user.id} />
     <${Group} title="Connection">
       <${Row} title="Cinnamon web client" description=${"Build " + build} />
       <${Row} title=${"popcornd " + (server?.version || "")} description=${location.origin}>

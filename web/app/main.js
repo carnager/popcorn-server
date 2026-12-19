@@ -1,10 +1,11 @@
 // Cinnamon web client. Entry point: routes, login, app shell.
-import { html, render, useState, useEffect } from "./lib/html.js";
+import { html, render, useState, useEffect, useLayoutEffect } from "./lib/html.js";
 import { api, setToken, onUnauthorized } from "./lib/api.js";
 import { useResource, fetchNow, peek, prefetch, clearAll } from "./lib/cache.js";
 import { R } from "./lib/resources.js";
 import { setRoutes, match, useLocation } from "./lib/router.js";
 import { loadUserState } from "./lib/userstate.js";
+import { applyAccent, savedAccent } from "./lib/accent.js";
 import { TopBar } from "./ui/topbar.js";
 import { Toasts, Empty } from "./ui/controls.js";
 import { HomeView } from "./views/home.js";
@@ -82,6 +83,10 @@ setRoutes([
 ]);
 
 function Shell({ user }) {
+  useLayoutEffect(() => {
+    applyAccent(savedAccent(user.id));
+    return () => applyAccent(null);
+  }, [user.id]);
   const loc = useLocation();
   const { route, params } = match(loc);
   useEffect(() => {
