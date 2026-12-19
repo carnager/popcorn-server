@@ -9,6 +9,13 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.CancellationException
@@ -16,7 +23,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -65,6 +75,63 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
+
+@Composable
+private fun CaramelNavigation(
+    chip: DiscoverChip,
+    activeRequests: Int,
+    kind: String,
+    onKind: (String) -> Unit,
+    onChip: (DiscoverChip) -> Unit,
+    onRefresh: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val formats = chip.shelf != null && chip != DiscoverChip.Mixer
+    @Composable fun Formats() {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            DiscoverPill("Movies", kind == "movies", small = true) { if (kind != "movies") onKind("movies") }
+            DiscoverPill("Shows", kind == "shows", small = true) { if (kind != "shows") onKind("shows") }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, bottom = 8.dp)) {
+        val compact = maxWidth < 344.dp || LocalDensity.current.fontScale > 1.15f
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Row(
+                        Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "Choose Caramel section") { expanded = true },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(chip.label, color = TextColor, fontSize = 19.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f, fill = false))
+                        Icon(Icons.Default.ExpandMore, contentDescription = null, tint = Accent)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, containerColor = Surface2) {
+                        DiscoverChip.entries.forEach { section ->
+                            val count = if (section == DiscoverChip.Requests && activeRequests > 0) " · $activeRequests" else ""
+                            DropdownMenuItem(
+                                text = { Text(section.label + count, color = if (chip == section) Accent else TextColor) },
+                                trailingIcon = { if (chip == section) Icon(Icons.Default.Check, null, tint = Accent) },
+                                onClick = {
+                                    expanded = false
+                                    if (section != chip) onChip(section)
+                                },
+                            )
+                        }
+                    }
+                }
+                if (formats && !compact) Formats()
+                if (chip != DiscoverChip.Search) IconButton(onClick = { onChip(DiscoverChip.Search) }) {
+                    Icon(Icons.Default.Search, contentDescription = "Search Caramel", tint = TextColor)
+                }
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Caramel", tint = Muted)
+                }
+            }
+            if (formats && compact) Formats()
+        }
+    }
+}
 
 // ── Caramel & Requests ──
 //
@@ -125,6 +192,7 @@ fun DiscoverPage(
     onDeclineRequest: (MediaRequest) -> Unit,
     onOpenLibraryItemId: (Long) -> Unit,
 ) {
+    val metadata = remember(session) { CaramelMetadata(session) }
     var openedEntry by remember { mutableStateOf<TraktEntry?>(null) }
     var requestDialogTarget by remember { mutableStateOf<RequestDraft?>(null) }
     var recentVersion by remember { mutableStateOf(0) }
@@ -144,39 +212,15 @@ fun DiscoverPage(
     }
 
     Column(Modifier.fillMaxSize()) {
-        // Scrollable top chip bar
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 10.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 16.dp, end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DiscoverChip.entries.forEach { entry ->
-                    val label = if (entry == DiscoverChip.Requests && activeRequestCount > 0) {
-                        "${entry.label} · $activeRequestCount"
-                    } else {
-                        entry.label
-                    }
-                    DiscoverPill(label, entry == chip) { onChip(entry) }
-                }
-            }
-            Box(Modifier.padding(end = 16.dp)) {
-                androidx.compose.material3.IconButton(onClick = { recentVersion++; onRefresh() }) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Caramel", tint = Muted)
-                }
-            }
+        CaramelNavigation(chip, activeRequestCount, kind, onKind, onChip) {
+            recentVersion++
+            onRefresh()
         }
 
         when (chip) {
             DiscoverChip.Search -> {
                 RequestSearchContent(
+                    metadata = metadata,
                     session = session,
                     query = requestQuery,
                     onQuery = onRequestQuery,
@@ -250,14 +294,6 @@ fun DiscoverPage(
                         DiscoverPill("For you", upcomingTab == "recs", small = true) { onUpcomingTab("recs") }
                         DiscoverPill("Airing soon", upcomingTab == "airing", small = true) { onUpcomingTab("airing") }
                     }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        DiscoverPill("Movies", kind == "movies", small = true) { onKind("movies") }
-                        DiscoverPill("Shows", kind == "shows", small = true) { onKind("shows") }
-                    }
                 }
 
                 when {
@@ -281,6 +317,7 @@ fun DiscoverPage(
                             val effectiveProgress = liveReq?.progress ?: 0.0
                             val canRequest = entry.item == null && entry.tmdbId > 0 && entry.kind != "episode" && (!entry.inLibrary || entry.requestKind == "tv")
                             DiscoverRow(
+                                metadata = metadata,
                                 session = session,
                                 entry = entry,
                                 wanted = wantedKeys.contains(entry.mediaRequestKey),
@@ -310,6 +347,7 @@ fun DiscoverPage(
         val liveReq = requestByMediaKey[entry.mediaRequestKey]
         val effectiveStatus = liveReq?.displayStage ?: entry.requestStatus
         DiscoverSheet(
+            metadata = metadata,
             session = session,
             entry = entry,
             wanted = wantedKeys.contains(entry.mediaRequestKey),
@@ -336,6 +374,7 @@ fun DiscoverPage(
     requestDialogTarget?.let { draft ->
         val existingReq = requestByMediaKey["${draft.kind}:${draft.tmdbId}"]
         RequestConfirmSheet(
+            metadata = metadata,
             session = session,
             draft = draft,
             existingRequest = existingReq,
@@ -492,6 +531,7 @@ private fun RecentBrowse(
 
 @Composable
 private fun RequestSearchContent(
+    metadata: CaramelMetadata,
     session: Session,
     query: String,
     onQuery: (String) -> Unit,
@@ -562,6 +602,7 @@ private fun RequestSearchContent(
                     val progress = liveReq?.progress ?: 0.0
                     val isBusy = submittingKeys.contains(hit.mediaKey)
                     RequestSearchRow(
+                        metadata = metadata,
                         session = session,
                         hit = hit,
                         status = status,
@@ -577,7 +618,70 @@ private fun RequestSearchContent(
 }
 
 @Composable
+private fun CaramelSynopsis(text: String, lines: Int = 3) {
+    if (text.isBlank()) return
+    var expanded by rememberSaveable(text) { mutableStateOf(false) }
+    var clipped by remember(text) { mutableStateOf(false) }
+    val action = if (expanded) "Show less" else "Read more"
+    Column(
+        Modifier.fillMaxWidth().animateContentSize().then(
+            if (expanded || clipped) Modifier.clickable(onClickLabel = action) { expanded = !expanded }
+            else Modifier
+        ),
+    ) {
+        Text(
+            text, color = TextColor.copy(alpha = .85f), fontSize = 14.sp, lineHeight = 20.sp,
+            maxLines = if (expanded) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) clipped = it.hasVisualOverflow },
+        )
+        if (clipped || expanded) {
+            Text(action, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun CaramelTitle(title: String, subtitle: String, facts: CaramelFacts, score: String = "") {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, color = TextColor, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+        val meta = listOf(subtitle, facts.runtime.takeIf { it > 0 }?.let { "$it min" }.orEmpty())
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        if (meta.isNotBlank()) Text(meta, color = Muted, fontSize = 13.sp, lineHeight = 17.sp)
+        if (facts.genres.isNotBlank()) Text(facts.genres, color = Teal, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
+        if (facts.countries.isNotBlank()) Text(facts.countries, color = TextColor.copy(alpha = .8f), fontSize = 13.sp, lineHeight = 17.sp)
+        if (score.isNotBlank()) Text(score, color = Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun CaramelCard(
+    session: Session, poster: String, title: String, subtitle: String, facts: CaramelFacts,
+    score: String, overview: String, onOpen: () -> Unit, reason: String = "",
+    actions: @Composable () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Surface1)
+            .border(1.dp, Line.copy(alpha = .6f), RoundedCornerShape(16.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open details", onClick = onOpen),
+            horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            PosterImage(session, poster, Modifier.width(88.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                CaramelTitle(title, subtitle, facts, score)
+                if (reason.isNotBlank()) Text(reason, color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+        }
+        CaramelSynopsis(overview)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
+    }
+}
+
+@Composable
 private fun RequestSearchRow(
+    metadata: CaramelMetadata,
     session: Session,
     hit: RequestSearchHit,
     status: String,
@@ -586,79 +690,38 @@ private fun RequestSearchRow(
     onRequest: () -> Unit,
     onOpen: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Surface1.copy(alpha = .55f))
-            .border(1.dp, Line.copy(alpha = .45f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onOpen)
-            .padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(Modifier.width(74.dp)) {
-            PosterImage(session, hit.posterUrl, Modifier.fillMaxWidth())
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                hit.title,
-                color = TextColor,
-                fontSize = 15.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val meta = listOfNotNull(
-                if (hit.kind == "tv") "TV" else "Movie",
-                hit.year.takeIf { it > 0 }?.toString(),
-                hit.rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) },
-            ).joinToString(" · ")
-            if (meta.isNotBlank()) {
-                Text(meta, color = Muted, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val facts = metadata.facts(hit.kind, hit.tmdbId)
+    val subtitle = listOfNotNull(
+        if (hit.kind == "tv") "TV" else "Movie",
+        (hit.year.takeIf { it > 0 } ?: facts.year).takeIf { it > 0 }?.toString(),
+    ).joinToString(" · ")
+    CaramelCard(session, hit.posterUrl, hit.title, subtitle, facts,
+        hit.rating.takeIf { it > 0 }?.let { "TMDb %.1f".format(it) }.orEmpty(),
+        facts.overview.ifBlank { hit.overview }, onOpen) {
+        if (hit.inLibrary) {
+            val libLabel = if (hit.kind == "tv" && hit.librarySeasons.isNotEmpty()) {
+                "In Library (${formatSeasonsCompact(hit.librarySeasons)})"
+            } else {
+                "In Library"
             }
-            if (hit.overview.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    hit.overview,
-                    color = TextColor.copy(alpha = .72f),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+            StatusPill(libLabel, Teal)
+            if (hit.kind == "tv" && status in setOf("", "available", "declined", "failed")) {
+                DiscoverAction(
+                    if (submitting) "Sending…" else "Seasons & episodes",
+                    Icons.Default.Add,
+                    primary = false,
+                    onClick = { if (!submitting) onRequest() },
                 )
             }
-            Spacer(Modifier.height(9.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (hit.inLibrary) {
-                    val libLabel = if (hit.kind == "tv" && hit.librarySeasons.isNotEmpty()) {
-                        "In Library (${formatSeasonsCompact(hit.librarySeasons)})"
-                    } else {
-                        "In Library"
-                    }
-                    StatusPill(libLabel, Teal)
-                    if (hit.kind == "tv" && status in setOf("", "available", "declined", "failed")) {
-                        DiscoverAction(
-                            if (submitting) "Sending…" else "Seasons & episodes",
-                            Icons.Default.Add,
-                            primary = false,
-                            onClick = { if (!submitting) onRequest() },
-                        )
-                    }
-                } else if (status.isNotBlank() && status != "declined" && status != "failed") {
-                    RequestStatusBadge(status, progress)
-                } else {
-                    DiscoverAction(
-                        if (submitting) "Sending…" else "Check availability",
-                        Icons.Default.Search,
-                        primary = true,
-                        onClick = { if (!submitting) onRequest() },
-                    )
-                }
-            }
+        } else if (status.isNotBlank() && status != "declined" && status != "failed") {
+            RequestStatusBadge(status, progress)
+        } else {
+            DiscoverAction(
+                if (submitting) "Sending…" else "Check availability",
+                Icons.Default.Search,
+                primary = true,
+                onClick = { if (!submitting) onRequest() },
+            )
         }
     }
 }
@@ -843,12 +906,14 @@ private fun RequestCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RequestConfirmSheet(
+    metadata: CaramelMetadata,
     session: Session,
     draft: RequestDraft,
     existingRequest: MediaRequest?,
     onSubmit: (part: TvTarget?, note: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val facts = metadata.facts(draft.kind, draft.tmdbId, immediate = true)
     var target by remember(draft) { mutableStateOf<TvTarget?>(null) }
     val tv = draft.kind == "tv"
     var noteText by remember(draft) { mutableStateOf("") }
@@ -882,18 +947,11 @@ private fun RequestConfirmSheet(
                     PosterImage(session, draft.posterUrl, Modifier.fillMaxWidth())
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        draft.title,
-                        color = TextColor,
-                        fontSize = 18.sp,
-                        lineHeight = 23.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    val meta = listOfNotNull(
-                        if (draft.kind == "tv") "TV Show" else "Movie",
-                        draft.year.takeIf { it > 0 }?.toString(),
+                    val subtitle = listOfNotNull(
+                        if (tv) "TV show" else "Movie",
+                        (draft.year.takeIf { it > 0 } ?: facts.year).takeIf { it > 0 }?.toString(),
                     ).joinToString(" · ")
-                    Text(meta, color = Muted, fontSize = 13.sp)
+                    CaramelTitle(draft.title, subtitle, facts)
                     TrailerAction(session, draft.kind, draft.tmdbId, draft.title, draft.year)
                     if (draft.librarySeasons.isNotEmpty()) {
                         Text(
@@ -909,16 +967,7 @@ private fun RequestConfirmSheet(
             }
 
             DiscoverRatings(session, draft.kind, draft.tmdbId, draft.rating, draft.imdbRating, draft.rottenTomatoes)
-            if (draft.overview.isNotBlank()) {
-                Text(
-                    draft.overview,
-                    color = TextColor.copy(alpha = .82f),
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp,
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            CaramelSynopsis(facts.overview.ifBlank { draft.overview }, lines = 5)
 
             if (!alreadyRequested) {
                 val check = result
@@ -1055,6 +1104,7 @@ private fun PhoneMonitor(session: Session, tmdbId: Int, title: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DiscoverSheet(
+    metadata: CaramelMetadata,
     session: Session,
     entry: TraktEntry,
     wanted: Boolean,
@@ -1066,7 +1116,9 @@ private fun DiscoverSheet(
     onHide: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1) {
+    val facts = entry.facts(metadata, immediate = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Surface1,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1076,30 +1128,10 @@ private fun DiscoverSheet(
                     PosterImage(session, entry.posterUrl, Modifier.fillMaxWidth())
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        entry.displayTitle,
-                        color = TextColor,
-                        fontSize = 19.sp,
-                        lineHeight = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    val facts = listOfNotNull(
-                        entry.year.takeIf { it > 0 }?.toString(),
-                        entry.runtime.takeIf { it > 0 }?.let { "$it min" },
-                    )
-                    if (facts.isNotEmpty()) {
-                        Text(facts.joinToString(" · "), color = Muted, fontSize = 13.sp)
-                    }
-                    if (entry.reason.isNotBlank()) {
-                        Text(entry.reason, color = Teal, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                    if (entry.genres.isNotBlank()) {
-                        Text(entry.genres, color = Teal.copy(alpha = .86f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
+                    CaramelTitle(entry.displayTitle, discoverDetail(entry, facts.year), facts)
+                    if (entry.reason.isNotBlank()) Text(entry.reason, color = Muted, fontSize = 13.sp)
                     TrailerAction(session, entry.requestKind, if (entry.kind == "episode") entry.showTmdbId else entry.tmdbId, entry.displayTitle, entry.year)
-                    if (entry.kind == "episode" && entry.season > 0) {
-                        Text("S%02dE%02d".format(entry.season, entry.episode), color = Muted, fontSize = 13.sp)
-                    }
+
                 }
             }
             if (entry.kind != "episode") {
@@ -1108,22 +1140,19 @@ private fun DiscoverSheet(
                 entry.scoreLabel?.let { Text(it, color = Teal, fontSize = 13.sp) }
             }
             Text(
-                entry.overview.ifBlank { "No description available." },
+                facts.overview.ifBlank { "No description available." },
                 color = TextColor.copy(alpha = .82f),
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
             )
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (entry.libraryId.isNotBlank()) DiscoverAction("Open in library", Icons.Default.PlayArrow, primary = true, onClick = onLibrary)
                 if (canRequest) {
                     if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
                         RequestStatusBadge(requestStatus, 0.0)
                     } else {
-                        DiscoverAction("Check", Icons.Default.Search, primary = true, onClick = onRequest)
+                        DiscoverAction("Check availability", Icons.Default.Search, primary = true, onClick = onRequest)
                     }
                 }
                 DiscoverAction(
@@ -1140,6 +1169,7 @@ private fun DiscoverSheet(
 
 @Composable
 private fun DiscoverRow(
+    metadata: CaramelMetadata,
     session: Session,
     entry: TraktEntry,
     wanted: Boolean,
@@ -1156,81 +1186,36 @@ private fun DiscoverRow(
     onArrived: (PopItem) -> Unit,
 ) {
     val arrived = entry.item
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Surface1.copy(alpha = .5f))
-            .border(1.dp, Line.copy(alpha = .45f), RoundedCornerShape(12.dp))
-            .clickable { if (arrived != null) onArrived(arrived) else onOpen(entry) }
-            .padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(Modifier.width(74.dp)) {
-            val poster = if (arrived != null) {
-                imageUrl(session, arrived.id, arrived.posterMtimeUnix, width = ArtworkCard)
-            } else {
-                entry.posterUrl
-            }
-            PosterImage(session, poster, Modifier.fillMaxWidth())
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                entry.displayTitle,
-                color = TextColor,
-                fontSize = 15.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val detail = discoverDetail(entry)
-            if (detail.isNotBlank()) {
-                Text(detail, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (entry.reason.isNotBlank()) {
-                Text(entry.reason, color = Teal.copy(alpha = .9f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            entry.scoreLabel?.let { score ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(score, color = Gold, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                    if (entry.rottenTomatoes > 0) {
-                        Text("RT ${entry.rottenTomatoes}%", color = Muted, fontSize = 12.sp)
-                    }
-                }
-            }
-            Spacer(Modifier.height(9.dp))
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (arrived != null) {
-                    DiscoverAction("Watch", Icons.Default.PlayArrow, primary = true) { onArrived(arrived) }
+    val facts = entry.facts(metadata)
+    val poster = if (arrived != null) imageUrl(session, arrived.id, arrived.posterMtimeUnix, width = ArtworkCard) else entry.posterUrl
+    val score = listOfNotNull(entry.scoreLabel, entry.rottenTomatoes.takeIf { it > 0 }?.let { "RT $it%" }).joinToString(" · ")
+    CaramelCard(session, poster, entry.displayTitle, discoverDetail(entry, facts.year), facts,
+        score, facts.overview, { if (arrived != null) onArrived(arrived) else onOpen(entry) },
+        entry.reason.takeUnless { it == "Trending this week" }.orEmpty()) {
+        if (arrived != null) {
+            DiscoverAction("Watch", Icons.Default.PlayArrow, primary = true) { onArrived(arrived) }
+        } else {
+            if (entry.libraryId.isNotBlank()) DiscoverAction("Open in library", Icons.Default.PlayArrow, primary = true, onClick = onLibrary)
+            if (canRequest) {
+                if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
+                    RequestStatusBadge(requestStatus, requestProgress)
                 } else {
-                    if (entry.libraryId.isNotBlank()) DiscoverAction("Open in library", Icons.Default.PlayArrow, primary = true, onClick = onLibrary)
-                    if (canRequest) {
-                        if (requestStatus.isNotBlank() && requestStatus != "declined" && requestStatus != "failed") {
-                            RequestStatusBadge(requestStatus, requestProgress)
-                        } else {
-                            DiscoverAction(
-                                if (submitting) "Sending…" else "Check",
-                                Icons.Default.Add,
-                                primary = true,
-                                onClick = { if (!submitting) onRequest() },
-                            )
-                        }
-                    }
                     DiscoverAction(
-                        if (wanted) "Saved" else "Save",
-                        if (wanted) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        primary = false,
-                        onClick = onWant,
+                        if (submitting) "Sending…" else "Check availability",
+                        Icons.Default.Search,
+                        primary = true,
+                        onClick = { if (!submitting) onRequest() },
                     )
-                    if (showHide) {
-                        DiscoverAction("Hide", Icons.Default.VisibilityOff, onClick = onHide)
-                    }
                 }
+            }
+            DiscoverAction(
+                if (wanted) "Saved" else "Save",
+                if (wanted) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                primary = false,
+                onClick = onWant,
+            )
+            if (showHide) {
+                DiscoverAction("Hide", Icons.Default.VisibilityOff, onClick = onHide)
             }
         }
     }
@@ -1312,7 +1297,7 @@ private fun DiscoverAction(label: String, icon: ImageVector, primary: Boolean = 
             .background(if (primary) Accent.copy(alpha = .18f) else Color.Transparent)
             .border(1.dp, if (primary) Accent.copy(alpha = .55f) else Line.copy(alpha = .6f), RoundedCornerShape(9.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -1364,14 +1349,27 @@ private fun formatSeasonsCompact(seasons: List<Int>): String {
     return if (sorted.size == 1) "S${sorted.first()}" else "S${sorted.joinToString(",")}"
 }
 
-private fun discoverDetail(entry: TraktEntry): String {
+@Composable
+private fun TraktEntry.facts(metadata: CaramelMetadata, immediate: Boolean = false): CaramelFacts {
+    val episode = kind == "episode"
+    val facts = metadata.facts(requestKind, if (episode) showTmdbId else tmdbId, immediate)
+    return facts.copy(
+        genres = facts.genres.ifBlank { genres.ifBlank { item?.genres.orEmpty() } },
+        countries = facts.countries.ifBlank { item?.countries.orEmpty() },
+        overview = if (episode) overview.ifBlank { item?.overview.orEmpty() } else facts.overview.ifBlank { overview },
+        runtime = if (episode || runtime > 0) runtime else facts.runtime,
+        year = year.takeIf { it > 0 } ?: facts.year,
+    )
+}
+
+private fun discoverDetail(entry: TraktEntry, year: Int): String {
     val parts = mutableListOf<String>()
     if (entry.kind == "episode" && entry.season > 0) {
         parts.add("S%02dE%02d".format(entry.season, entry.episode))
     } else {
         if (entry.kind == "show" || entry.kind == "tv") parts.add("TV")
         else if (entry.kind == "movie") parts.add("Movie")
-        if (entry.year > 0) parts.add(entry.year.toString())
+        if (year > 0) parts.add(year.toString())
     }
     airsIn(entry.airedAt)?.let { parts.add(it) }
     return parts.joinToString(" · ")
