@@ -101,6 +101,26 @@ func TestV1IndependentClient(t *testing.T) {
 	}
 	do("GET", "items/2", read.Token, "", 404)
 	do("GET", "items/1/stream", read.Token, "", 403)
+	const subPath = "items/1/external-subtitles"
+	do("GET", subPath, read.Token, "", 403)
+	do("GET", subPath, "", "", 401)
+	for _, name := range []string{"movie.de.forced.SRT", "movie.ass", "movie2.en.srt", "movie.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, "a", name), []byte(name), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("movie.txt", filepath.Join(dir, "a", "movie.alias.srt")); err != nil {
+		t.Fatal(err)
+	}
+	var tracks []externalTrack
+	if err := json.Unmarshal([]byte(do("GET", subPath, admin.Token, "", 200)), &tracks); err != nil || len(tracks) != 2 || tracks[1].Label != "de.forced" || tracks[1].Format != "srt" {
+		t.Fatal(tracks, err)
+	}
+	do("GET", subPath+"/movie.ass", admin.Token, "", 404)
+	do("GET", subPath+"/"+tracks[1].ID, read.Token, "", 403)
+	if body := do("GET", subPath+"/"+tracks[1].ID, admin.Token, "", 200); body != "movie.de.forced.SRT" {
+		t.Fatal(body)
+	}
 	do("POST", "tokens", read.Token, "{}", 403)
 	if body := do("GET", "items/1/stream", admin.Token, "", 200); body != "original bytes" {
 		t.Fatal(body)

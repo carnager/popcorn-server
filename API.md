@@ -38,6 +38,21 @@ generated clip and two separate sign-ins, install ffmpeg and run
 `POPCORN_TEST_MPV=1 go test ./internal/server -run TestStandalonePlayback -count=1`.
 The first run stops after 32 seconds. The second reads the saved position.
 
+## External text subtitles
+
+When capabilities include `externalSubtitles`, use a session or a token
+with play scope. `GET /api/v1/items/{id}/external-subtitles` returns an
+array of tracks with `id`, `label` and `format`. Fetch the selected track
+as original bytes with `GET /api/v1/items/{id}/external-subtitles/{track}`,
+using the returned opaque ID. Send the same authorization header on both
+requests. The server checks library access and enumerates available files
+again for the download. A missing or renamed track returns 404.
+
+For `Movie.mkv` the server matches `Movie.srt`, `Movie.de.forced.ass`
+and similar dot-separated names in the same directory. SRT, WebVTT
+(`.vtt`), ASS and SSA are supported. Symbolic links are skipped. Embedded
+subtitle tracks remain in the direct-play stream.
+
 ## Integration credentials
 
 Sign in with `POST /api/v1/auth/login` and a JSON object with `username` and

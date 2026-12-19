@@ -135,7 +135,9 @@ func (s apiSchemas) response(op v1Operation) obj {
 		model = obj{"ok": true, "releaseId": "", "jobId": 0}
 	case "/events":
 		return obj{"text/event-stream": obj{"schema": obj{"type": "string"}}}
-	case "/items/{id}/stream":
+	case "/items/{id}/external-subtitles":
+		model = []externalTrack{}
+	case "/items/{id}/stream", "/items/{id}/external-subtitles/{track}":
 		return obj{"*/*": obj{"schema": obj{"type": "string", "format": "binary"}}}
 	case "/items/{id}/image/{kind}":
 		return obj{"image/*": obj{"schema": obj{"type": "string", "format": "binary"}}}

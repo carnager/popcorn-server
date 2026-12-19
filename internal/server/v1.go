@@ -59,6 +59,8 @@ func (a *App) v1Routes() http.Handler {
 		{"GET", "/items", "Browse and search items", "read", a.items},
 		{"GET", "/items/{id}", "Read an item and cast", "read", a.item},
 		{"GET", "/items/{id}/image/{kind}", "Read artwork", "read", a.image},
+		{"GET", "/items/{id}/external-subtitles", "List companion text subtitles", "play", a.externalSubtitles},
+		{"GET", "/items/{id}/external-subtitles/{track}", "Read a companion subtitle", "play", a.externalSubtitles},
 		{"GET", "/items/{id}/stream", "Stream original media with HTTP range support", "play", a.stream},
 		{"GET", "/items/{id}/progress", "Read resume position", "play", a.progressGet},
 		{"PUT", "/items/{id}/progress", "Save playback progress", "play", a.progressSave},
@@ -112,7 +114,7 @@ func (a *App) v1Routes() http.Handler {
 }
 
 func (a *App) capabilities(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"server": "popcornd", "version": version.Version, "api": "v1", "openapi": "/api/v1/openapi.json", "features": []string{"library", "stream", "progress", "activePlayback", "events", "studio", "scopedTokens", "search", "tv", "scan", "acquisition", "problemDetails"}})
+	writeJSON(w, 200, map[string]any{"server": "popcornd", "version": version.Version, "api": "v1", "openapi": "/api/v1/openapi.json", "features": []string{"library", "stream", "externalSubtitles", "progress", "activePlayback", "events", "studio", "scopedTokens", "search", "tv", "scan", "acquisition", "problemDetails"}})
 }
 
 func (a *App) v1Identity(w http.ResponseWriter, r *http.Request, needed string) (auth.User, string, bool) {

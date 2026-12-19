@@ -46,7 +46,7 @@ func apiSpec(ops []v1Operation) []byte {
 		if op.path == "/events" {
 			params = append(params, obj{"name": "Last-Event-ID", "in": "header", "schema": obj{"type": "string"}})
 		}
-		for _, name := range []string{"id", "kind"} {
+		for _, name := range []string{"id", "kind", "track"} {
 			if strings.Contains(op.path, "{"+name+"}") {
 				params = append(params, obj{"name": name, "in": "path", "required": true, "schema": obj{"type": "string"}})
 			}
