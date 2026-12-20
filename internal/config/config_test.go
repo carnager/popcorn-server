@@ -308,3 +308,16 @@ type = "movies"
 		t.Fatalf("default reconcile interval = %s, want 1h", cfg.ReconcileInterval)
 	}
 }
+
+func TestSeerrConfig(t *testing.T) {
+	path := writeTOMLConfig(t, `
+[integrations.seerr]
+url = "http://localhost:5055"
+`)
+	t.Setenv("POPCORN_SEERR_URL", "")
+	t.Setenv("POPCORN_SEERR_API_KEY", "secret")
+	cfg, err := Load(path)
+	if err != nil || !cfg.Seerr.Enabled() || cfg.Seerr.URL != "http://localhost:5055" || cfg.Seerr.APIKey != "secret" {
+		t.Fatalf("Seerr configuration failed: %v", err)
+	}
+}
