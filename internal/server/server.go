@@ -37,6 +37,7 @@ type Options struct {
 }
 
 type App struct {
+	subSync           subtitleSyncState
 	caramel           bool
 	availabilitySlots chan struct{}
 	recentWake        chan struct{}
@@ -373,6 +374,8 @@ func (a *App) Routes() http.Handler {
 	mux.HandleFunc("GET /api/inbox/releases/{id}/info", a.inboxInfo)
 	mux.HandleFunc("POST /api/inbox/jobs/{id}/cancel", a.inboxJobCancel)
 	mux.HandleFunc("GET /api/studio/titles", a.studioCatalog)
+	mux.HandleFunc("GET /api/studio/items/{id}/subtitles", a.studioSubtitles)
+	mux.HandleFunc("POST /api/studio/items/{id}/subtitles/{track}/{action}", a.studioSubtitles)
 	mux.HandleFunc("GET /api/studio/title", a.studioTitleDetail)
 	mux.HandleFunc("POST /api/studio/title/delete", a.studioDeleteTitle)
 	mux.HandleFunc("PUT /api/studio/title/nfo", a.studioSaveNFO)

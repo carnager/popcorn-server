@@ -22,12 +22,17 @@ type externalTrack struct {
 // Match the complete video stem and a dot boundary. Never open a client-supplied filename.
 func externalTracks(root *os.Root, video string) ([]externalTrack, error) {
 	dir := filepath.Dir(video)
-	name := filepath.Base(video)
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	entries, err := fs.ReadDir(root.FS(), filepath.ToSlash(dir))
 	if err != nil {
 		return nil, err
 	}
+	return matchExternalTracks(entries, video), nil
+}
+
+func matchExternalTracks(entries []fs.DirEntry, video string) []externalTrack {
+	dir := filepath.Dir(video)
+	name := filepath.Base(video)
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
 	tracks := []externalTrack{}
 	for _, entry := range entries {
 		file := entry.Name()
@@ -53,7 +58,7 @@ func externalTracks(root *os.Root, video string) ([]externalTrack, error) {
 		tracks = append(tracks, externalTrack{ID: fmt.Sprintf("%x%s", digest[:12], ext),
 			Label: label, Format: ext[1:], filename: filepath.Join(dir, file)})
 	}
-	return tracks, nil
+	return tracks
 }
 
 func (a *App) externalSubtitles(w http.ResponseWriter, r *http.Request) {
