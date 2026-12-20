@@ -66,6 +66,7 @@ func (a *App) v1Routes() http.Handler {
 		{"PUT", "/items/{id}/progress", "Save playback progress", "play", a.progressSave},
 		{"POST", "/scan/path", "Queue a scoped scan", "scan", a.scanPath},
 		{"GET", "/studio/title", "Read Studio metadata", "session", a.studioTitleDetail},
+		{"GET", "/studio/playback", "List playback sessions across all accounts (admin)", "session", a.studioPlayback},
 		{"GET", "/studio/exports", "List pending NFO exports, conflicts and paused libraries", "session", a.studioExports},
 		{"GET", "/studio/title/export", "Review conflicting NFO versions", "session", a.studioExportReview},
 		{"POST", "/studio/title/export", "Choose the reviewed disk or saved version", "session", a.studioExportReview},

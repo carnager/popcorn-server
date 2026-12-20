@@ -66,6 +66,8 @@ func apiSpec(ops []v1Operation) []byte {
 			if op.method == "POST" {
 				query = []string{"libraryId"}
 			}
+		case "/studio/playback":
+			query = []string{"q", "before"}
 		case "/studio/titles":
 			query = []string{"fresh"}
 		case "/items", "/tv/shows":
@@ -83,7 +85,7 @@ func apiSpec(ops []v1Operation) []byte {
 		for _, name := range query {
 			typ := "string"
 			switch name {
-			case "tmdbId", "limit", "offset", "revision", "w", "season", "fresh":
+			case "before", "tmdbId", "limit", "offset", "revision", "w", "season", "fresh":
 				typ = "integer"
 			case "minRating":
 				typ = "number"

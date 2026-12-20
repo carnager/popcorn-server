@@ -36,11 +36,12 @@ import { RequestsView } from "./views/RequestsView";
 import { HealthView, type HygieneApplyOptions } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
 import { ExportQueue } from "./views/ExportQueue";
+import { PlaybackView } from "./views/PlaybackView";
 import { ActivityView } from "./views/ActivityView";
 import { SettingsView, type SettingsSection } from "./views/SettingsView";
 import { SetupWizard, type SetupStatus } from "./views/SetupWizard";
 
-type StudioTab = "library" | "inbox" | "requests" | "health" | "renamer" | "activity" | "exports" | "settings";
+type StudioTab = "library" | "inbox" | "requests" | "health" | "renamer" | "activity" | "playback" | "exports" | "settings";
 
 function initialTab(): StudioTab {
   const path = window.location.pathname.replace(/^\/studio\/?/, "").split("/")[0];
@@ -53,6 +54,7 @@ function initialTab(): StudioTab {
     sp === "renamer" ||
     sp === "exports" ||
     sp === "activity" ||
+    sp === "playback" ||
     sp === "settings"
   ) {
     return sp === "upkeep" ? "health" : sp;
@@ -749,11 +751,11 @@ function StudioShell() {
     { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
   ];
 
-  const group = tab === "requests" ? "inbox" : tab === "renamer" ? "health" : tab === "exports" ? "activity" : tab;
+  const group = tab === "requests" ? "inbox" : tab === "renamer" ? "health" : tab === "exports" || tab === "playback" ? "activity" : tab;
   const pages: [StudioTab, string][] = group === "inbox"
     ? [["inbox", "Downloads"], ["requests", pendingRequests ? `Requests & discovery (${pendingRequests})` : "Requests & discovery"]]
     : group === "health" ? [["health", "Library health"], ["renamer", "Rename files"]]
-    : group === "activity" ? [["activity", "Jobs"], ["exports", "NFO synchronization"]] : [];
+    : group === "activity" ? [["activity", "Jobs"], ["playback", "Playback"], ["exports", "NFO synchronization"]] : [];
 
   return (
     <div className="studio-shell flex h-full w-full overflow-hidden bg-canvas">
@@ -922,6 +924,7 @@ function StudioShell() {
           onSettings={() => switchTab("settings", "libraries")}
           onChanged={() => { setExportConflicts(n => Math.max(0, n - 1)); void loadCatalog(); setInspectorRefreshKey(v => v + 1); }}
         />}
+        {tab === "playback" && <PlaybackView />}
         {tab === "activity" && (
           <ActivityView
             onViewStorage={() => { setOpenStorage(true); switchTab("health"); }}

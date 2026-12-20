@@ -205,6 +205,18 @@ func TestV1IndependentClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	do("GET", "studio/playback", "", "", 401)
+	do("GET", "studio/playback", viewer, "", 403)
+	do("GET", "studio/playback", read.Token, "", 403)
+	do("GET", "studio/playback?before=bad", admin.Token, "", 400)
+	history := func(query string) []playbackEntry {
+		t.Helper()
+		var page playbackPage
+		if err := json.Unmarshal([]byte(do("GET", "studio/playback"+query, admin.Token, "", 200)), &page); err != nil {
+			t.Fatal(err)
+		}
+		return page.Sessions
+	}
 	do("PUT", "items/1/progress", admin.Token, `{"state":"start","continuousMs":0}`, 200)
 	if !strings.Contains(do("GET", "playback/active", admin.Token, "", 200), `"state":"start"`) || strings.TrimSpace(do("GET", "playback/active", viewer, "", 200)) != "[]" {
 		t.Fatal("live session missing or leaked")
@@ -213,6 +225,11 @@ func TestV1IndependentClient(t *testing.T) {
 		do("PUT", "items/1/progress", admin.Token, `{"state":"","positionMs":1234,"continuousMs":0}`, 200)
 	}
 	heartbeat()
+	if rows := history("?q=movie"); len(rows) != 2 || rows[0].Username != "admin" || rows[0].Title != "Movie a" || rows[0].PositionMS != 1234 || rows[0].State != "start" || rows[1].State != "ended" {
+		t.Fatalf("unexpected session history: %+v", rows)
+	} else if older := history(fmt.Sprintf("?before=%d", rows[0].ID)); len(older) != 1 || older[0].ID != rows[1].ID {
+		t.Fatalf("unexpected previous page: %+v", older)
+	}
 	if got := do("GET", "playback/active", admin.Token, "", 200); !strings.Contains(got, `"positionMs":1234`) || !strings.Contains(got, `"state":"start"`) {
 		t.Fatal(got)
 	}
@@ -220,6 +237,12 @@ func TestV1IndependentClient(t *testing.T) {
 	heartbeat()
 	if got := do("GET", "playback/active", admin.Token, "", 200); strings.TrimSpace(got) != "[]" {
 		t.Fatal(got)
+	}
+	if rows := history("?q=admin"); len(rows) != 2 || rows[0].State != "ended" || rows[0].LastAt == "" || rows[0].StartedAt == "" {
+		t.Fatalf("unexpected stopped playback: %+v", rows)
+	}
+	if rows := history("?q=viewer"); len(rows) != 0 {
+		t.Fatalf("unexpected viewer playback: %+v", rows)
 	}
 	if _, topics := replay(viewer); strings.Join(topics, ",") != "library.item.added,library.item.added" {
 		t.Fatalf("private events visible to other user: %v", topics)
@@ -246,6 +269,15 @@ func TestV1IndependentClient(t *testing.T) {
 		if err := s.SetScanStatus(ctx, media.ScanStatus{LibraryID: lib.ID, Status: "done"}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	do("PUT", "items/3/progress", viewer, `{"state":"playing","positionMs":15000,"durationMs":900000}`, 200)
+	if rows := history("?q=show"); len(rows) != 1 || rows[0].Username != "viewer" || rows[0].Title != "Show a - S01E01 - Pilot" || rows[0].State != "playing" {
+		t.Fatalf("unexpected viewer episode: %+v", rows)
+	}
+	do("PUT", "items/3/progress", viewer, `{"state":"stopped","positionMs":900000,"durationMs":900000,"continuousMs":900000,"completed":true}`, 200)
+	do("PUT", "items/1/progress", viewer, `{"state":"manual","completed":true}`, 200)
+	if rows := history("?q=viewer"); len(rows) != 1 || !rows[0].Completed || rows[0].State != "ended" {
+		t.Fatalf("unexpected completion or manual play: %+v", rows)
 	}
 	for _, path := range []string{"search?q=Movie", "tv/shows", "scan"} {
 		if body := do("GET", path, admin.Token, "", 200); !strings.Contains(body, `"libraryId":"b"`) {

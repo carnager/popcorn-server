@@ -19,38 +19,49 @@ type liveKey struct{ user, item int64 }
 type liveReport struct {
 	activePlayback
 	library, show string
-	at            time.Time
+	at, started   time.Time
 }
 
-// Live state is ephemeral. A seek or short watch should be visible without
-// moving a saved resume point or generating a history event.
-func (a *App) reportLive(user int64, item media.Item, state string, position, duration int64) {
+// Keep one session per user and item. Return a snapshot so SQLite writes
+// never hold the live playback lock.
+func (a *App) reportLive(user int64, item media.Item, state string, position, duration int64) (liveReport, bool) {
 	switch state {
 	case "", "start", "playing", "paused", "stopped":
 	default:
-		return
+		return liveReport{}, false
 	}
 	a.playbackMu.Lock()
 	defer a.playbackMu.Unlock()
-	key := liveKey{user, item.ID}
-	if state == "stopped" {
-		delete(a.live, key)
-		return
-	}
 	a.expireLive()
-	// Android TV heartbeats omit the state. Never revive a stopped or expired session.
+	key := liveKey{user, item.ID}
+	prev, ok := a.live[key]
+	// Late Android TV heartbeats and repeated stops must not create sessions.
+	if !ok && (state == "" || state == "stopped") {
+		return liveReport{}, false
+	}
 	if state == "" {
-		prev, ok := a.live[key]
-		if !ok {
-			return
-		}
 		state = prev.State
 	}
-	if a.live == nil {
-		a.live = make(map[liveKey]liveReport)
+	now := time.Now()
+	started := prev.started
+	if !ok {
+		started = now
 	}
-	a.live[key] = liveReport{activePlayback: activePlayback{ItemID: item.ID, State: state, PositionMS: max(0, position), DurationMS: max(0, duration)}, at: time.Now(), library: item.LibraryID, show: item.ShowTitle}
+	report := liveReport{
+		activePlayback: activePlayback{ItemID: item.ID, State: state, PositionMS: max(0, position), DurationMS: max(0, duration)},
+		at:             now, started: started, library: item.LibraryID, show: item.ShowTitle,
+	}
+	if state == "stopped" {
+		delete(a.live, key)
+	} else {
+		if a.live == nil {
+			a.live = make(map[liveKey]liveReport)
+		}
+		a.live[key] = report
+	}
+	return report, true
 }
+
 func (a *App) expireLive() {
 	for key, v := range a.live {
 		ttl := time.Minute

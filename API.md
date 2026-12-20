@@ -330,3 +330,19 @@ cast with `GET /api/v1/items/{id}`. Results are limited to the caller's
 active playback in accessible libraries, newest report first. A paused
 session expires after five minutes, other sessions after one minute without a report. Live reports precede resume eligibility and are held in memory. The progress
 handler also accepts the short state names `play` and `stop` used by doit.
+
+## Administrator playback history
+
+Studio → Activity → Playback uses `GET /api/v1/studio/playback` with an
+administrator session. It lists up to 50 sessions across all accounts,
+newest first. Search usernames and titles with `q`. When `more` is true,
+pass the last session's numeric `id` as `before` to read the next page.
+
+Each session includes the username, title, library ID, first and last report
+times in UTC, state, position and duration in milliseconds, and completion
+for that play. The last report time can precede the actual end of playback.
+A stop, live session timeout or server restart ends a session. Concurrent
+reports for the same account and item share a session. History starts when
+the updated server receives playback reports. Manual changes and imported
+watch history are excluded. Deleting the account or media item removes its
+sessions.
