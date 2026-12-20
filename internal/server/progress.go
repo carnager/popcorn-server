@@ -202,11 +202,12 @@ func progressPercent(positionMS, durationMS int64) int {
 	return int(positionMS * 100 / durationMS)
 }
 
+// resumeEvidenceThreshold is how long playback must run without a seek before
+// its position becomes the resume point. Cinnamon keeps this at 30 seconds so
+// a short sitting still lands in Continue Watching; continuity resets on every
+// seek, so scrubbing through a title still never records a resume point.
 func resumeEvidenceThreshold(durationMS int64) int64 {
-	if durationMS <= 0 {
-		return 2 * 60_000
-	}
-	return min(int64(2*60_000), max(int64(30_000), durationMS/20))
+	return 30_000
 }
 
 func completionEvidenceThreshold(durationMS int64) int64 {
