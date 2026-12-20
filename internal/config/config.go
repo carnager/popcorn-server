@@ -14,6 +14,13 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
+type Seerr struct {
+	URL    string `json:"-" toml:"url"`
+	APIKey string `json:"-" toml:"apiKey"`
+}
+
+func (s Seerr) Enabled() bool { return s.URL != "" && s.APIKey != "" }
+
 type Config struct {
 	ConfigPath          string          `json:"-" toml:"-"`
 	Listen              string          `json:"listen" toml:"listen"`
@@ -32,6 +39,7 @@ type Config struct {
 	DownloadThemes    bool            `json:"downloadThemes" toml:"downloadThemes"`
 	HWAccel           string          `json:"hwAccel" toml:"hwAccel"`
 	HWDevice          string          `json:"hwDevice" toml:"hwDevice"`
+	Seerr               Seerr           `json:"-" toml:"seerr"`
 	TraktClientID     string          `json:"traktClientId" toml:"traktClientId"`
 	TraktClientSecret string          `json:"traktClientSecret" toml:"traktClientSecret"`
 	TraktAPIURL       string          `json:"traktApiUrl" toml:"traktApiUrl"`
@@ -132,6 +140,7 @@ type scannerSection struct {
 }
 
 type integrationsSection struct {
+	Seerr             Seerr  `json:"-" toml:"seerr"`
 	TraktClientID     string `json:"traktClientId" toml:"traktClientId"`
 	TraktClientSecret string `json:"traktClientSecret" toml:"traktClientSecret"`
 	TraktAPIURL       string `json:"traktApiUrl" toml:"traktApiUrl"`
@@ -165,6 +174,7 @@ type diskConfig struct {
 	DownloadThemes    *bool     `json:"downloadThemes" toml:"downloadThemes"`
 	HWAccel           string    `json:"hwAccel" toml:"hwAccel"`
 	HWDevice          string    `json:"hwDevice" toml:"hwDevice"`
+	Seerr               Seerr     `json:"-" toml:"seerr"`
 	TraktClientID     string    `json:"traktClientId" toml:"traktClientId"`
 	TraktClientSecret string    `json:"traktClientSecret" toml:"traktClientSecret"`
 	TraktAPIURL       string    `json:"traktApiUrl" toml:"traktApiUrl"`
@@ -351,6 +361,10 @@ func merge(cfg *Config, raw diskConfig) error {
 	if raw.Transcode.HWDevice != "" {
 		cfg.HWDevice = raw.Transcode.HWDevice
 	}
+	cfg.Seerr = raw.Seerr
+	if raw.Integrations.Seerr != (Seerr{}) {
+		cfg.Seerr = raw.Integrations.Seerr
+	}
 	if raw.TraktClientID != "" {
 		cfg.TraktClientID = raw.TraktClientID
 	}
@@ -531,6 +545,12 @@ func applyEnv(cfg *Config) error {
 	if v := os.Getenv("POPCORN_TRAKT_API_URL"); v != "" {
 		cfg.TraktAPIURL = v
 		mark("traktApiUrl")
+	}
+	if v := os.Getenv("POPCORN_SEERR_URL"); v != "" {
+		cfg.Seerr.URL = v
+	}
+	if v := os.Getenv("POPCORN_SEERR_API_KEY"); v != "" {
+		cfg.Seerr.APIKey = v
 	}
 	if v := os.Getenv("POPCORN_TMDB_API_KEY"); v != "" {
 		cfg.TMDbAPIKey = v

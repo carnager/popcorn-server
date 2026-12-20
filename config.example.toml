@@ -38,6 +38,11 @@ omdbApiKey = ""
 traktClientId = ""
 traktClientSecret = ""
 
+# Optional Seerr API for signed-in clients. Use the base URL without /api/v1.
+[integrations.seerr]
+url = ""
+apiKey = ""
+
 [[libraries]]
 id = "movies"
 name = "Movies"

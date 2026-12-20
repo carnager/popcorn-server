@@ -92,6 +92,27 @@ Each changed episode in `seasons[].episodes[]` can report its own
 a file changes externally, compare it against the Studio version before
 reconciling. Retain both copies until the desired result is clear.
 
+## Seerr
+
+These endpoints require a signed-in user. Search and discovery return
+`{"configured":false,"results":[]}` when Seerr is disabled. Title and request
+return HTTP 503 in that case.
+
+- `GET /api/seerr/search?q=Arrival` searches Seerr.
+- `GET /api/seerr/discover?section=trending&page=1` returns a page of results.
+  Sections include `trending`, `popular-movies`, `popular-tv`, `upcoming-movies`,
+  `upcoming-tv`, `recent` and the shared `requests` feed.
+- `GET /api/seerr/title?mediaType=tv&tmdbId=1396` returns title details,
+  including season availability for TV shows.
+- `POST /api/seerr/request` accepts `{"mediaType":"movie","tmdbId":329865}`
+  or `{"mediaType":"tv","tmdbId":1396,"seasons":[1,2]}`. Omit seasons or
+  send an empty array for all seasons. Success returns `requestId` and
+  the numeric Seerr media `status`.
+
+popcornd derives `userId` from the signed-in username and omits it when no
+Seerr username matches. A failed user lookup or rejected submission returns
+HTTP 502. popcornd never retries a rejection as the API key owner.
+
 ## Acquisition settings
 
 Administrators use `GET` and `PUT /api/admin/acquisition`. Omit `providers`

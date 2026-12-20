@@ -118,6 +118,20 @@ set `reconcileInterval = "0s"` to disable it.
 For media on a NAS, [popcorn-watch](packaging/popcorn-watch.md) can run on the
 storage host and notify the server when a folder changes.
 
+## Seerr
+
+Clients can browse and request movies and TV shows through the
+[Seerr endpoints](API.md#seerr). Set `url` and `apiKey` in
+`[integrations.seerr]` or set `POPCORN_SEERR_URL` and `POPCORN_SEERR_API_KEY`,
+then restart popcornd. Use the Seerr base URL, such as `http://seerr:5055`,
+and a key that can list users and submit requests on their behalf.
+
+All signed-in users can browse the shared Seerr feed and submit requests.
+popcornd matches usernames case-insensitively. **Unmatched users submit as
+the API key owner.** Check account names before enabling this integration.
+Seerr handles approval, quotas and download settings. These endpoints
+operate independently of the local request queue and Studio acquisition settings.
+
 ## Optional acquisition
 
 Open **Studio → Settings → Acquisition**. Select **Disabled** to handle
