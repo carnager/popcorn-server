@@ -323,6 +323,18 @@ CREATE TABLE IF NOT EXISTS auth_qr_codes (
 	created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	completed_at TEXT
 );
+CREATE TABLE IF NOT EXISTS playback_sessions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+	item_id INTEGER NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+	started_ns INTEGER NOT NULL,
+	last_ns INTEGER NOT NULL,
+	position_ms INTEGER NOT NULL,
+	duration_ms INTEGER NOT NULL,
+	completed INTEGER NOT NULL,
+	UNIQUE(user_id, item_id, started_ns)
+);
+CREATE INDEX IF NOT EXISTS idx_playback_sessions_item ON playback_sessions(item_id);
 CREATE TABLE IF NOT EXISTS playback_progress (
 	user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 	item_id INTEGER NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,

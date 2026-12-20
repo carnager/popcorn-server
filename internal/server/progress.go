@@ -112,7 +112,6 @@ func (a *App) progressSave(w http.ResponseWriter, r *http.Request) {
 	case "stop":
 		state = "stopped"
 	}
-	a.reportLive(user.ID, item, state, in.PositionMS, durationMS)
 	manual := strings.EqualFold(state, "manual")
 	// New clients report uninterrupted play time since their last seek. A seek
 	// changes position, but it is not evidence that the intervening material was
@@ -121,6 +120,10 @@ func (a *App) progressSave(w http.ResponseWriter, r *http.Request) {
 	continuousMS := int64(0)
 	if in.ContinuousMS != nil {
 		continuousMS = max(int64(0), *in.ContinuousMS)
+	}
+	if report, ok := a.reportLive(user.ID, item, state, in.PositionMS, durationMS); ok {
+		finished := in.Completed && continuousMS >= completionEvidenceThreshold(durationMS)
+		a.recordPlayback(r.Context(), user.ID, report, finished)
 	}
 	if !manual {
 		if required := resumeEvidenceThreshold(durationMS); continuousMS < required {
