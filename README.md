@@ -209,6 +209,25 @@ slow on large files. PGS and VobSub image subtitles need conversion to text for
 the apps. [SUBTITLES.md](SUBTITLES.md) covers extraction and the repair and OCR
 scripts.
 
+### Repair an external subtitle in Studio
+
+Install the optional `alass` or `alass-cli` executable on the server's
+`PATH`. In **Studio → Library**, open a movie, select **Files**, and choose
+**Analyze sync** beside an SRT, WebVTT, ASS or SSA file. The subtitle must
+share the movie's filename stem, for example `Arrival.en.srt` for `Arrival.mkv`.
+
+Studio first looks for embedded text subtitles, skipping forced tracks.
+Without a usable index, FFmpeg may read the entire movie to extract one
+text track. If no suitable text is found, **Analyze audio** asks alass to
+process that movie's audio. Neither step runs during scanning or playback.
+
+Review the sample timestamps and the number of cue starts within half a
+second of the reference. This comparison is only available for text
+references. **Apply fix** writes the new timings and saves the original as
+a hidden `.popcorn-*.bak` file in the movie folder. **Undo fix** restores it
+unless either file has changed. Applying and undoing require write access
+to the folder. The server keeps only the latest preview for up to 15 minutes.
+
 ## Trakt and discovery
 
 Connect Trakt from your account settings to scrobble playback and access your

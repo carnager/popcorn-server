@@ -34,6 +34,7 @@ import { useToast } from "../components/Toast";
 import { EpisodeDetails } from "./EpisodeDetails";
 import type { StudioEpisode } from "../lib/types";
 import { ArtworkPicker } from "./ArtworkPicker";
+import { SubtitleRepair } from "./SubtitleRepair";
 
 type InspectorTab = "overview" | "nfo" | "artwork" | "files";
 
@@ -1697,6 +1698,9 @@ export function TitleInspector({
 
         {tab === "files" && (
           <div className="flex flex-col gap-4">
+            {t.kind === "movie" && t.itemId > 0 && (
+              <SubtitleRepair key={t.itemId} itemId={t.itemId} onChanged={() => void load(true)} />
+            )}
             {t.kind === "tv" && seasons.length > 0 && (
               <div className="flex flex-col gap-2">
                 <div className="text-[12.5px] font-semibold uppercase tracking-wider text-ink-3">
