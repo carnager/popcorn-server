@@ -79,7 +79,7 @@ func TestRetiredMountsRedirect(t *testing.T) {
 }
 
 func TestStudioRoutesAndAssets(t *testing.T) {
-	for _, p := range []string{"/studio", "/studio/", "/studio/health", "/studio/renamer"} {
+	for _, p := range []string{"/studio", "/studio/", "/studio/inbox", "/studio/requests", "/studio/upcoming", "/studio/monitored", "/studio/health", "/studio/renamer"} {
 		rec := webGet(t, p)
 		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" || !strings.Contains(rec.Body.String(), `id="root"`) {
 			t.Errorf("%s: code=%d cache=%q", p, rec.Code, rec.Header().Get("Cache-Control"))

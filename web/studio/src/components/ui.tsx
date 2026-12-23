@@ -1,5 +1,5 @@
 import React from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 import { cx } from "../lib/format";
 
 export function Button({
@@ -38,6 +38,53 @@ export function Button({
   );
 }
 
+export function SectionLink({ href, current, onSelect, children }: {
+  href: string;
+  current: boolean;
+  onSelect: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      aria-current={current ? "page" : undefined}
+      onClick={(event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onSelect();
+      }}
+      className={cx(
+        "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors [&>svg]:shrink-0 max-[380px]:gap-1 max-[380px]:px-1.5",
+        current
+          ? "border-accent bg-accent-soft text-ink [&>svg]:text-accent"
+          : "border-line-strong bg-surface text-ink-2 hover:border-accent/60 hover:bg-surface-hover hover:text-ink",
+      )}
+    >
+      {children}
+    </a>
+  );
+}
+
+export function FilterInput({ label, value, onChange }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="relative flex min-w-44 flex-1 items-center sm:max-w-xs">
+      <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
+      <input
+        type="search"
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={`${label}…`}
+        className="h-8 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-3"
+      />
+    </label>
+  );
+}
+
 export function Pill({
   active = false,
   count,
@@ -55,16 +102,17 @@ export function Pill({
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={active}
       className={cx(
-        "inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md text-[12.5px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
+        "inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md text-[12.5px] font-medium border transition-colors cursor-pointer whitespace-nowrap",
         active
-          ? "bg-accent-soft text-accent border-accent/40"
+          ? "bg-accent-soft text-ink border-accent/70"
           : tone === "muted"
-            ? "bg-transparent text-ink-3 border-line hover:text-ink-2 hover:border-line-strong"
-            : "bg-surface text-ink-2 border-line hover:text-ink hover:border-line-strong",
+            ? "bg-transparent text-ink-2 border-line hover:bg-surface-2 hover:text-ink hover:border-line-strong"
+            : "bg-surface text-ink-2 border-line-strong hover:bg-surface-hover hover:text-ink hover:border-accent/50",
       )}
     >
-      <span>{children}</span>
+      <span className="inline-flex items-center gap-1.5">{children}</span>
       {count !== undefined && (
         <span
           className={cx(

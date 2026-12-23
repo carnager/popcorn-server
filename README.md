@@ -156,7 +156,7 @@ keep their paths, quality profiles and monitoring settings. The optional
 monitored shows setting adds missing series to Sonarr for future episodes
 without requesting a backfill. Turning it off leaves those series in Sonarr.
 
-Follow progress in **Inbox → Requests & discovery**. The server checks active
+Follow progress in **Inbox → Requests**. The server checks active
 queues every 30 seconds. Availability depends on a library scan. Enable
 `autoScan`, use popcorn-watch or run **Update Libraries**. For a failed
 submission, check the message and the provider before approving it again.

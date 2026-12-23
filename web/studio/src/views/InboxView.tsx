@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
+  ArrowLeft,
   Check,
   ChevronRight,
   ChevronUp,
@@ -40,7 +41,7 @@ import type {
   ReleaseInfo,
   TitlePreviewData,
 } from "../lib/types";
-import { Button, EmptyBox, Pill, ProgressBar } from "../components/ui";
+import { Button, EmptyBox, FilterInput, Pill, ProgressBar } from "../components/ui";
 import { useToast } from "../components/Toast";
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
@@ -98,6 +99,9 @@ export function InboxView({
   const [filter, setFilter] = useState<InboxFilter>("ready");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string>("");
+  const [inspecting, setInspecting] = useState(false);
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
   const [detail, setDetail] = useState<ReleaseDetail | null>(null);
   const [info, setInfo] = useState<ReleaseInfo | null>(null);
   const [preview, setPreview] = useState<TitlePreviewData | null>(null);
@@ -177,8 +181,10 @@ export function InboxView({
 
   useEffect(() => {
     if (rows.length > 0 && !rows.some((r) => r.id === selectedId)) {
+      setInspecting(false);
       setSelectedId(rows[0].id);
     } else if (rows.length === 0) {
+      setInspecting(false);
       setSelectedId("");
     }
   }, [rows, selectedId]);
@@ -187,36 +193,45 @@ export function InboxView({
     setConfirmDeleteId("");
   }, [selectedId]);
 
+  useEffect(() => {
+    if (inspecting) backButton.current?.focus();
+  }, [inspecting]);
+
+  const returnToList = () => {
+    setInspecting(false);
+    requestAnimationFrame(() => selectedRow.current?.focus());
+  };
+
   // j/k keyboard navigation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+      if (e.key === "Escape" && inspecting && backButton.current?.offsetWidth) {
+        returnToList();
+        return;
+      }
       const tag = (document.activeElement?.tagName || "").toUpperCase();
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (e.key === "j" || e.key === "ArrowDown") {
-        e.preventDefault();
-        const idx = rows.findIndex((r) => r.id === selectedId);
-        const next = Math.min(rows.length - 1, idx + 1);
-        if (next >= 0 && rows[next]) setSelectedId(rows[next].id);
-      } else if (e.key === "k" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const idx = rows.findIndex((r) => r.id === selectedId);
-        const prev = Math.max(0, idx <= 0 ? 0 : idx - 1);
-        if (rows[prev]) setSelectedId(rows[prev].id);
-      }
+      const down = e.key === "j" || e.key === "ArrowDown";
+      const up = e.key === "k" || e.key === "ArrowUp";
+      if ((!down && !up) || !rows.length) return;
+      e.preventDefault();
+      const idx = rows.findIndex((r) => r.id === selectedId);
+      const next = Math.max(0, Math.min(rows.length - 1, idx + (down ? 1 : -1)));
+      setSelectedId(rows[next].id);
+      requestAnimationFrame(() => selectedRow.current?.focus());
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rows, selectedId]);
+  }, [rows, selectedId, inspecting]);
 
   const currentSummary: InboxSummary | null = rows.find((r) => r.id === selectedId) || null;
 
   useEffect(() => {
-    if (!currentSummary) {
-      setDetail(null);
-      setInfo(null);
-      setPreview(null);
-      return;
-    }
+    setDetail(null);
+    setInfo(null);
+    setPreview(null);
+    if (!currentSummary) return;
     let live = true;
     setLoadingDetail(true);
     setEditMatch(false);
@@ -547,42 +562,12 @@ export function InboxView({
   const groupedSubs = useMemo(() => summarizeSubtitles(info?.details?.subtitles), [info?.details?.subtitles]);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Top workstation toolbar */}
-      <div className="shrink-0 border-b border-line bg-panel px-4 py-2.5 flex flex-wrap items-center gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Pill active={filter === "ready"} count={readyCount} tone="ok" onClick={() => setFilter("ready")}>
-            Ready
-          </Pill>
-          <Pill active={filter === "review"} count={reviewCount} tone="warn" onClick={() => setFilter("review")}>
-            Needs review
-          </Pill>
-          {busyCount > 0 && (
-            <Pill active={filter === "busy"} count={busyCount} onClick={() => setFilter("busy")}>
-              Settling
-            </Pill>
-          )}
-          <Pill active={filter === "all"} count={nonIgnoredCount} onClick={() => setFilter("all")}>
-            All
-          </Pill>
-          {inLibraryCount > 0 && (
-            <Pill active={filter === "in_library"} count={inLibraryCount} onClick={() => setFilter("in_library")}>
-              In library
-            </Pill>
-          )}
-          {skippedCount > 0 && (
-            <Pill active={filter === "skipped"} count={skippedCount} tone="muted" onClick={() => setFilter("skipped")}>
-              Skipped
-            </Pill>
-          )}
-          {ignoredCount > 0 && (
-            <Pill active={filter === "ignored"} count={ignoredCount} tone="muted" onClick={() => setFilter("ignored")}>
-              Ignored
-            </Pill>
-          )}
-        </div>
-
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+    <div className="studio-inbox flex h-full flex-col overflow-y-auto" data-inspecting={inspecting}>
+      <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-2.5 sm:px-4">
+        {releases.length > 0 && (
+          <FilterInput label="Filter downloads" value={search} onChange={setSearch} />
+        )}
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           {readyCount > 0 && (
             <Button size="sm" variant="primary" onClick={importAllReady}>
               <Download className="h-3.5 w-3.5" />
@@ -601,7 +586,7 @@ export function InboxView({
               Clean {cleanableIgnoredIds.length} ignored
             </Button>
           )}
-          <Button size="sm" variant={showBrowser ? "primary" : "secondary"} onClick={openBrowser}>
+          <Button size="sm" aria-expanded={showBrowser} onClick={openBrowser}>
             <FolderPlus className="h-3.5 w-3.5" />
             Add from disk
           </Button>
@@ -609,12 +594,46 @@ export function InboxView({
             <RefreshCw className="h-3.5 w-3.5" />
             Scan
           </Button>
-          <Button size="sm" variant={showSettings ? "secondary" : "ghost"} onClick={openSettings}>
+          <Button size="sm" aria-expanded={showSettings} onClick={openSettings}>
             <FolderCog className="h-3.5 w-3.5" />
-            Folders
+            <span className="hidden sm:inline">Watch folders</span>
+            <span className="sm:hidden">Folders</span>
           </Button>
         </div>
       </div>
+      {releases.length > 0 && (
+        <div role="group" aria-label="Download status" className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-line bg-rail px-4 py-2">
+          <Pill active={filter === "ready"} count={readyCount} tone="ok" onClick={() => setFilter("ready")}>
+            Ready
+          </Pill>
+          <Pill active={filter === "review"} count={reviewCount} tone="warn" onClick={() => setFilter("review")}>
+            Needs review
+          </Pill>
+          {(busyCount > 0 || filter === "busy") && (
+            <Pill active={filter === "busy"} count={busyCount} onClick={() => setFilter("busy")}>
+              Settling
+            </Pill>
+          )}
+          <Pill active={filter === "all"} count={nonIgnoredCount} onClick={() => setFilter("all")}>
+            All
+          </Pill>
+          {(inLibraryCount > 0 || filter === "in_library") && (
+            <Pill active={filter === "in_library"} count={inLibraryCount} onClick={() => setFilter("in_library")}>
+              In library
+            </Pill>
+          )}
+          {(skippedCount > 0 || filter === "skipped") && (
+            <Pill active={filter === "skipped"} count={skippedCount} tone="muted" onClick={() => setFilter("skipped")}>
+              Skipped
+            </Pill>
+          )}
+          {(ignoredCount > 0 || filter === "ignored") && (
+            <Pill active={filter === "ignored"} count={ignoredCount} tone="muted" onClick={() => setFilter("ignored")}>
+              Ignored
+            </Pill>
+          )}
+        </div>
+      )}
 
       {/* Live scanning/matching strip */}
       {(inbox?.scanning || inbox?.matching) && (
@@ -821,7 +840,7 @@ export function InboxView({
 
       {/* Main content: clean empty state when nothing in inbox */}
       {releases.length === 0 ? (
-        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+        <div className="flex flex-1 flex-col items-center justify-center-safe overflow-auto p-8 text-center">
           <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-line bg-surface text-ink-2 mb-3">
             <Inbox className="h-5 w-5" />
           </div>
@@ -857,35 +876,24 @@ export function InboxView({
         </div>
       ) : (
         /* Split master–detail matching LibraryView + TitleInspector */
-        <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="flex min-h-48 flex-1 overflow-hidden">
           {/* Left release queue */}
           <div className="studio-downloads w-[360px] xl:w-[400px] shrink-0 flex flex-col border-r border-line bg-rail overflow-hidden">
-            <div className="p-2.5 border-b border-line bg-panel">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-3" />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={`Filter ${rows.length} release${rows.length === 1 ? "" : "s"}…`}
-                  className="h-7 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2 text-xs text-ink placeholder:text-ink-3 outline-none focus:border-accent"
-                />
-              </div>
-            </div>
-
             <div className="flex-1 overflow-y-auto divide-y divide-line/60">
               {rows.length === 0 ? (
                 <EmptyBox
-                  title="Nothing in this filter"
+                  title={search ? "No matching downloads" : "Nothing in this filter"}
                   subtitle={
-                    nonIgnoredCount > 0
-                      ? "Switch filter tabs above to view other releases."
-                      : ignoredCount > 0
+                    search
+                      ? "Try a different title or clear your search."
+                      : !nonIgnoredCount && ignoredCount > 0
                         ? `${ignoredCount} empty or non-video folder${ignoredCount === 1 ? "" : "s"} hidden under Ignored.`
                         : "Switch filter tabs above to view other releases."
                   }
                   action={
-                    nonIgnoredCount > 0 ? (
+                    search ? (
+                      <Button onClick={() => setSearch("")}>Clear search</Button>
+                    ) : nonIgnoredCount > 0 ? (
                       <Button size="xs" variant="secondary" onClick={() => setFilter("all")}>
                         Show all ({nonIgnoredCount})
                       </Button>
@@ -905,14 +913,25 @@ export function InboxView({
                   return (
                     <div
                       key={r.id}
-                      onClick={() => setSelectedId(r.id)}
                       className={cx(
-                        "group flex items-start gap-2.5 px-3 py-2.5 text-left transition-colors cursor-pointer",
+                        "relative flex items-start gap-2.5 px-3 py-2.5 text-left transition-colors",
                         active
-                          ? "bg-accent-soft/80 shadow-[inset_2px_0_0_0_var(--color-accent)]"
+                          ? "min-[860px]:bg-accent-soft/80 min-[860px]:shadow-[inset_2px_0_0_0_var(--color-accent)]"
                           : "hover:bg-surface",
                       )}
                     >
+                      <button
+                        ref={active ? selectedRow : undefined}
+                        type="button"
+                        aria-pressed={active}
+                        aria-label={`${r.match?.title || r.title || r.entry} ${r.episodeLabel || ""} · ${badge.label}`}
+                        title={r.entry}
+                        onClick={() => {
+                          setSelectedId(r.id);
+                          setInspecting(window.matchMedia("(width < 860px)").matches);
+                        }}
+                        className="absolute inset-0 cursor-pointer"
+                      />
                       <div className="mt-0.5 h-11 w-[30px] shrink-0 overflow-hidden rounded border border-line bg-surface flex items-center justify-center">
                         {r.match?.poster ? (
                           <img src={tmdbPosterUrl(r.match.poster, "w92")} alt="" className="h-full w-full object-cover" />
@@ -927,8 +946,8 @@ export function InboxView({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-1.5">
                           <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="truncate text-[13px] font-medium text-ink">
-                              {r.match?.title || r.title}
+                            <span className="truncate text-xs font-semibold text-ink">
+                              {r.match?.title || r.title || r.entry}
                             </span>
                             {r.episodeLabel && (
                               <span className="shrink-0 rounded bg-accent-soft border border-accent/25 px-1.5 py-0 font-mono text-[10.5px] font-semibold text-accent">
@@ -960,7 +979,7 @@ export function InboxView({
                             <button
                               type="button"
                               onClick={(e) => void importOne(r.id, e)}
-                              className="opacity-0 group-hover:opacity-100 rounded bg-accent px-1.5 py-0.5 text-[11px] font-semibold text-accent-ink hover:bg-accent-hover transition-opacity cursor-pointer shrink-0"
+                              className="relative h-7 rounded-md border border-line-strong bg-surface px-2.5 text-xs font-medium text-ink hover:bg-surface-hover cursor-pointer shrink-0"
                             >
                               Import
                             </button>
@@ -970,7 +989,7 @@ export function InboxView({
                               title="Delete empty folder from _incoming"
                               disabled={deletingId === r.id}
                               onClick={(e) => void deleteIncoming(r, e)}
-                              className="opacity-0 group-hover:opacity-100 rounded border border-danger/30 bg-danger/10 p-1 text-danger hover:bg-danger/20 transition-opacity cursor-pointer shrink-0"
+                              className="relative flex h-7 w-7 items-center justify-center rounded-md border border-line-strong text-ink-2 hover:bg-danger/20 hover:text-danger cursor-pointer shrink-0"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -988,8 +1007,10 @@ export function InboxView({
             </div>
           </div>
 
-          {/* Right release inspector — clean max-w-4xl proportions */}
-          <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-panel">
+          <div className="studio-release flex-1 flex flex-col min-w-0 overflow-y-auto bg-panel">
+            <button type="button" ref={backButton} className="studio-back gap-2" onClick={returnToList}>
+              <ArrowLeft size={16} /> Back to downloads
+            </button>
             {!currentSummary ? (
               <EmptyBox title="Select a release" subtitle="Inspect its match, video specs, and library destination." />
             ) : loadingDetail && !detail ? (
@@ -1016,7 +1037,7 @@ export function InboxView({
 
                     <div className="min-w-0 flex-1 flex flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="font-display text-[17px] font-bold text-ink leading-snug">
+                        <h2 className="font-display text-[17px] font-bold text-ink leading-snug wrap-anywhere">
                           {preview?.title || currentSummary.match?.title || currentSummary.title}
                           {(preview?.year || currentSummary.match?.year || currentSummary.year) ? (
                             <span className="ml-1.5 font-sans text-sm font-normal text-ink-3 tabular-nums">
@@ -1199,7 +1220,7 @@ export function InboxView({
                 </div>
 
                 {/* Scrollable inspector body — triage-first hierarchy */}
-                <div className="flex-1 overflow-y-auto px-6 py-4">
+                <div className="flex-1 px-6 py-4 min-[860px]:min-h-32 min-[860px]:overflow-y-auto max-[860px]:flex-none">
                   <div className="max-w-4xl flex flex-col gap-4">
                     {/* Ignored explanation */}
                     {isIgnored && (

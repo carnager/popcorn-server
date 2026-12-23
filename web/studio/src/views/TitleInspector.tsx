@@ -29,7 +29,7 @@ import {
 import { api, ApiError, studioArtworkUrl, q, tmdbPosterUrl } from "../lib/api";
 import { countMissing, cx, formatBytes, formatMissingSummary, resolutionTag } from "../lib/format";
 import type { Candidate, StudioNFO, StudioRescrapePreviewResult, StudioTitleDetail } from "../lib/types";
-import { AssetChip, Button } from "../components/ui";
+import { AssetChip, Button, Pill } from "../components/ui";
 import { useToast } from "../components/Toast";
 import { EpisodeDetails } from "./EpisodeDetails";
 import type { StudioEpisode } from "../lib/types";
@@ -1008,7 +1008,7 @@ export function TitleInspector({
             {detail.exportState === "conflict" ? "NFO conflict · Review changes" : detail.exportState === "paused" ? "NFO exports paused" : detail.exportError ? "NFO export will retry · Details" : "NFO export pending"}
           </button>
         )}
-        <div className="flex items-center gap-1 overflow-x-auto whitespace-nowrap border-t border-line px-3 pt-1">
+        <div role="group" aria-label="Title details" className="flex flex-wrap gap-1.5 border-t border-line px-3 py-2">
           {(
             [
               ["overview", "Overview"],
@@ -1017,19 +1017,9 @@ export function TitleInspector({
               ["files", t.kind === "tv" ? `Episodes (${t.episodeCount || 0})` : `Files (${files.length})`],
             ] as Array<[InspectorTab, string]>
           ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setTab(k)}
-              className={cx(
-                "px-2.5 py-2 text-xs font-medium border-b-2 transition-colors cursor-pointer",
-                tab === k
-                  ? "border-accent text-ink"
-                  : "border-transparent text-ink-3 hover:text-ink-2",
-              )}
-            >
+            <Pill key={k} active={tab === k} onClick={() => setTab(k)}>
               {label}
-            </button>
+            </Pill>
           ))}
         </div>
       </div>
