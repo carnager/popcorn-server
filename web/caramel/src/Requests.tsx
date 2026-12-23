@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Inbox, Send, X, RefreshCw } from "lucide-react";
-import { personalFetch } from "./catalog";
+import { catalog, personalFetch } from "./catalog";
 import { tr, german } from "./language";
 import { Back, Link } from "./shared";
 
@@ -218,7 +218,7 @@ export function RequestButton(target: Target) {
         }}
       >
         <div className="row">
-          <em>Popcorn</em>
+          <em>{catalog.popcornSession ? l("Request", "Anfrage") : "Popcorn"}</em>
           <button
             aria-label={tr("Close")}
             onClick={() => dialog.current?.close()}
@@ -338,7 +338,7 @@ export function Requests() {
   }, [version]);
   return (
     <>
-      <Back />
+      {!catalog.popcornSession && <Back />}
       <header className="row">
         <h1>{inbox}</h1>
         <button className="btn" onClick={() => refresh((v) => v + 1)}>

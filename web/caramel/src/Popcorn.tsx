@@ -6,6 +6,7 @@ import { tr, german } from "./language";
 import { Back, Link, navigate } from "./shared";
 
 const l = (en: string, de: string) => (german ? de : en);
+export const nowPlaying = l("Now playing", "Läuft gerade");
 type Playing = {
   title: string;
   kind: string;
@@ -208,7 +209,11 @@ export function Popcorn({ settings }: { settings: boolean }) {
     }
   }
   const items = data?.items?.length ? (
-    <div className="playback-dock">
+    <div
+      className={
+        settings && catalog.popcornSession ? "playback-list" : "playback-dock"
+      }
+    >
       {data.items.map((item, i) => (
         <Playback
           key={[
@@ -235,9 +240,40 @@ export function Popcorn({ settings }: { settings: boolean }) {
         )}
       </>
     );
+  if (catalog.popcornSession)
+    return (
+      <>
+        <Back />
+        <header className="row">
+          <h1>{nowPlaying}</h1>
+          <RequestLink />
+        </header>
+        <section className="settings popcorn-settings">
+          {!data ? (
+            <p>{tr("Loading…")}</p>
+          ) : data.expired ? (
+            <p>
+              {l(
+                "Session expired. Sign in again.",
+                "Sitzung abgelaufen. Bitte erneut anmelden.",
+              )}
+            </p>
+          ) : data.offline ? (
+            <p>{l("Playback unavailable.", "Wiedergabe nicht verfügbar.")}</p>
+          ) : (
+            items || (
+              <p>{l("Nothing playing right now.", "Derzeit läuft nichts.")}</p>
+            )
+          )}
+          <button className="btn" onClick={() => refresh((v) => v + 1)}>
+            {l("Refresh", "Aktualisieren")}
+          </button>
+        </section>
+      </>
+    );
   return (
     <>
-      {!catalog.popcornSession && <GlobalSearch />}
+      <GlobalSearch />
       <Back />
       <header className="row">
         <h1>Popcorn</h1>
@@ -245,15 +281,10 @@ export function Popcorn({ settings }: { settings: boolean }) {
       </header>
       <section className="settings popcorn-settings">
         <p>
-          {catalog.popcornSession
-            ? l(
-                "Now Playing and requests use your Popcorn account.",
-                "Aktuelle Wiedergabe und Anfragen nutzen dein Popcorn-Konto.",
-              )
-            : l(
-                "Connect your Popcorn account to check the cast while you watch. Your password is only used to sign in.",
-                "Verbinde dein Popcorn-Konto, um beim Schauen die Besetzung nachzuschlagen. Dein Passwort wird nur zur Anmeldung verwendet.",
-              )}
+          {l(
+            "Connect your Popcorn account to check the cast while you watch. Your password is only used to sign in.",
+            "Verbinde dein Popcorn-Konto, um beim Schauen die Besetzung nachzuschlagen. Dein Passwort wird nur zur Anmeldung verwendet.",
+          )}
         </p>
         {!signedIn ? (
           <p>
@@ -312,43 +343,31 @@ export function Popcorn({ settings }: { settings: boolean }) {
                     )}
                   </small>
                 )}
-                {catalog.popcornSession ? (
-                  <a href="/" className="btn">
-                    {l("Open Cinnamon", "Cinnamon öffnen")}
-                  </a>
-                ) : (
-                  <button
-                    className="btn"
-                    disabled={busy}
-                    onClick={() => edit()}
-                  >
-                    {l("Disconnect", "Trennen")}
-                  </button>
-                )}
+                <button className="btn" disabled={busy} onClick={() => edit()}>
+                  {l("Disconnect", "Trennen")}
+                </button>
               </>
             )}
-            {!catalog.popcornSession &&
-              (!data.name || data.expired) &&
-              data.server && (
-                <form className="account-form" onSubmit={edit}>
-                  <label>
-                    {l("Popcorn username", "Popcorn-Benutzername")}
-                    <input name="username" required autoComplete="username" />
-                  </label>
-                  <label>
-                    {tr("Password")}
-                    <input
-                      name="password"
-                      type="password"
-                      required
-                      autoComplete="current-password"
-                    />
-                  </label>
-                  <button className="btn primary" disabled={busy}>
-                    {tr("Sign in")}
-                  </button>
-                </form>
-              )}
+            {(!data.name || data.expired) && data.server && (
+              <form className="account-form" onSubmit={edit}>
+                <label>
+                  {l("Popcorn username", "Popcorn-Benutzername")}
+                  <input name="username" required autoComplete="username" />
+                </label>
+                <label>
+                  {tr("Password")}
+                  <input
+                    name="password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                  />
+                </label>
+                <button className="btn primary" disabled={busy}>
+                  {tr("Sign in")}
+                </button>
+              </form>
+            )}
             {(data.name || data.offline) && (
               <button
                 className="btn"

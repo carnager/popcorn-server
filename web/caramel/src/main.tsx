@@ -6,14 +6,14 @@ import "./style.css";
 const root = createRoot(document.getElementById("root")!);
 initialize()
   .then(async (keys) => {
+    if (catalog.popcornSession) {
+      const { mountNavigation } = await import("./navigation.js");
+      if (!catalog.loginRequired) mountNavigation(catalog.profile!.name);
+    }
     if (catalog.loginRequired) {
       const { Account } = await import("./Personal");
       root.render(<Account />);
       return;
-    }
-    if (catalog.popcornSession) {
-      const { mountNavigation } = await import("./navigation.js");
-      mountNavigation(catalog.profile!.name);
     }
     const { App } = await import("./App");
     root.render(<App initial={keys} />);

@@ -1,4 +1,4 @@
-// Keep the default in sync with topbar.css, which also styles the login page.
+// Keep the default in sync with theme.css, which also styles the login page.
 export const accents = [
   ["Cinnamon", "#f47b35"],
   ["Gold", "#f6bc48"],

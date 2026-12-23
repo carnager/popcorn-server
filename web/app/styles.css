@@ -1,10 +1,7 @@
+@import "./theme.css";
 @import "./topbar.css";
+@import "./search.css";
 @import "./cover-badges.css";
-/* Cinnamon web client.
-   One token set; every component is built from it. */
-
-@font-face { font-family: "Inter"; font-style: normal; font-weight: 400 900; font-display: swap; src: url("/fonts/inter-var-latin.woff2") format("woff2"); }
-@font-face { font-family: "Bricolage Grotesque"; font-style: normal; font-weight: 500 800; font-display: swap; src: url("/fonts/bricolage-var-latin.woff2") format("woff2"); }
 
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
@@ -22,7 +19,6 @@ button { font: inherit; color: inherit; }
 img { display: block; }
 ::selection { background: var(--accent-soft); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
-kbd { font: 600 11px/1 var(--font); padding: 3px 6px; border-radius: 5px; border: 1px solid var(--line-strong); color: var(--text-3); }
 .icon { flex: none; }
 .display { font-family: var(--font-display); font-weight: 750; letter-spacing: -0.02em; line-height: 1.02; margin: 0; }
 .count { color: var(--text-3); font-size: 0.85em; font-weight: 600; margin-left: 6px; }
@@ -732,12 +728,6 @@ button.credit { background: none; border: 0; padding: 0; text-align: left; curso
 
 /* ---------- Small screens ---------- */
 @media (max-width: 900px) {
-  :root { --card-w: 132px; --topbar: 58px; }
-  .search { width: 40px; padding: 0 11px; }
-  .search kbd { display: none; }
-  .search:focus-within, .search.has-value { width: min(60vw, 280px); }
-  .topbar { gap: 14px; }
-  .brand span { display: none; }
   .hero { min-height: 460px; height: 72vh; }
   .hero-dots { bottom: 24px; }
   .hero-content { padding-bottom: 56px; }
@@ -753,24 +743,9 @@ button.credit { background: none; border: 0; padding: 0; text-align: left; curso
   .grid { gap: 22px 12px; }
 }
 
-/* Phones: sections move to a bottom tab bar, within thumb reach. */
 @media (max-width: 700px) {
-  /* A backdrop-filter would make the top bar the containing block of the
-     fixed tab bar inside it, pinning the "bottom" bar to the top. */
-  .topbar, .topbar.is-overlay:not(.is-scrolled) { backdrop-filter: none; }
-  .topbar { background: rgba(6, 9, 13, 0.94); }
-  .sections {
-    position: fixed; z-index: 60; left: 0; right: 0; bottom: 0;
-    justify-content: space-around; gap: 0;
-    height: calc(58px + env(safe-area-inset-bottom)); padding: 0 6px env(safe-area-inset-bottom);
-    background: rgba(9, 12, 17, 0.94); backdrop-filter: blur(10px);
-    border-top: 1px solid var(--line);
-  }
-  .section-link { flex: 1; display: grid; place-items: center; border-radius: var(--radius-s); font-size: 12.5px; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; }
-  .section-link.is-active { background: none; color: var(--accent); }
   .page { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   .toasts { bottom: calc(74px + env(safe-area-inset-bottom)); }
-  .topbar-end { margin-left: auto; }
   .episode { position: relative; padding-right: 44px; }
   .episode-seen { position: absolute; right: 0; top: 6px; }
 }

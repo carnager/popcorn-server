@@ -1,0 +1,200 @@
+/* Only loaded with the Cinnamon shell. Standalone Caramel keeps its own theme. */
+:root {
+  --gold: var(--accent);
+  --muted: var(--text-2);
+  --nav-height: 0px;
+  scrollbar-gutter: stable;
+  scroll-padding-top: calc(var(--topbar) + 12px);
+  scroll-padding-bottom: var(--nav-height);
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--bg);
+}
+body {
+  font: 15px/1.5 var(--font);
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-soft); }
+:focus-visible { outline: 2px solid var(--accent); }
+#popcorn-nav { height: var(--topbar); }
+#popcorn-nav .search { cursor: text; }
+#popcorn-nav .search input { outline: none; }
+#popcorn-nav .search svg { flex: none; }
+#root main {
+  --gutter: inherit;
+  margin: 0;
+  padding: 28px var(--gutter) calc(48px + var(--nav-height));
+}
+#root main:has(> .detail-page:first-child > .title-view),
+#root main:has(> header + .hero) { padding-top: 0; }
+#root main:has(.playback-dock) { padding-bottom: calc(var(--player-space) + 32px); }
+#root .playback-dock {
+  left: 0;
+  bottom: var(--nav-height);
+  background: var(--bg-raised);
+  border-color: var(--line-strong);
+}
+.playback-list .playing { padding-inline: 12px; }
+.playing { background: linear-gradient(100deg, var(--accent-soft), transparent 55%); }
+.playback-icon { background: var(--accent-soft); }
+.catalogue-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 14px var(--gutter);
+  border-bottom: 1px solid var(--line);
+}
+.catalogue-tabs a, #root .filters button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 14px;
+  min-height: 36px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+  font: 600 13px/1.3 var(--font);
+  transition: background var(--fast), color var(--fast);
+}
+.catalogue-tabs a:last-child { margin-left: auto; }
+.catalogue-tabs .short-label { display: none; }
+.catalogue-tabs a:hover, #root .filters button:hover {
+  background: var(--glass);
+  color: var(--text);
+}
+.catalogue-tabs a[aria-current], #root .filters button[aria-pressed=true],
+#root .btn[aria-pressed=true], #root .mix-seeds button, .genre-taste button[aria-pressed=true]:first-of-type {
+  border-color: transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+#root h1, #root .hero h2 {
+  font-family: var(--font-display);
+  letter-spacing: -.02em;
+  font-weight: 750;
+  line-height: 1.05;
+}
+#root header h1, #root main > h1 { font-size: clamp(2rem, 4vw, 3rem); }
+#root header { margin-bottom: 18px; }
+#root .home-header { top: 0; margin: 0; }
+#root h2 { font: 700 19px/1.2 var(--font); letter-spacing: -.01em; }
+#root .btn, #root .rating {
+  background: var(--surface-2);
+  border-radius: 999px;
+  color: var(--text);
+  font-weight: 600;
+  gap: 8px;
+  transition: background var(--fast), transform var(--fast) var(--ease);
+}
+#root .btn:hover { background: var(--surface-hover); }
+#root .btn:active { transform: scale(.97); }
+#root .btn.primary { background: var(--accent); color: var(--accent-ink); }
+#root .btn.primary:hover { background: var(--accent-hover); }
+#root .rating select { background: transparent; }
+#root .rating option { background: var(--surface-2); }
+#root .field, #root select, #root .account-form input {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+#root .browse-options select, #root .status-filter select {
+  min-height: 40px;
+  font-size: 14px;
+  cursor: pointer;
+}
+#root select:hover { border-color: var(--accent); }
+#root :is(.preference-panel, .mix-editor, .signin section, dialog, .toast, .popcorn-settings, .trakt) {
+  background: var(--bg-raised);
+  border-color: var(--line-strong);
+  border-radius: var(--radius);
+}
+
+/* Artwork, spacing and type follow the library's home and title pages. */
+#root .hero {
+  display: flex;
+  align-items: end;
+  min-height: clamp(380px, 58vh, 680px);
+  background: var(--surface);
+}
+#root .hero::after {
+  background: linear-gradient(to top, var(--bg), #06090d99 30%, transparent 65%),
+    linear-gradient(to right, #06090dd9, #06090d59 44%, transparent 75%);
+}
+#root .hero .art { height: 100%; }
+#root .hero .copy {
+  padding: 56px var(--gutter) 40px;
+  width: min(760px, 100%);
+  container-type: normal;
+}
+#root .hero h2 { font-size: clamp(2.6rem, 5vw, 5.2rem); }
+#root .hero .desc { max-width: 60ch; font-size: 16px; color: var(--text-2); }
+#root .hero .btn { min-height: 48px; }
+#root .scene { background: var(--surface); }
+#root .scene::after {
+  background: linear-gradient(to top, var(--bg) 4%, #06090dd1 38%, #06090d59 70%, #06090d8c),
+    linear-gradient(to right, #06090de6, #06090d40 60%);
+}
+#root .art:not(:has(img)) { background: linear-gradient(135deg, var(--surface-2), var(--surface)); }
+#root .posters { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--card-w)), 1fr)); gap: 28px 18px; }
+#root .shelf {
+  grid-auto-columns: var(--card-w);
+  gap: 18px;
+  padding: 6px var(--gutter) 10px;
+  scroll-padding: 0 var(--gutter);
+  margin: -6px calc(-1 * var(--gutter)) 0;
+  overscroll-behavior-x: contain;
+}
+#root .card { scroll-margin: 0; }
+#root .card b {
+  margin: 10px 2px 2px;
+  font: 600 14px/1.5 var(--font);
+  letter-spacing: normal;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#root .card small { margin-inline: 2px; font-size: 12.5px; font-weight: 400; }
+#root .card small .gold { white-space: nowrap; }
+#root .card .art img { transition: transform var(--slow) var(--ease), filter var(--med); }
+#root .card:is(:hover, :focus-within) img { transform: scale(1.04); filter: brightness(1.08); }
+#root .card .library-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin: 3px 2px 0;
+  color: var(--seen);
+  font-size: 12px;
+}
+#root .library-label { margin: 0; color: inherit; }
+#root .library-link:hover { text-decoration: underline; }
+#root .more { color: var(--text-2); font-size: 13.5px; font-weight: 600; }
+#root .more:hover { color: var(--text); }
+@media (max-width: 900px) {
+  #root .posters, #root .shelf { column-gap: 12px; }
+  #root .posters { row-gap: 22px; }
+}
+@media (max-width: 700px) {
+  :root { --nav-height: calc(58px + env(safe-area-inset-bottom)); }
+  .catalogue-tabs { padding: 8px; gap: 2px; justify-content: space-between; }
+  .catalogue-tabs .long-label { display: none; }
+  .catalogue-tabs .short-label { display: inline; }
+  .catalogue-tabs a {
+    flex-direction: column;
+    gap: 4px;
+    min-width: 44px;
+    padding: 6px 2px;
+    font-size: clamp(10px, 2.8vw, 12px);
+    border-radius: var(--radius-s);
+    border-color: transparent;
+    text-align: center;
+  }
+  .catalogue-tabs a:last-child { margin-left: 0; }
+  #root .hero .copy { padding-block: 156px 24px; }
+  #root .hero h2 { font-size: clamp(2rem, 8vw, 3rem); }
+  #root .hero::after { background: linear-gradient(to top, var(--bg), #06090dc9 36%, transparent 85%); }
+  #root .hero .actions { gap: 6px; }
+  #root .hero .btn { padding-inline: 10px; min-height: 42px; }
+}

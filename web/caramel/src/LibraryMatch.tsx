@@ -1,11 +1,24 @@
 import { useEffect, useState } from "react";
+import { paths } from "../../app/lib/paths.js";
 import { Library } from "lucide-react";
 import { catalog } from "./catalog";
 import { tr } from "./language";
 
 type Kind = "movie" | "tv";
 export type IMDbScore = { imdbRating?: number; imdbVotes?: number };
-type Listener = (match: IMDbScore) => void;
+type LibraryMatch = IMDbScore & {
+  libraryId: string;
+  libraryItemId?: number;
+  libraryTitle?: string;
+};
+
+export function libraryPath(match?: LibraryMatch) {
+  if (!match?.libraryId) return;
+  if (match.libraryItemId) return paths.item({ libraryId: match.libraryId, id: match.libraryItemId });
+  if (match.libraryTitle) return paths.show(match.libraryId, match.libraryTitle);
+}
+
+type Listener = (match: LibraryMatch) => void;
 
 // Several shelves can mount together. Share one lookup per kind and keep
 // matches only for the lifetime of the cards, never across user sessions.
@@ -36,7 +49,7 @@ async function lookup(kind: Kind, batch: Map<number, Set<Listener>>) {
 export function useLibraryMatch(target: string) {
   const [kind, rawId] = target.split("/");
   const id = Number(rawId);
-  const [result, setResult] = useState<{ target: string; match: IMDbScore }>();
+  const [result, setResult] = useState<{ target: string; match: LibraryMatch }>();
   useEffect(() => {
     if (!catalog.popcornSession || (kind !== "movie" && kind !== "tv")) return;
     let batch = pending.get(kind);

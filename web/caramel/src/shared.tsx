@@ -79,6 +79,7 @@ function Link({
   className = "",
   tab,
   label,
+  current,
 }: {
   path: string;
   id?: string;
@@ -86,6 +87,7 @@ function Link({
   className?: string;
   tab?: string;
   label?: string;
+  current?: boolean;
 }) {
   return (
     <a
@@ -93,12 +95,13 @@ function Link({
       id={id}
       className={className}
       aria-label={label}
+      aria-current={current ? "page" : undefined}
       onClick={(e) => {
         if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0)
           return;
         e.preventDefault();
         e.currentTarget.focus({ preventScroll: true });
-        navigate(path, tab);
+        if (!current) navigate(path, tab);
       }}
     >
       {children}
@@ -114,7 +117,7 @@ function Back() {
       }
     >
       <ArrowLeft size={18} />
-      {history.state?.from ? tr("Back") : tr("Home")}
+      {history.state?.from ? tr("Back") : catalog.popcornSession ? "Caramel" : tr("Home")}
     </button>
   );
 }
@@ -203,7 +206,7 @@ function updateParam(key: string, value: string) {
   history.replaceState(
     { ...history.state, y: 0, focus: null },
     "",
-    location.pathname + "?" + params,
+    location.pathname + (params.size ? "?" + params : ""),
   );
 }
 export {

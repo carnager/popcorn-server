@@ -61,20 +61,20 @@ try {
   ).toBeVisible();
   await page.goto(origin + "/caramel/popcorn");
   await expect(
-    page.getByText("Now Playing and requests use your Popcorn account."),
+    page.getByRole("heading", { name: "Now playing" }),
   ).toBeVisible();
   await expect(page.locator("input[type=password]")).toHaveCount(0);
   await expect(page.getByRole("searchbox")).toHaveCount(1);
   await page.goto(origin + "/caramel/trakt");
   await expect(
-    page.getByRole("link", { name: "Manage Trakt in Popcorn" }),
+    page.getByRole("link", { name: "Trakt settings" }),
   ).toHaveAttribute("href", "/settings/trakt");
   await expect(page.getByRole("button", { name: "Connect Trakt" })).toHaveCount(
     0,
   );
   await page.goto(origin + "/");
   const oldDiscover = page.locator(".sections").getByRole("link", { name: "Discover", exact: true });
-  const link = page.getByRole("link", { name: "Caramel", exact: true });
+  const link = page.locator(".sections").getByRole("link", { name: "Caramel", exact: true });
   await expect(link).toBeVisible();
   await expect(oldDiscover).toHaveCount(0);
   await page.getByLabel("Search the library").fill("Berlin & Rome");
@@ -87,7 +87,7 @@ try {
   await page.route("**/api/caramel/library", (route) => {
     const { kind, ids } = route.request().postDataJSON();
     lookups.push({ kind, ids });
-    return route.fulfill({ json: kind === "movie" ? { 42: { libraryItemId: 7, imdbRating: 8.3 } } : { 77: { libraryTitle: "Series" } } });
+    return route.fulfill({ json: kind === "movie" ? { 42: { libraryId: "films", libraryItemId: 7, imdbRating: 8.3 } } : { 77: { libraryId: "tv", libraryTitle: "Series" } } });
   });
   await page.route("**/caramel/api/v1/tmdb/search?**", (route) =>
     route.fulfill({ json: { results: [
@@ -108,7 +108,8 @@ try {
   const search = bar.getByRole("searchbox");
   await expect(bar.locator('[aria-current="page"]')).toHaveText("Caramel");
   await expect(oldDiscover).toHaveCount(0);
-  await expect(page.locator("aside").getByRole("link", { name: "Discover" })).toHaveCount(1);
+  await expect(page.locator("aside")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Browse", exact: true })).toBeVisible();
   await expect(page.getByRole("searchbox")).toHaveCount(1);
   await expect(bar.getByRole("link", { name: "Movies" })).toHaveAttribute("href", "/library/0");
   await page.keyboard.press("/");
@@ -162,7 +163,8 @@ try {
     const main = await page.locator("main").boundingBox();
     expect(field.width).toBeGreaterThan(140);
     expect(field.x + field.width).toBeLessThan(width);
-    expect(nav.y + nav.height).toBeLessThanOrEqual(main.y);
+    if (width <= 700) expect(nav.y + nav.height).toBe(800);
+    else expect(nav.y + nav.height).toBeLessThanOrEqual(main.y);
     expect(nav.x + nav.width <= field.x || nav.y >= field.y + field.height).toBe(true);
   }
   for (const [path, title, rating] of [
@@ -176,6 +178,10 @@ try {
     const lookup = page.waitForResponse((response) => response.url().includes("/api/caramel/imdb/"));
     await page.goto(origin + "/caramel/" + path);
     expect((await lookup).status()).toBe(200);
+    const library = page.getByRole("link", { name: "Open in library" });
+    if (path === "movie/42") await expect(library).toHaveAttribute("href", "/library/films/item/7");
+    else if (path === "tv/77") await expect(library).toHaveAttribute("href", "/library/tv/show/Series");
+    else await expect(library).toHaveCount(0);
     const scores = page.locator(".score");
     await expect(scores.filter({ hasText: "TMDB" })).toContainText(/6.2\/10.*TMDB.*21 votes/);
     if (rating) await expect(scores.filter({ hasText: "IMDb" })).toContainText(rating);
