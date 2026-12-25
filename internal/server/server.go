@@ -52,6 +52,7 @@ type App struct {
 	ratingsSlots      chan struct{}
 	thumbLocks        [32]sync.Mutex
 	wantedRefresh     atomic.Bool
+	premiereWork      atomic.Bool
 	cfgMu             sync.RWMutex
 	baseCfg           config.Config
 	cfg               config.Config
