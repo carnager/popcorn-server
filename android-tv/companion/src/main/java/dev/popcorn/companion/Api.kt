@@ -246,6 +246,16 @@ class Api(private val session: Session) {
     // The guide uses the same Popcorn session as the library.
     private val caramel = dev.popcorn.api.Caramel(session.server, session.token)
 
+    private val catalogueLanguage by lazy {
+        val preferences = request("/caramel/api/v1/catalog").optJSONObject("preferences")
+        if (preferences?.optString("language") == "de-DE") "de-DE" else "en-US"
+    }
+
+    internal suspend fun caramelFacts(kind: String, id: Int): CaramelFacts = withContext(Dispatchers.IO) {
+        require(kind in setOf("movie", "tv") && id in 1..999999999)
+        parseCaramelFacts(request("/caramel/api/v1/tmdb/$kind/$id?language=$catalogueLanguage"))
+    }
+
     suspend fun caramelTitles(chip: DiscoverChip, kind: String, upcoming: String, refresh: Boolean, mix: List<Int>): TraktList = withContext(Dispatchers.IO) {
         val o = if (chip == DiscoverChip.Upcoming) {
             val path = if (upcoming == "recs") "upcoming-recommendations?" else "upcoming?days=21&"

@@ -183,12 +183,12 @@ export function Account({ compact = false }: { compact?: boolean }) {
     return (
       <div className="signin">
         <section>
-          <h1>Caramel</h1>
+          <h1>{catalog.popcornSession ? "Cinnamon" : "Caramel"}</h1>
           {catalog.popcornSession && (
             <p>
               {german
-                ? "Mit deinem Popcorn-Konto anmelden"
-                : "Sign in with your Popcorn account"}
+                ? "Zum Öffnen von Caramel anmelden"
+                : "Sign in to open Caramel"}
             </p>
           )}
           {credentials}

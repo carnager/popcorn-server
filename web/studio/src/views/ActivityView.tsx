@@ -13,7 +13,7 @@ import {
 import { api } from "../lib/api";
 import { cx, formatRelTime } from "../lib/format";
 import type { InboxState, JobView, ScanStatus, StorageJob, StudioLib, UpkeepState, UpkeepTask } from "../lib/types";
-import { Button, EmptyBox, ProgressBar } from "../components/ui";
+import { Button, EmptyBox, Pill, ProgressBar } from "../components/ui";
 import { useToast } from "../components/Toast";
 
 type ActivityCategory = "all" | "scan" | "import" | "upkeep";
@@ -246,7 +246,7 @@ export function ActivityView({
     <div className="flex h-full flex-col overflow-hidden">
       {/* Top workstation toolbar */}
       <div className="shrink-0 border-b border-line bg-panel px-4 py-2.5 flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
+        <div role="group" aria-label="Job type" className="flex flex-wrap gap-1.5">
           {(
             [
               ["all", `All (${counts.all})`],
@@ -255,17 +255,9 @@ export function ActivityView({
               ["upkeep", `Upkeep (${counts.upkeep})`],
             ] as const
           ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setCategory(id)}
-              className={cx(
-                "h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer tabular-nums",
-                category === id ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
-              )}
-            >
+            <Pill key={id} active={category === id} onClick={() => setCategory(id)}>
               {label}
-            </button>
+            </Pill>
           ))}
         </div>
 

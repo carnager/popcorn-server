@@ -412,8 +412,11 @@
   .studio-table button { min-height:0 }
 }
 @media (width < 860px) {
-  .studio-page div:has(> .studio-downloads) { flex-direction:column }
-  .studio-downloads { width:100%; height:35%; min-height:100px }
+  .studio-downloads { width:100%; border-right:none }
+  .studio-inbox[data-inspecting=false] .studio-release,
+  .studio-inbox[data-inspecting=true] .studio-downloads,
+  .studio-inbox[data-inspecting=true] > .shrink-0 { display:none }
+  .studio-release .studio-back { justify-content:flex-start; cursor:pointer }
 }
 @media (width >= 860px) {
   .studio-inspector[data-wide=true] { display:none }

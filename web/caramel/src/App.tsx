@@ -1,6 +1,6 @@
 import { appPath, routePath } from "./paths";
 import { createPortal } from "react-dom";
-import { Popcorn, GlobalSearch } from "./Popcorn";
+import { Popcorn } from "./Popcorn";
 import { tr, german, progress } from "./language";
 import { Cast, TitleView } from "./TitleView";
 import { Account, Personal } from "./Personal";
@@ -39,6 +39,10 @@ import {
   SkipForward,
   Star,
   CalendarDays,
+  Compass,
+  Inbox,
+  Settings,
+  Shuffle,
   Eye,
 } from "lucide-react";
 
@@ -567,23 +571,100 @@ function Screen() {
     </>
   );
 }
+function Sidebar() {
+  return (
+    <aside>
+      <div className="brand">
+        <Clapperboard />
+        Caramel
+      </div>
+      <nav>
+        {destinations.map(([d, Icon]) => (
+          <Link
+            key={d}
+            tab={d}
+            path={
+              d === "Home"
+                ? "/"
+                : d === "Search"
+                  ? searchPath()
+                  : d === "Discover" &&
+                      catalog.provider === "tmdb" &&
+                      routePath() !== "/discover"
+                    ? sessionStorage.getItem("lastDiscover") || "/discover"
+                    : "/" + d.toLowerCase()
+            }
+            className={currentTab() === d ? "active" : ""}
+          >
+            <Icon size={21} />
+            <span>{tr(d)}</span>
+            {d === "Search" && <kbd aria-hidden="true">/</kbd>}
+          </Link>
+        ))}
+      </nav>
+      {catalog.profile ? (
+        <Account />
+      ) : (
+        <div className="demo">
+          <b>D</b>
+          {tr("Demo profile")}
+        </div>
+      )}
+    </aside>
+  );
+}
+
+function CatalogueNavigation() {
+  const path = routePath();
+  const sections = [
+    ["/", german ? "Highlights" : "Featured", Compass],
+    ["/discover", german ? "Stöbern" : "Browse", Clapperboard],
+    ["/mix", german ? "Film-Mixer" : "Movie mixer", Shuffle, "Mixer"],
+    ["/requests", german ? "Meine Anfragen" : "My requests", Inbox, german ? "Anfragen" : "Requests"],
+    ["/settings", tr("Settings"), Settings],
+  ] as const;
+  if (!sections.some(([url]) => url === path)) return null;
+  return (
+    <nav className="catalogue-tabs" aria-label="Caramel">
+      {sections.map(([url, label, Icon, short]) => (
+        <Link
+          key={url}
+          path={url === "/discover" && path !== url ? sessionStorage.getItem("lastDiscover") || url : url}
+          current={path === url}
+          label={label}
+        >
+          <Icon size={16} aria-hidden="true" />
+          <span className={short ? "long-label" : undefined}>{label}</span>
+          {short && <span className="short-label">{short}</span>}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function catalogueQuery() {
+  return routePath() === "/search" ? query().get("q") || "" : "";
+}
+
 export function App({ initial }: { initial: string[] }) {
+  const [term, setTerm] = useState(catalogueQuery);
   const [page, show] = useState(0),
     [keys, set] = useState(initial),
     [busy, lock] = useState(false),
     [error, report] = useState(false);
   useLayoutEffect(() => {
     function pop() {
+      setTerm(catalogueQuery());
       show((n) => n + 1);
     }
     function shortcut(e: KeyboardEvent) {
       if (
         e.key === "/" &&
-        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof Element && e.target.matches("input, textarea, select, [contenteditable]")) &&
         !document.querySelector("dialog[open]")
       ) {
         e.preventDefault();
-        if (routePath() === "/search")
+        if (catalog.popcornSession || routePath() === "/search")
           document.getElementById("query")?.focus();
         else if (catalog.provider === "tmdb")
           document.getElementById("global-query")?.focus();
@@ -599,6 +680,9 @@ export function App({ initial }: { initial: string[] }) {
   }, []);
   useLayoutEffect(() => {
     const state = history.state;
+    if (catalog.popcornSession && routePath() === "/search" && !state?.focus) {
+      document.getElementById("query")?.focus({ preventScroll: true });
+    }
     document
       .querySelectorAll(".shelf")
       .forEach((el, i) => (el.scrollLeft = state?.rows?.[i] || 0));
@@ -627,52 +711,41 @@ export function App({ initial }: { initial: string[] }) {
   }
   return (
     <wishlist.Provider value={{ keys, busy, toggle }}>
-      {catalog.popcornSession && routePath() !== "/search" &&
-        createPortal(<GlobalSearch key={page} />, document.getElementById("popcorn-nav")!)}
-      <aside>
-        <div className="brand">
-          <Clapperboard />
-          Caramel
-        </div>
-        <nav>
-          {destinations.filter(([d]) => !catalog.popcornSession || (d !== "Saved" && d !== "History")).map(([d, Icon]) => (
-            <Link
-              key={d}
-              tab={d}
-              path={
-                d === "Home"
-                  ? "/"
-                  : d === "Search"
-                    ? searchPath()
-                    : d === "Discover" &&
-                        catalog.provider === "tmdb" &&
-                        routePath() !== "/discover"
-                      ? sessionStorage.getItem("lastDiscover") || "/discover"
-                      : "/" + d.toLowerCase()
+      {catalog.popcornSession && createPortal(
+        <label className={term ? "search has-value" : "search"}>
+          <Search size={18} />
+          <input
+            id="query"
+            type="search"
+            maxLength={100}
+            aria-label={tr("Search catalogue")}
+            placeholder={tr("Search catalogue")}
+            value={term}
+            onChange={(event) => {
+              const text = event.target.value;
+              setTerm(text);
+              if (routePath() === "/search") updateParam("q", text);
+              else if (text.trim()) navigate("/search?q=" + encodeURIComponent(text), "Search");
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                setTerm("");
+                if (routePath() === "/search") updateParam("q", "");
+                event.currentTarget.blur();
               }
-              className={currentTab() === d ? "active" : ""}
-            >
-              <Icon size={21} />
-              <span>{tr(d)}</span>
-              {d === "Search" && <kbd aria-hidden="true">/</kbd>}
-            </Link>
-          ))}
-        </nav>
-        {catalog.popcornSession ? null : catalog.profile ? (
-          <Account />
-        ) : (
-          <div className="demo">
-            <b>D</b>
-            {tr("Demo profile")}
-          </div>
-        )}
-      </aside>
+            }}
+          />
+          <kbd aria-hidden="true">/</kbd>
+        </label>,
+        document.getElementById("popcorn-nav")!,
+      )}
+      {catalog.popcornSession ? <CatalogueNavigation /> : <Sidebar />}
       <main tabIndex={-1}>
         {error && <p role="alert">{tr("Couldn’t update Saved. Try again.")}</p>}
         {catalog.provider === "tmdb" ? (
           <Personal>
             <Popcorn settings={routePath() === "/popcorn"} />
-            {routePath() !== "/popcorn" && <Live key={page} />}
+            {routePath() !== "/popcorn" && <Live key={page} searchTerm={term} />}
           </Personal>
         ) : (
           <Screen key={page} />

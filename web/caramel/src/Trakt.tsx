@@ -99,8 +99,8 @@ export function Trakt() {
         <p>
           {catalog.popcornSession
             ? label(
-                "Caramel uses the Trakt account linked to Popcorn. Import your history, ratings and watchlist here. Changes to Saved also update your Trakt watchlist.",
-                "Caramel nutzt das mit Popcorn verknüpfte Trakt-Konto. Importiere hier deinen Verlauf, deine Bewertungen und deine Merkliste. Änderungen an der Merkliste werden auch an Trakt gesendet.",
+                "Import your history, ratings and watchlist from your linked Trakt account. Watchlist changes also sync to Trakt.",
+                "Importiere Verlauf, Bewertungen und Merkliste aus deinem verknüpften Trakt-Konto. Änderungen an der Merkliste werden auch an Trakt gesendet.",
               )
             : label(
                 "Import your viewing history, ratings and watchlist. Once connected, saving or removing a title here also updates your Trakt watchlist.",
@@ -148,7 +148,7 @@ export function Trakt() {
         ) : !s.name ? (
           catalog.popcornSession ? (
             <a className="btn primary" href="/settings/trakt">
-              {label("Manage Trakt in Popcorn", "Trakt in Popcorn verwalten")}
+              {label("Trakt settings", "Trakt-Einstellungen")}
             </a>
           ) : (
             button("connect", label("Connect Trakt", "Trakt verbinden"), true)
@@ -265,7 +265,7 @@ export function Trakt() {
               button("discard", label("Discard import", "Import verwerfen"))}
             {catalog.popcornSession ? (
               <a className="btn" href="/settings/trakt">
-                {label("Manage Trakt in Popcorn", "Trakt in Popcorn verwalten")}
+                {label("Trakt settings", "Trakt-Einstellungen")}
               </a>
             ) : (
               <div className="actions">
@@ -288,7 +288,7 @@ export function Trakt() {
             <p role="alert">{error}</p>
             {catalog.popcornSession && (
               <a className="btn" href="/settings/trakt">
-                {label("Manage Trakt in Popcorn", "Trakt in Popcorn verwalten")}
+                {label("Trakt settings", "Trakt-Einstellungen")}
               </a>
             )}
             {button("status", tr("Retry"))}

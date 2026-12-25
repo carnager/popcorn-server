@@ -676,7 +676,7 @@ export function LibraryView({
       {/* Top toolbar */}
       <div className="shrink-0 border-b border-line bg-panel px-4 py-2.5 flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
+          <div role="group" aria-label="Media type" className="flex flex-wrap gap-1.5">
             {(
               [
                 ["all", `All (${allTitles.length.toLocaleString()})`],
@@ -684,17 +684,9 @@ export function LibraryView({
                 ["tv", `TV Shows (${counts.tv.toLocaleString()})`],
               ] as const
             ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setKindFilter(k)}
-                className={cx(
-                  "h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer tabular-nums",
-                  kindFilter === k ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
-                )}
-              >
+              <Pill key={k} active={kindFilter === k} onClick={() => setKindFilter(k)}>
                 {label}
-              </button>
+              </Pill>
             ))}
           </div>
 

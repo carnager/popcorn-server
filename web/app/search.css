@@ -1,0 +1,26 @@
+kbd { font: 600 11px/1 var(--font); padding: 3px 6px; border-radius: 5px; border: 1px solid var(--line-strong); color: var(--text-3); }
+.search {
+  display: flex; align-items: center; gap: 8px;
+  width: 260px; height: 40px; padding: 0 12px;
+  background: var(--glass); border: 1px solid var(--line); border-radius: 999px;
+  color: var(--text-3);
+  transition: width var(--med) var(--ease), background var(--fast), border-color var(--fast);
+}
+.search:focus-within { width: 340px; background: var(--surface); border-color: var(--line-strong); color: var(--text-2); }
+.search input { flex: 1; min-width: 1px; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 14px; }
+.search input::-webkit-search-cancel-button { display: none; }
+.search:focus-within kbd, .search.has-value kbd { display: none; }
+
+@media (max-width: 900px) {
+  .search { width: 40px; padding: 0 11px; }
+  .search kbd { display: none; }
+  .search:focus-within, .search.has-value { width: min(60vw, 280px); }
+}
+
+.search-scopes { display: flex; gap: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
+.search-scopes > * {
+  padding: 8px 0 10px; font-size: 14px; font-weight: 600; color: var(--text-2);
+  border-bottom: 2px solid transparent;
+}
+.search-scopes a:hover { color: var(--text); }
+.search-scopes [aria-current] { color: var(--text); border-color: var(--accent); }

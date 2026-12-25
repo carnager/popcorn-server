@@ -52,6 +52,9 @@ export function SearchView({ query, caramel }) {
   const count = data ? data.shows.length + data.movies.length : 0;
   return html`<main class="page list-page">
     <header class="page-head"><h1 class="display">${term ? html`“${term}”` : "Search"}</h1>${data && term.length >= 2 && html`<span class="count">${count} result${count === 1 ? "" : "s"}</span>`}</header>
+    ${caramel && html`<div class="search-scopes" role="navigation" aria-label="Search in">
+      <span aria-current="page">Library</span><a href=${requestURL}>Caramel</a>
+    </div>`}
     <div class="search-options">
       <${Chips} label="Scope" options=${SCOPES} isOn=${(v) => v === scope} onPick=${(v) => replaceQuery({ scope: v })} />
       <${Chips} label="Search in" options=${FIELDS} isOn=${(v) => fields.includes(v)} onPick=${toggleField} />

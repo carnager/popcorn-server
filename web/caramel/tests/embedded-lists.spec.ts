@@ -10,6 +10,7 @@ async function mockLibrary(page: Page, account = () => 1) {
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname;
+    if (path.startsWith("/fonts/")) return route.fulfill({ path: resolve("..", path.slice(1)) });
     if (path.startsWith("/app/") || path.startsWith("/caramel/assets/")) {
       return route.fulfill({ path: resolve("..", path.slice(1).replace(/^caramel\//, "caramel-dist/")) });
     }
@@ -28,6 +29,8 @@ async function mockLibrary(page: Page, account = () => 1) {
       "/api/v1/libraries": [{ id: "films", name: "Movies", type: "movie" }, { id: "series", name: "Shows", type: "tv" }],
       "/caramel/api/v1/catalog": { provider: "tmdb", popcornSession: true, profile: { id: "user-1", name: "Viewer" } },
       "/caramel/api/v1/history": { plays: [], ratings: {} },
+      "/caramel/api/v1/tmdb/search": { results: [{ id: 10, media_type: "movie", title: "Paper Sun" }] },
+      "/api/caramel/library": { 10: { libraryId: "films", libraryItemId: 3 } },
       "/api/watchlist": {
         items: [local], shows: [],
         ...(url.searchParams.has("catalogue") && {
@@ -45,11 +48,36 @@ async function mockLibrary(page: Page, account = () => 1) {
   return removed;
 }
 
+test("the account accent and search follow the viewer between Caramel and the library", async ({ page }) => {
+  await mockLibrary(page);
+  await page.addInitScript(() => localStorage.setItem("cinnamon.accent.1", "Mint"));
+  await page.goto("https://popcorn.test/caramel/settings");
+  await expect(page.locator(".brand-mark")).toHaveCSS("stroke", "rgb(84, 217, 168)");
+  await expect(page.locator(".catalogue-tabs [aria-current]")).toHaveCSS("color", "rgb(84, 217, 168)");
+  const search = page.getByRole("searchbox");
+  await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  await search.pressSequentially("Sun & Moon");
+  await expect(page.getByRole("link", { name: "In your library" })).toHaveAttribute("href", "/library/films/item/3");
+  const switchSearch = page.locator(".search-scopes a");
+  await expect(switchSearch).toHaveAttribute("href", "/search?q=Sun%20%26%20Moon");
+  await switchSearch.click();
+  await expect(search).toHaveValue("Sun & Moon");
+  await expect(switchSearch).toHaveAttribute("href", "/caramel/search?q=Sun%20%26%20Moon");
+  await switchSearch.click();
+  await expect(search).toHaveValue("Sun & Moon");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(page).toHaveURL("https://popcorn.test/caramel/search");
+});
+
 test("embedded Caramel shares library lists and links missing titles", async ({ page }) => {
   const removed = await mockLibrary(page);
   await page.goto("https://popcorn.test/caramel/settings");
-  await expect(page.locator("aside nav a")).toHaveCount(4);
-  await expect(page.locator("aside nav")).not.toContainText(/Saved|History/);
+  await expect(page.locator("aside")).toHaveCount(0);
+  const tabs = page.getByRole("navigation", { name: "Caramel" });
+  await expect(tabs.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
+  await expect(tabs).not.toContainText(/Saved|History/);
   await page.getByRole("link", { name: "Watchlist", exact: true }).click();
   await expect(page.getByText("Local movie")).toBeVisible();
   await expect(page.getByText("Paper Sun")).toBeVisible();

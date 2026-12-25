@@ -256,7 +256,7 @@ func (a *App) requireAcquisitionAuth(w http.ResponseWriter, r *http.Request) boo
 }
 
 // currentRequestIndex returns a map of "movie:<tmdbId>" / "tv:<tmdbId>" to the
-// latest non-declined MediaRequest so discovery/search endpoints can annotate hits.
+// current MediaRequest so discovery/search endpoints can annotate hits.
 func (a *App) currentRequestIndex(ctx context.Context) map[string]MediaRequest {
 	out := map[string]MediaRequest{}
 	if a.store == nil {
@@ -266,10 +266,13 @@ func (a *App) currentRequestIndex(ctx context.Context) map[string]MediaRequest {
 	if err != nil {
 		return out
 	}
-	// Reqs are ordered newest-first; keep the most relevant status per (kind, tmdbId).
+	// A finished episode must not hide another episode still in the queue.
+	active := func(status string) bool {
+		return status != reqStatusAvailable && status != reqStatusDeclined && status != reqStatusFailed
+	}
 	for _, req := range reqs {
 		key := fmt.Sprintf("%s:%d", req.Kind, req.TMDbID)
-		if _, exists := out[key]; !exists {
+		if previous, exists := out[key]; !exists || !active(previous.Status) && active(req.Status) {
 			out[key] = req
 		}
 	}
@@ -862,7 +865,7 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	episode := 0
+	season, episode := 0, 0
 	if body.Episode != nil {
 		episode = *body.Episode
 		if kind != "tv" || len(body.Seasons) != 1 || body.Seasons[0] <= 0 || episode < 0 {
@@ -873,15 +876,17 @@ func (a *App) requestsCreate(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "The acquisition service cannot honor this TV selection", http.StatusServiceUnavailable)
 			return
 		}
+		season = body.Seasons[0]
 	}
 
-	// Deduplicate against any existing active request for the same title.
+	// A premiere can have several active episodes. Prefer the exact target
+	// over returning a conflict for a different episode in the same batch.
 	var existingID int64
-	var existingStatus string
 	err := a.store.DB().QueryRowContext(r.Context(), `
-		SELECT id, status FROM media_requests
+		SELECT id FROM media_requests
 		WHERE kind = ? AND tmdb_id = ? AND status IN ('pending','upcoming','approved','searching','downloading','copying','importing')
-		ORDER BY id DESC LIMIT 1`, kind, body.TMDbID).Scan(&existingID, &existingStatus)
+		ORDER BY (episode = ? AND seasons_json = json_array(?)) DESC, id DESC LIMIT 1`,
+		kind, body.TMDbID, episode, season).Scan(&existingID)
 	if err == nil && existingID > 0 {
 		existing, gerr := a.getMediaRequest(r.Context(), existingID)
 		if gerr == nil {
@@ -1487,6 +1492,7 @@ func (a *App) acquisitionWanted(w http.ResponseWriter, r *http.Request) {
 		"monitoredShows": monitored,
 		"generatedAt":    time.Now().UTC().Format(time.RFC3339),
 	})
+	a.checkPremieres()
 }
 
 // acquisitionStatus lets the external service push live progress updates
@@ -1640,6 +1646,9 @@ func (a *App) requestEpisodes(ctx context.Context, id int, title string) map[[2]
 		if rows.Scan(&key[0], &key[1]) == nil {
 			out[key] = true
 		}
+	}
+	if rows.Err() != nil {
+		return nil
 	}
 	return out
 }

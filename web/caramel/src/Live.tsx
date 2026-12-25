@@ -1,8 +1,8 @@
-import { LibraryLabel, useLibraryMatch } from "./LibraryMatch";
-import { createPortal } from "react-dom";
+import { libraryPath, LibraryLabel, useLibraryMatch } from "./LibraryMatch";
+import { paths } from "../../app/lib/paths.js";
 import { appPath, routePath } from "./paths";
 import { RequestButton, RequestLink, Requests } from "./Requests";
-import { GlobalSearch } from "./Popcorn";
+import { GlobalSearch, nowPlaying } from "./Popcorn";
 import { ForYou, editTaste } from "./ForYou";
 import { Trakt } from "./Trakt";
 import { LanguageField, storeLanguage } from "./LanguageField";
@@ -29,6 +29,7 @@ import {
 } from "react";
 import {
   Play,
+  Library,
   Search,
   Shuffle,
   Plus,
@@ -36,6 +37,7 @@ import {
   Eye,
   Languages,
   SlidersHorizontal,
+  AudioLines,
   Popcorn,
   History,
   ArrowRight,
@@ -139,6 +141,7 @@ function date(value?: string) {
 }
 export function Preferences({ demo = false }: { demo?: boolean }) {
   const [failed, fail] = useState(false);
+  const playback = catalog.popcornSession ? nowPlaying : "Popcorn";
   return (
     <>
       <header className="row">
@@ -219,11 +222,11 @@ export function Preferences({ demo = false }: { demo?: boolean }) {
               </section>
             )}
             <section className="preference-panel">
-              <h2>{tr("Connections")}</h2>
-              <Link path="/popcorn" label="Popcorn">
-                <Popcorn />
+              <h2>{catalog.popcornSession ? (german ? "Aktivität" : "Activity") : tr("Connections")}</h2>
+              <Link path="/popcorn" label={playback}>
+                {catalog.popcornSession ? <AudioLines /> : <Popcorn />}
                 <span>
-                  <b>Popcorn</b>
+                  <b>{playback}</b>
                   <small>{tr("Live playback and title details")}</small>
                 </span>
                 <ChevronRight />
@@ -398,6 +401,7 @@ function Card({
   const key = keyOf(item);
   const match = useLibraryMatch(key);
   const imdb = match?.imdbRating;
+  const local = libraryPath(match);
   return (
     <article className="card">
       <Link path={"/" + keyOf(item)} id={prefix + keyOf(item)}>
@@ -437,7 +441,7 @@ function Card({
             </span>
           )}
         </small>
-        {match && <LibraryLabel />}
+        {match && !local && <LibraryLabel />}
         {(seen.has(key) || ratings[key]) && (
           <small className="gold">
             {[
@@ -453,6 +457,11 @@ function Card({
           </small>
         )}
       </Link>
+      {local && (
+        <a href={local} className="library-link" aria-label={`${tr("In your library")} · ${nameOf(item)}`}>
+          <LibraryLabel /><ChevronRight size={13} aria-hidden="true" />
+        </a>
+      )}
       <Save t={summary(item)} compact />
     </article>
   );
@@ -569,7 +578,7 @@ function MovieMixer() {
   }
   return (
     <>
-      <Back />
+      {!catalog.popcornSession && <Back />}
       <h1>{mixLabel}</h1>
       <p>{german ? "Wähle bis zu vier Filme. Gemeinsame Empfehlungen erscheinen zuerst." : "Choose up to four movies. Suggestions shared by several picks come first."}</p>
       <section className="mix-editor">
@@ -710,7 +719,7 @@ function Browse() {
   ].includes(list);
   return (
     <>
-      <MixLink />
+      {!catalog.popcornSession && <MixLink />}
       <Filters
         options={["Movies", "TV"]}
         value={kind === "movie" ? "Movies" : "TV"}
@@ -959,7 +968,7 @@ function Home() {
           );
         }}
       </Read>
-      <MixLink />
+      {!catalog.popcornSession && <MixLink />}
       <Recommendations />
       {!catalog.popcornSession && <Recent />}
       <div className="row mt-8">
@@ -1093,13 +1102,14 @@ function Shelf({
     </section>
   );
 }
-function SearchPage() {
+function SearchPage({ searchTerm }: { searchTerm: string }) {
   const { seen } = useActivity();
   const [status, setStatus] = useState(() => statusOf(query()));
-  const [term, type] = useState(query().get("q") || "");
+  const [localTerm, type] = useState(query().get("q") || "");
+  const term = catalog.popcornSession ? searchTerm : localTerm;
   const [filter, set] = useState(query().get("filter") || "All");
   const searchField = (
-    <label className={catalog.popcornSession ? "field global-search" : "field"}>
+    <label className="field">
       <Search />
       <input
         autoFocus={!history.state?.focus}
@@ -1122,9 +1132,12 @@ function SearchPage() {
   );
   return (
     <>
-      {catalog.popcornSession
-        ? createPortal(searchField, document.getElementById("popcorn-nav")!)
-        : searchField}
+      {catalog.popcornSession ? (
+        <div className="search-scopes" role="navigation" aria-label={german ? "Suchen in" : "Search in"}>
+          <a href={paths.search(term.trim())}>{german ? "Mediathek" : "Library"}</a>
+          <span aria-current="page">Caramel</span>
+        </div>
+      ) : searchField}
       <Filters
         options={["All", "Movies", "TV", "People"]}
         value={filter}
@@ -1546,6 +1559,7 @@ function Trailer({ item }: { item: Item }) {
 }
 
 function DetailPage({ path }: { path: string }) {
+  const local = libraryPath(useLibraryMatch(path));
   return (
     <>
       <Back />
@@ -1635,11 +1649,16 @@ function DetailPage({ path }: { path: string }) {
               backdrop={t.backdrop_path ? <Artwork item={t} wide /> : undefined}
               actions={
                 <>
+                  {local && (
+                    <a className="btn primary" href={local}>
+                      <Library size={18} /> {german ? "In Mediathek öffnen" : "Open in library"}
+                    </a>
+                  )}
                   <Save t={summary(t)} />
                   <Trailer key={keyOf(t)} item={t} />
                   {series ? (
                     <BulkWatch show={t} />
-                  ) : (
+                  ) : !local && (
                     <RequestButton
                       kind="movie"
                       tmdbId={t.id}
@@ -1764,11 +1783,11 @@ function Saved() {
     </>
   );
 }
-export function Live() {
+export function Live({ searchTerm }: { searchTerm: string }) {
   const path = routePath().slice(1) || "home";
   const screens: Record<string, ReactNode> = {
     home: <Home />,
-    search: <SearchPage />,
+    search: <SearchPage searchTerm={searchTerm} />,
     ...(catalog.popcornSession
       ? { journal: <Journal /> }
       : { saved: <Saved />, history: <Journal /> }),
@@ -1793,7 +1812,10 @@ export function Live() {
         <>
           <header className={path === "home" ? "home-header" : "row"}>
             <h1 className={path === "home" ? "sr-only" : undefined}>
-              {path === "journal" ? (german ? "Wiedergabekalender" : "Viewing calendar") : tr(path[0].toUpperCase() + path.slice(1))}
+              {path === "journal" ? (german ? "Wiedergabekalender" : "Viewing calendar")
+                : catalog.popcornSession && path === "search" && searchTerm.trim() ? `“${searchTerm.trim()}”`
+                : catalog.popcornSession && path === "discover" ? (german ? "Stöbern" : "Browse")
+                : tr(path[0].toUpperCase() + path.slice(1))}
             </h1>
             {!catalog.popcornSession && <Account compact />}
             {!catalog.popcornSession && path === "home" && <GlobalSearch />}

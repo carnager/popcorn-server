@@ -33,7 +33,7 @@ import type {
   BrowseResponse,
   User,
 } from "../lib/types";
-import { Button } from "../components/ui";
+import { Button, SectionLink } from "../components/ui";
 import { useToast } from "../components/Toast";
 
 export type SettingsSection =
@@ -181,22 +181,15 @@ export function SettingsView({
           onKeyDown={e => { if (e.key === "Enter" && matches.length === 1) chooseSection(matches[0].id); }}
           className="h-8 w-40 rounded-md border border-line bg-surface px-2 text-xs" />
         {!matches.length && <span role="status" className="text-xs text-ink-2">No matching section</span>}
-        <div className="inline-flex flex-wrap rounded-md border border-line bg-surface p-0.5">
+        <nav aria-label="Settings" className="flex flex-wrap gap-1.5 max-[1420px]:order-last max-[1420px]:w-full">
           {matches.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => chooseSection(s.id)}
-              className={cx(
-                "inline-flex items-center gap-1.5 h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer whitespace-nowrap",
-                section === s.id ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
-              )}
-            >
+            <SectionLink key={s.id} href={`/studio/settings?section=${s.id}`}
+              current={section === s.id} onSelect={() => chooseSection(s.id)}>
               {s.icon}
-              <span>{s.label}</span>
-            </button>
+              {s.label}
+            </SectionLink>
           ))}
-        </div>
+        </nav>
         <Button size="sm" variant="ghost" loading={loading} onClick={() => void loadAll()}>
           <RefreshCw className="h-3.5 w-3.5" />
           Refresh

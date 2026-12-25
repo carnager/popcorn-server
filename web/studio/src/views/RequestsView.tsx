@@ -30,10 +30,10 @@ import type {
   TraktLiveEntry,
   TraktLiveList,
 } from "../lib/types";
-import { Button, EmptyBox, Pill, ProgressBar } from "../components/ui";
+import { Button, EmptyBox, FilterInput, Pill, ProgressBar } from "../components/ui";
 import { useToast } from "../components/Toast";
 
-type RequestsSubTab = "queue" | "upcoming" | "monitored";
+export type RequestPage = "requests" | "upcoming" | "monitored";
 type StatusFilter = "all" | "pending" | "active" | "available" | "declined" | "failed";
 
 const ACTIVE_STATUSES = new Set<MediaRequestStatus>([
@@ -120,12 +120,14 @@ let cachedCalendar: ClientCalendarResponse | null = null;
 const cachedUpcomingByKind: Record<string, TraktLiveList> = {};
 
 export function RequestsView({
+  page,
   catalog,
   onNeedCatalog,
   onPendingCountChange,
   onRequestsChanged,
   onOpenAcquisitionSettings,
 }: {
+  page: RequestPage;
   catalog: StudioCatalog | null;
   onNeedCatalog?: () => void;
   onPendingCountChange?: (count: number) => void;
@@ -133,7 +135,6 @@ export function RequestsView({
   onOpenAcquisitionSettings: () => void;
 }) {
   const { toast } = useToast();
-  const [subTab, setSubTab] = useState<RequestsSubTab>("queue");
 
   // Queue state (hydrated from module cache for instant tab switches)
   const [requests, setRequests] = useState<MediaRequest[]>(() => cachedRequests || []);
@@ -142,12 +143,25 @@ export function RequestsView({
   const [queueSearch, setQueueSearch] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
 
-  // Quick request search drawer
-  const [addOpen, setAddOpen] = useState(false);
+  const addDialog = useRef<HTMLDialogElement>(null);
+  const addInput = useRef<HTMLInputElement>(null);
+  const [addError, setAddError] = useState("");
+  const openTitleSearch = () => {
+    setAddError("");
+    addDialog.current?.showModal();
+    addInput.current?.focus();
+  };
   const [addQuery, setAddQuery] = useState("");
   const [addKind, setAddKind] = useState<"all" | "movie" | "tv">("all");
-  const [addHits, setAddHits] = useState<RequestSearchHit[]>([]);
+  const [addHits, setAddHits] = useState<RequestSearchHit[] | null>(null);
   const [searchingAdd, setSearchingAdd] = useState(false);
+  const searchVersion = useRef(0);
+  useEffect(() => {
+    searchVersion.current++;
+    setAddHits(null);
+    setAddError("");
+    setSearchingAdd(false);
+  }, [addQuery, addKind]);
   const [requestingKey, setRequestingKey] = useState("");
 
   // Upcoming recommendations & calendar state
@@ -254,9 +268,9 @@ export function RequestsView({
     void loadMonitored();
   }, [loadRequests, loadMonitored]);
 
-  // Live auto-refresh on Queue sub-tab (every 4s while visible, non-overlapping)
+  // Live auto-refresh on the request queue (every 4s while visible, non-overlapping)
   useEffect(() => {
-    if (subTab !== "queue") return undefined;
+    if (page !== "requests") return undefined;
     let alive = true;
     let timer = 0;
     let inflight = false;
@@ -290,25 +304,25 @@ export function RequestsView({
       document.removeEventListener("visibilitychange", onVis);
       if (timer) window.clearTimeout(timer);
     };
-  }, [subTab, loadRequests]);
+  }, [page, loadRequests]);
 
   useEffect(() => {
-    if (subTab === "upcoming") {
+    if (page === "upcoming") {
       void loadCalendar(false);
     }
-  }, [subTab, loadCalendar]);
+  }, [page, loadCalendar]);
 
   useEffect(() => {
-    if (subTab === "upcoming") {
+    if (page === "upcoming") {
       void loadUpcomingRecs(false);
     }
-  }, [subTab, loadUpcomingRecs]);
+  }, [page, loadUpcomingRecs]);
 
   useEffect(() => {
-    if (subTab === "monitored" && !catalog) {
+    if (page === "monitored" && !catalog) {
       onNeedCatalog?.();
     }
-  }, [subTab, catalog, onNeedCatalog]);
+  }, [page, catalog, onNeedCatalog]);
 
   const counts = useMemo(() => {
     let pending = 0;
@@ -343,17 +357,19 @@ export function RequestsView({
 
   const searchTMDb = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!addQuery.trim()) return;
+    if (!addQuery.trim() || searchingAdd) return;
+    setAddError("");
+    const version = ++searchVersion.current;
     setSearchingAdd(true);
     try {
       const hits = await api<RequestSearchHit[]>(
         q("/api/requests/search", { q: addQuery.trim(), kind: addKind }),
       );
-      setAddHits(Array.isArray(hits) ? hits : []);
+      if (version === searchVersion.current) setAddHits(Array.isArray(hits) ? hits : []);
     } catch (err) {
-      toast(`Search failed: ${(err as Error).message}`, "error");
+      if (version === searchVersion.current) setAddError(`Search failed: ${(err as Error).message}`);
     } finally {
-      setSearchingAdd(false);
+      if (version === searchVersion.current) setSearchingAdd(false);
     }
   };
 
@@ -369,6 +385,7 @@ export function RequestsView({
   }) => {
     const key = `${payload.kind}:${payload.tmdbId}`;
     setRequestingKey(key);
+    setAddError("");
     try {
       const created = await api<MediaRequest>("/api/requests", {
         method: "POST",
@@ -381,11 +398,11 @@ export function RequestsView({
         "ok",
       );
       setAddHits((prev) =>
-        prev.map((h) =>
+        prev?.map((h) =>
           h.kind === payload.kind && h.tmdbId === payload.tmdbId
             ? { ...h, requestStatus: created.status, requestId: created.id }
             : h,
-        ),
+        ) ?? null,
       );
       setUpcomingRecs((prev) =>
         prev
@@ -403,7 +420,9 @@ export function RequestsView({
       await loadRequests();
       onRequestsChanged();
     } catch (err) {
-      toast(`Request failed: ${(err as Error).message}`, "error");
+      const message = `Request failed: ${(err as Error).message}`;
+      if (addDialog.current?.open) setAddError(message);
+      else toast(message, "error");
     } finally {
       setRequestingKey("");
     }
@@ -513,58 +532,36 @@ export function RequestsView({
   };
 
   const upcomingEntries = upcomingRecs?.entries || [];
-  const upcomingEpisodes = calendar?.episodes || [];
+  const upcomingEpisodes = upcomingKind === "movies" ? [] : calendar?.episodes || [];
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      {/* Top workstation toolbar */}
-      <div className="shrink-0 border-b border-line bg-panel px-4 py-2.5 flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
-          {(
-            [
-              ["queue", `Requests (${counts.all})`],
-              ["upcoming", "Upcoming & Discover"],
-              ["monitored", `Monitored Shows (${monitoredByTmdb.size})`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setSubTab(id)}
-              className={cx(
-                "h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer tabular-nums",
-                subTab === id ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button size="sm" variant="primary" onClick={() => {
-              setAddOpen(subTab !== "queue" || !addOpen);
-              setSubTab("queue");
-            }}>
-              <Plus className="h-3.5 w-3.5" />
-              Request title
-            </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={onOpenAcquisitionSettings}
-            title="Configure acquisition providers and automatic approvals"
-          >
+    <div className="flex h-full flex-col overflow-y-auto">
+      <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-line bg-panel px-3 py-2.5 sm:px-4">
+        {page === "upcoming" ? (
+          <div role="group" aria-label="Upcoming media" className="flex gap-1.5">
+            <Pill active={upcomingKind === "all"} onClick={() => setUpcomingKind("all")}>All</Pill>
+            <Pill active={upcomingKind === "movies"} onClick={() => setUpcomingKind("movies")}>Movies</Pill>
+            <Pill active={upcomingKind === "shows"} onClick={() => setUpcomingKind("shows")}>TV shows</Pill>
+          </div>
+        ) : page === "requests" ? (
+          <FilterInput label="Filter requests" value={queueSearch} onChange={setQueueSearch} />
+        ) : (
+          <FilterInput label="Filter TV shows" value={monitoredSearch} onChange={setMonitoredSearch} />
+        )}
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+          <Button variant="primary" aria-haspopup="dialog" onClick={openTitleSearch}>
+            <Plus className="h-3.5 w-3.5" />
+            Request title
+          </Button>
+          <Button onClick={onOpenAcquisitionSettings} title="Acquisition settings" aria-label="Acquisition settings">
             <Settings className="h-3.5 w-3.5" />
-            Acquisition settings
+            <span className="hidden sm:inline">Acquisition settings</span>
           </Button>
           <Button
-            size="sm"
-            variant="secondary"
-            loading={subTab === "queue" ? loadingReqs : subTab === "upcoming" ? upcomingLoading : false}
+            loading={page === "requests" ? loadingReqs : page === "upcoming" ? upcomingLoading : false}
             onClick={() => {
-              if (subTab === "queue") void loadRequests();
-              else if (subTab === "upcoming") void loadUpcoming(true);
+              if (page === "requests") void loadRequests();
+              else if (page === "upcoming") void loadUpcoming(true);
               else void loadMonitored();
             }}
           >
@@ -574,130 +571,119 @@ export function RequestsView({
         </div>
       </div>
 
-      {/* QUEUE SUB-TAB */}
-      {subTab === "queue" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          {/* Quick TMDb request search drawer */}
-          {addOpen && (
-            <div className="shrink-0 border-b border-line bg-rail px-4 py-3 flex flex-col gap-2.5">
-              <form onSubmit={searchTMDb} className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
-                  {(
-                    [
-                      ["all", "All"],
-                      ["movie", "Movies"],
-                      ["tv", "TV Shows"],
-                    ] as const
-                  ).map(([k, label]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      onClick={() => setAddKind(k)}
-                      className={cx(
-                        "h-6 rounded px-2 text-[12px] font-medium cursor-pointer",
-                        addKind === k ? "bg-surface-2 text-ink" : "text-ink-3 hover:text-ink-2",
-                      )}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <label className="relative flex items-center flex-1 min-w-[220px] max-w-md">
-                  <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
-                  <input
-                    type="search"
-                    value={addQuery}
-                    onChange={(e) => setAddQuery(e.target.value)}
-                    placeholder="Search TMDb to request a movie or TV show…"
-                    autoFocus
-                    className="h-7 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-3 outline-none focus:border-accent"
-                  />
-                </label>
-                <Button type="submit" size="sm" variant="primary" loading={searchingAdd}>
-                  Search
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setAddOpen(false)}>
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </form>
+      <dialog ref={addDialog} aria-labelledby="request-heading"
+        className="m-auto w-[min(94vw,800px)] max-h-[90dvh] rounded-xl border border-line-strong bg-panel text-ink shadow-xl backdrop:bg-black/60">
+        <div className="flex max-h-[88dvh] flex-col gap-3 overflow-y-auto p-4">
+          <header className="flex shrink-0 items-center justify-between gap-2">
+            <h2 id="request-heading" className="font-display text-base font-bold">Request a title</h2>
+            <Button aria-label="Close title search" onClick={() => addDialog.current?.close()}>
+              <X size={16} />
+            </Button>
+          </header>
+          <form onSubmit={searchTMDb} className="flex shrink-0 flex-wrap items-center gap-2">
+            <div role="group" aria-label="Search media" className="flex gap-1.5">
+              <Pill active={addKind === "all"} onClick={() => setAddKind("all")}>All</Pill>
+              <Pill active={addKind === "movie"} onClick={() => setAddKind("movie")}>Movies</Pill>
+              <Pill active={addKind === "tv"} onClick={() => setAddKind("tv")}>TV shows</Pill>
+            </div>
+            <label className="relative flex items-center flex-1 min-w-36">
+              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
+              <input
+                role="searchbox"
+                value={addQuery}
+                onChange={(e) => setAddQuery(e.target.value)}
+                aria-label="Search TMDb"
+                placeholder="Search TMDb…"
+                ref={addInput}
+                className="h-8 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-3 outline-none focus:border-accent"
+              />
+            </label>
+            <Button type="submit" size="sm" variant="primary" disabled={!addQuery.trim()} loading={searchingAdd}>
+              Search
+            </Button>
+          </form>
 
-              {addHits.length > 0 && (
-                <div className="max-h-64 overflow-y-auto rounded-md border border-line bg-surface divide-y divide-line">
-                  {addHits.map((hit) => {
-                    const key = `${hit.kind}:${hit.tmdbId}`;
-                    return (
-                      <div key={key} className="flex items-center gap-3 px-3 py-2 text-xs">
-                        <div className="h-11 w-7 shrink-0 overflow-hidden rounded bg-panel border border-line flex items-center justify-center">
-                          {hit.posterUrl ? (
-                            <img src={hit.posterUrl} alt="" className="h-full w-full object-cover" />
-                          ) : hit.kind === "tv" ? (
-                            <Tv className="h-3.5 w-3.5 text-ink-3" />
-                          ) : (
-                            <Film className="h-3.5 w-3.5 text-ink-3" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className="truncate font-semibold text-ink">{hit.title}</span>
-                            {hit.year ? (
-                              <span className="text-ink-3 tabular-nums shrink-0">({hit.year})</span>
-                            ) : null}
-                            <span className="rounded border border-line bg-panel px-1 py-0 text-[10.5px] uppercase text-ink-3 shrink-0">
-                              {hit.kind === "tv" ? "TV" : "Movie"}
-                            </span>
-                            {hit.rating ? (
-                              <span className="text-[11px] text-ink-3 tabular-nums shrink-0">
-                                ★ {hit.rating.toFixed(1)}
-                              </span>
-                            ) : null}
-                          </div>
-                          {hit.overview && (
-                            <div className="truncate text-[11.5px] text-ink-3 mt-0.5">{hit.overview}</div>
-                          )}
-                        </div>
-                        <div className="shrink-0 flex items-center gap-1.5">
-                          {hit.inLibrary && (
-                            <span className="inline-flex items-center gap-1 rounded border border-ok/35 bg-ok/12 px-2 py-0.5 text-[11px] font-medium text-ok">
-                              <CheckCircle2 className="h-3 w-3" />
-                              {hit.kind === "tv" && (hit.librarySeasons?.length || 0) > 0
-                                ? `In library (${hit.librarySeasons!.length}S)`
-                                : "In library"}
-                            </span>
-                          )}
-                          {hit.requestStatus ? (
-                            <span
-                              className={cx(
-                                "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium",
-                                statusBadgeStyle(hit.requestStatus),
-                              )}
-                            >
-                              {statusLabel(hit.requestStatus)}
-                            </span>
-                          ) : !hit.inLibrary ? (
-                            <CheckRequest kind={hit.kind} tmdbId={hit.tmdbId} sending={requestingKey === key}
-                              onClick={() =>
-                                void submitRequest({
-                                  kind: hit.kind,
-                                  tmdbId: hit.tmdbId,
-                                  title: hit.title,
-                                  year: hit.year,
-                                  posterUrl: hit.posterUrl,
-                                  overview: hit.overview,
-                                })
-                              }
-                             />
-                          ) : null}
-                        </div>
+          {addError && <p role="alert" className="mt-3 text-xs text-warn">{addError}</p>}
+          {addHits?.length === 0 && <p role="status" className="mt-3 text-xs text-ink-2">No matching titles found.</p>}
+          {addHits && addHits.length > 0 && (
+            <div className="min-h-24 overflow-y-auto rounded-md border border-line bg-surface divide-y divide-line">
+              {addHits.map((hit) => {
+                const key = `${hit.kind}:${hit.tmdbId}`;
+                return (
+                  <div key={key} className="flex flex-wrap items-center gap-3 px-3 py-2 text-xs">
+                    <div className="h-11 w-7 shrink-0 overflow-hidden rounded bg-panel border border-line flex items-center justify-center">
+                      {hit.posterUrl ? (
+                        <img src={hit.posterUrl} alt="" className="h-full w-full object-cover" />
+                      ) : hit.kind === "tv" ? (
+                        <Tv className="h-3.5 w-3.5 text-ink-3" />
+                      ) : (
+                        <Film className="h-3.5 w-3.5 text-ink-3" />
+                      )}
+                    </div>
+                    <div className="min-w-44 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="wrap-anywhere font-semibold text-ink">{hit.title}</span>
+                        {hit.year ? (
+                          <span className="text-ink-3 tabular-nums shrink-0">({hit.year})</span>
+                        ) : null}
+                        <span className="rounded border border-line bg-panel px-1 py-0 text-[10.5px] uppercase text-ink-3 shrink-0">
+                          {hit.kind === "tv" ? "TV" : "Movie"}
+                        </span>
+                        {hit.rating ? (
+                          <span className="text-[11px] text-ink-3 tabular-nums shrink-0">
+                            ★ {hit.rating.toFixed(1)}
+                          </span>
+                        ) : null}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+                      {hit.overview && (
+                        <div className="truncate text-[11.5px] text-ink-3 mt-0.5">{hit.overview}</div>
+                      )}
+                    </div>
+                    <div className="flex max-w-full flex-wrap items-center gap-1.5" aria-live="polite">
+                      {hit.inLibrary && (
+                        <span className="inline-flex items-center gap-1 rounded border border-ok/35 bg-ok/12 px-2 py-0.5 text-[11px] font-medium text-ok">
+                          <CheckCircle2 className="h-3 w-3" />
+                          {hit.kind === "tv" && (hit.librarySeasons?.length || 0) > 0
+                            ? `In library (${hit.librarySeasons!.length}S)`
+                            : "In library"}
+                        </span>
+                      )}
+                      {hit.requestStatus ? (
+                        <span
+                          className={cx(
+                            "inline-flex items-center rounded border px-2 py-0.5 text-[11px] font-medium",
+                            statusBadgeStyle(hit.requestStatus),
+                          )}
+                        >
+                          {statusLabel(hit.requestStatus)}
+                        </span>
+                      ) : !hit.inLibrary ? (
+                        <CheckRequest kind={hit.kind} tmdbId={hit.tmdbId} sending={requestingKey === key}
+                          onClick={() =>
+                            void submitRequest({
+                              kind: hit.kind,
+                              tmdbId: hit.tmdbId,
+                              title: hit.title,
+                              year: hit.year,
+                              posterUrl: hit.posterUrl,
+                              overview: hit.overview,
+                            })
+                          }
+                         />
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
+        </div>
+      </dialog>
 
+      {page === "requests" && (
+        <div className="flex min-h-48 flex-1 flex-col overflow-y-auto">
           {/* Filter pills bar */}
-          <div className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-line bg-rail px-4 py-2">
+          <div role="group" aria-label="Request status" className="shrink-0 flex flex-wrap items-center gap-1.5 border-b border-line bg-rail px-4 py-2">
             <Pill active={statusFilter === "all"} count={counts.all} onClick={() => setStatusFilter("all")}>
               All
             </Pill>
@@ -724,12 +710,12 @@ export function RequestsView({
             >
               Available
             </Pill>
-            {counts.declined > 0 && (
+            {(counts.declined > 0 || statusFilter === "declined") && (
               <Pill active={statusFilter === "declined"} count={counts.declined} onClick={() => setStatusFilter("declined")}>
                 Declined
               </Pill>
             )}
-            {counts.failed > 0 && (
+            {(counts.failed > 0 || statusFilter === "failed") && (
               <Pill
                 active={statusFilter === "failed"}
                 count={counts.failed}
@@ -739,22 +725,15 @@ export function RequestsView({
                 Failed
               </Pill>
             )}
-
-            <label className="relative ml-auto flex items-center w-60">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
-              <input
-                type="search"
-                value={queueSearch}
-                onChange={(e) => setQueueSearch(e.target.value)}
-                placeholder="Filter requests…"
-                className="h-7 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-3 outline-none focus:border-accent"
-              />
-            </label>
           </div>
 
           {/* Requests table */}
-          <div className="flex-1 overflow-y-auto">
-            {visibleRequests.length === 0 ? (
+          <div className="min-h-36 flex-1 overflow-y-auto">
+            {loadingReqs && requests.length === 0 ? (
+              <div role="status" className="flex items-center justify-center gap-2 py-12 text-xs text-ink-2">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading requests…
+              </div>
+            ) : visibleRequests.length === 0 ? (
               <EmptyBox
                 icon={<Download className="h-7 w-7" />}
                 title={requests.length === 0 ? "No media requests yet" : "No matching requests"}
@@ -765,11 +744,15 @@ export function RequestsView({
                 }
                 action={
                   requests.length === 0 ? (
-                    <Button size="sm" variant="primary" onClick={() => setAddOpen(true)}>
+                    <Button size="sm" variant="primary" aria-haspopup="dialog" onClick={openTitleSearch}>
                       <Plus className="h-3.5 w-3.5" />
                       Request a title
                     </Button>
-                  ) : undefined
+                  ) : (
+                    <Button onClick={() => { setQueueSearch(""); setStatusFilter("all"); }}>
+                      Show all requests
+                    </Button>
+                  )
                 }
               />
             ) : (
@@ -781,7 +764,7 @@ export function RequestsView({
                   return (
                     <div
                       key={req.id}
-                      className="flex items-center gap-3.5 px-4 py-2.5 hover:bg-surface/60 transition-colors text-xs"
+                      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-line px-4 py-3 text-xs hover:bg-surface/50"
                     >
                       <div className="h-12 w-8 shrink-0 overflow-hidden rounded border border-line bg-panel flex items-center justify-center">
                         {req.posterUrl ? (
@@ -793,9 +776,9 @@ export function RequestsView({
                         )}
                       </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2 min-w-0">
-                          <span className="truncate font-semibold text-ink text-[13px]">{req.title}</span>
+                      <div className="min-w-0 flex-1 basis-52">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="wrap-anywhere font-semibold text-ink text-[13px]">{req.title}</span>
                           {req.year ? (
                             <span className="text-ink-3 tabular-nums">({req.year})</span>
                           ) : null}
@@ -803,14 +786,16 @@ export function RequestsView({
                             {req.kind === "tv" ? "TV" : "Movie"}
                           </span>
                           {(req.seasons?.length || 0) > 0 && (
-                            <span className="text-[11.5px] text-ink-3 font-mono">
+                            <span className="text-[11.5px] text-ink-3 font-mono wrap-anywhere">
                               S{req.seasons!.join(", S")}{req.episode ? `E${req.episode}` : ""}
                             </span>
                           )}
-                          <span className="text-[11.5px] text-ink-3">
-                            · requested by <strong className="font-medium text-ink-2">{req.username || `User #${req.userId}`}</strong>
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-2 text-[12px] text-ink-2 wrap-anywhere">
+                          <span>
+                            Requested by <strong className="font-medium text-ink-2">{req.username || `User #${req.userId}`}</strong>
                           </span>
-                          <span className="text-[11.5px] text-ink-3 tabular-nums">
+                          <span className="text-ink-3 tabular-nums">
                             · {formatRelTime(req.updatedAt)}
                           </span>
                         </div>
@@ -824,20 +809,20 @@ export function RequestsView({
                             />
                           </div>
                         ) : req.statusMessage || req.note ? (
-                          <div className="mt-0.5 truncate text-[12px] text-ink-3">
+                          <div className="mt-1 text-[12px] text-ink-2 wrap-anywhere">
                             {req.statusMessage || req.note}
                           </div>
                         ) : null}
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="ml-auto flex flex-wrap items-center gap-2">
                         <span
                           className={cx(
                             "inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11.5px] font-medium",
                             statusBadgeStyle(req.status),
                           )}
                         >
-                          {ACTIVE_STATUSES.has(req.status) && req.status !== "approved" && (
+                          {["searching", "downloading", "copying", "importing"].includes(req.status) && (
                             <Loader2 className="h-3 w-3 animate-spin" />
                           )}
                           {statusLabel(req.status, req.statusMessage)}
@@ -845,7 +830,7 @@ export function RequestsView({
 
                         {(req.status === "pending" || req.status === "failed" || req.status === "declined") && (
                           <Button
-                            size="xs"
+                            size="sm"
                             variant="primary"
                             loading={isBusy}
                             onClick={() => void approveReq(req.id)}
@@ -856,8 +841,8 @@ export function RequestsView({
                         )}
                         {req.status === "pending" && (
                           <Button
-                            size="xs"
-                            variant="ghost"
+                            size="sm"
+                            variant="secondary"
                             loading={isBusy}
                             onClick={() => void declineReq(req.id)}
                           >
@@ -870,7 +855,8 @@ export function RequestsView({
                           disabled={isBusy}
                           onClick={() => void deleteReq(req.id)}
                           title="Delete request"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded text-ink-3 hover:bg-danger/12 hover:text-danger transition-colors cursor-pointer disabled:opacity-40"
+                          aria-label={`Delete request for ${req.title}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-strong text-ink-2 hover:bg-danger/12 hover:text-danger transition-colors cursor-pointer disabled:opacity-40"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -884,37 +870,12 @@ export function RequestsView({
         </div>
       )}
 
-      {/* UPCOMING & DISCOVER SUB-TAB */}
-      {subTab === "upcoming" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-line bg-rail px-4 py-2">
-            <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
-              {(
-                [
-                  ["all", "All"],
-                  ["movies", "Movies"],
-                  ["shows", "TV Shows"],
-                ] as const
-              ).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setUpcomingKind(k)}
-                  className={cx(
-                    "h-6 rounded px-2.5 text-[12px] font-medium cursor-pointer",
-                    upcomingKind === k ? "bg-surface-2 text-ink" : "text-ink-3 hover:text-ink-2",
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <span className="text-[12px] text-ink-3">
-              Personalized from your Trakt watchlist, upcoming digital releases, new premieres, and watch history.
-            </span>
-          </div>
-
+      {page === "upcoming" && (
+        <div className="flex min-h-48 flex-1 flex-col overflow-y-auto">
           <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-6">
+            <p className="text-xs text-ink-2">
+              Recommendations use your Trakt watchlist, watch history, digital releases and premieres.
+            </p>
             {/* Upcoming episodes in your library */}
             {upcomingEpisodes.length > 0 && (
               <section className="flex flex-col gap-2">
@@ -1073,9 +1034,8 @@ export function RequestsView({
         </div>
       )}
 
-      {/* MONITORED SHOWS SUB-TAB */}
-      {subTab === "monitored" && (
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      {page === "monitored" && (
+        <div className="flex min-h-48 flex-1 flex-col overflow-y-auto">
           <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-line bg-rail px-4 py-2">
             <Pill active={!monitoredOnly} onClick={() => setMonitoredOnly(false)}>
               All TV shows
@@ -1086,24 +1046,17 @@ export function RequestsView({
             <span className="text-[12px] text-ink-3 hidden lg:inline">
               The bridge shares enabled shows with your downloader. For Sonarr, enable monitored shows in Acquisition settings.
             </span>
-            <label className="relative ml-auto flex items-center w-60">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-ink-3" />
-              <input
-                type="search"
-                value={monitoredSearch}
-                onChange={(e) => setMonitoredSearch(e.target.value)}
-                placeholder="Filter TV shows…"
-                className="h-7 w-full rounded-md border border-line-strong bg-surface pl-8 pr-2.5 text-xs text-ink placeholder:text-ink-3 outline-none focus:border-accent"
-              />
-            </label>
           </div>
 
           <div className="flex-1 overflow-y-auto">
             {libraryShows.length === 0 ? (
               <EmptyBox
                 icon={<Radio className="h-7 w-7" />}
-                title="No TV shows to monitor"
+                title={monitoredSearch || monitoredOnly ? "No matching TV shows" : "No TV shows to monitor"}
                 subtitle="TV shows with a linked TMDb ID in your library appear here."
+                action={monitoredSearch || monitoredOnly ? (
+                  <Button onClick={() => { setMonitoredSearch(""); setMonitoredOnly(false); }}>Show all TV shows</Button>
+                ) : undefined}
               />
             ) : (
               <div className="divide-y divide-line">
@@ -1134,7 +1087,7 @@ export function RequestsView({
                       </div>
 
                       <Button
-                        size="xs"
+                        aria-pressed={on}
                         variant={on ? "primary" : "secondary"}
                         loading={togglingTmdb === tmdbId}
                         onClick={() =>

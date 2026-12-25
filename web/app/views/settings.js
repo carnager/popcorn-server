@@ -205,11 +205,14 @@ function AccountSection({ user }) {
       <//>
     <//>
     <${Group} title="Language" description="Synced across all your Cinnamon clients (web, phone, TV).">
-      <${Row} title="Remote synopsis language" description=${user?.caramel ? "Used for remote synopses in Cinnamon. Caramel has its own language settings." : "Used for Discover, Upcoming recommendations, and TMDb request search."}>
+      <${Row} title="Remote synopsis language" description=${user?.caramel ? "Used for remote synopses in your library." : "Used for Discover, Upcoming recommendations, and TMDb request search."}>
         <${SelectField} label="Remote synopsis language" class="is-bare" value=${metaLang} disabled=${savingLang}
           options=${METADATA_LANGUAGES}
           onChange=${(v) => void changeMetaLang(v)} />
       <//>
+      ${user?.caramel && html`<${Row} title="Caramel" description="Interface language, catalogue language, release region and time zone.">
+        <a class="btn btn-ghost" href="/caramel/settings">Caramel settings</a>
+      <//>`}
     <//>
     ${user?.isAdmin && html`<${Group} title="Server administration">
       <${Row} title="Cinnamon Studio" description="Manage libraries, API keys, transcoding, scanner, users, and Android builds.">

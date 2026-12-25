@@ -158,7 +158,7 @@ export function HealthView({
     <div className="flex h-full flex-col overflow-hidden">
       {/* Top workstation toolbar */}
       <div className="shrink-0 border-b border-line bg-panel px-4 py-2.5 flex flex-wrap items-center gap-2">
-        <div className="inline-flex rounded-md border border-line bg-surface p-0.5">
+        <div role="group" aria-label="Health checks" className="flex flex-wrap gap-1.5">
           {(
             [
               ["metadata", "Metadata health", undefined, <ShieldCheck key="i" className="h-3.5 w-3.5" />],
@@ -182,28 +182,9 @@ export function HealthView({
               ],
             ] as const
           ).map(([id, label, count, icon]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={cx(
-                "inline-flex items-center gap-1.5 h-6 rounded px-2.5 text-[12.5px] font-medium transition-colors cursor-pointer tabular-nums",
-                tab === id ? "bg-surface-2 text-ink shadow-sm" : "text-ink-3 hover:text-ink-2",
-              )}
-            >
-              {icon}
-              <span>{label}</span>
-              {count !== undefined && (
-                <span
-                  className={cx(
-                    "text-[11.5px]",
-                    count > 0 ? (tab === id ? "text-warn" : "text-warn/80") : "text-ink-3",
-                  )}
-                >
-                  {count.toLocaleString()}
-                </span>
-              )}
-            </button>
+            <Pill key={id} active={tab === id} count={count} tone="warn" onClick={() => setTab(id)}>
+              {icon} {label}
+            </Pill>
           ))}
         </div>
 

@@ -192,6 +192,16 @@ for the show returns 409. An incompatible bridge returns 503. Approval
 and wanted-list delivery preserve the selected episode. The fetcher waits
 for the selected coverage when no matching release is available.
 
+For an approved whole-show request with no season or episode selection,
+Popcorn checks for a multi-episode premiere after the first library import.
+This requires TMDb and a popcorn-fetch bridge that supports episode selection.
+The wanted poll starts the check in the background for premieres dated today
+or the previous six days in UTC. If episodes are missing, the original request
+identifies an imported episode and each missing season-one episode from the
+same premiere date gets its own request ID with the original approval.
+Use `requestId` for progress updates because several episodes can be active
+for one show.
+
 Administrators can read `GET /api/requests/monitored` and send
 `POST /api/requests/monitored` with `tmdbId`, `title` and `enabled` to
 control ongoing monitoring independently of the one-time request.

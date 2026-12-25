@@ -156,10 +156,17 @@ keep their paths, quality profiles and monitoring settings. The optional
 monitored shows setting adds missing series to Sonarr for future episodes
 without requesting a backfill. Turning it off leaves those series in Sonarr.
 
-Follow progress in **Inbox → Requests & discovery**. The server checks active
+Follow progress in **Inbox → Requests**. The server checks active
 queues every 30 seconds. Availability depends on a library scan. Enable
 `autoScan`, use popcorn-watch or run **Update Libraries**. For a failed
 submission, check the message and the provider before approving it again.
+
+When you request a whole new series with popcorn-fetch, Popcorn checks TMDb
+after the first episode reaches the library. If more episodes premiered on
+the same day, each missing episode gets its own entry in **Inbox → Requests**.
+The check covers premieres from the last seven days, including requests
+already marked available. It leaves individual episode and season pack
+selections unchanged. Use **Monitor new episodes** for later air dates.
 
 In Cinnamon, open **Caramel** to search for a title and check availability before requesting it. Servers without Caramel keep **Discover**.
 With popcorn-fetch connected at its standard webhook URL, the check shows

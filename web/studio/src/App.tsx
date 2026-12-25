@@ -3,13 +3,20 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowLeft,
+  CalendarDays,
   Check,
-  Menu,
+  Download,
+  FileText,
   FolderEdit,
   Inbox,
   Library,
+  ListChecks,
+  ListTodo,
   Loader2,
+  Menu,
+  MonitorPlay,
   Palette,
+  Radio,
   Settings,
   ShieldAlert,
   Sparkles,
@@ -29,10 +36,10 @@ import type {
   User,
 } from "./lib/types";
 import { ToastProvider, useToast } from "./components/Toast";
-import { Button } from "./components/ui";
+import { Button, SectionLink } from "./components/ui";
 import { LibraryView } from "./views/LibraryView";
 import { InboxView } from "./views/InboxView";
-import { RequestsView } from "./views/RequestsView";
+import { RequestsView, type RequestPage } from "./views/RequestsView";
 import { HealthView, type HygieneApplyOptions } from "./views/HealthView";
 import { RenamerView } from "./views/RenamerView";
 import { ExportQueue } from "./views/ExportQueue";
@@ -41,14 +48,18 @@ import { ActivityView } from "./views/ActivityView";
 import { SettingsView, type SettingsSection } from "./views/SettingsView";
 import { SetupWizard, type SetupStatus } from "./views/SetupWizard";
 
-type StudioTab = "library" | "inbox" | "requests" | "health" | "renamer" | "activity" | "playback" | "exports" | "settings";
+type StudioTab = "library" | "inbox" | RequestPage | "health" | "renamer" | "activity" | "playback" | "exports" | "settings";
+
+function isRequestPage(tab: string): tab is RequestPage {
+  return tab === "requests" || tab === "upcoming" || tab === "monitored";
+}
 
 function initialTab(): StudioTab {
   const path = window.location.pathname.replace(/^\/studio\/?/, "").split("/")[0];
   const sp = new URLSearchParams(window.location.search).get("view") || path;
   if (
     sp === "inbox" ||
-    sp === "requests" ||
+    isRequestPage(sp) ||
     sp === "health" ||
     sp === "upkeep" ||
     sp === "renamer" ||
@@ -293,7 +304,7 @@ function StudioShell() {
   }, []);
 
   useEffect(() => {
-    const label = tab.charAt(0).toUpperCase() + tab.slice(1);
+    const label = tab === "monitored" ? "Monitored shows" : tab === "inbox" ? "Downloads" : tab.charAt(0).toUpperCase() + tab.slice(1);
     document.title = `Cinnamon Studio · ${label}`;
   }, [tab]);
 
@@ -423,7 +434,7 @@ function StudioShell() {
     void loadInbox();
     void loadUpkeep();
     void loadScans();
-    if (tabRef.current !== "requests") {
+    if (!isRequestPage(tabRef.current)) {
       void loadPendingRequests();
     }
   }, [user?.isAdmin, showSetup, loadCatalog, loadInbox, loadUpkeep, loadScans, loadPendingRequests]);
@@ -751,17 +762,37 @@ function StudioShell() {
     { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
   ];
 
-  const group = tab === "requests" ? "inbox" : tab === "renamer" ? "health" : tab === "exports" || tab === "playback" ? "activity" : tab;
-  const pages: [StudioTab, string][] = group === "inbox"
-    ? [["inbox", "Downloads"], ["requests", pendingRequests ? `Requests & discovery (${pendingRequests})` : "Requests & discovery"]]
-    : group === "health" ? [["health", "Library health"], ["renamer", "Rename files"]]
-    : group === "activity" ? [["activity", "Jobs"], ["playback", "Playback"], ["exports", "NFO synchronization"]] : [];
+  const group = isRequestPage(tab) ? "inbox"
+    : tab === "renamer" ? "health"
+    : tab === "exports" || tab === "playback" ? "activity"
+    : tab;
+  const groupLabel = navItems.find(item => item.id === group)?.label;
+  const pages: Array<{
+    id: StudioTab;
+    label: string;
+    icon: typeof Inbox;
+    count?: number;
+    countLabel?: string;
+  }> =
+    group === "inbox" ? [
+      { id: "inbox", label: "Downloads", icon: Download, count: inboxBadge, countLabel: "ready or needing review" },
+      { id: "requests", label: "Requests", icon: ListChecks, count: pendingRequests, countLabel: "pending approval" },
+      { id: "upcoming", label: "Upcoming", icon: CalendarDays },
+      { id: "monitored", label: "Monitored shows", icon: Radio },
+    ] : group === "health" ? [
+      { id: "health", label: "Library health", icon: ShieldAlert },
+      { id: "renamer", label: "Rename files", icon: FolderEdit },
+    ] : group === "activity" ? [
+      { id: "activity", label: "Jobs", icon: ListTodo },
+      { id: "playback", label: "Playback", icon: MonitorPlay },
+      { id: "exports", label: "NFO synchronization", icon: FileText },
+    ] : [];
 
   return (
     <div className="studio-shell flex h-full w-full overflow-hidden bg-canvas">
       <div className="studio-mobile-bar">
         <button type="button" className="flex items-center gap-2" onClick={() => setMenuOpen(true)} aria-expanded={menuOpen}>
-          <Menu size={18} /> {navItems.find(item => item.id === group)?.label}
+          <Menu size={18} /> {groupLabel}
         </button>
         <span className="font-semibold text-ink-2">Cinnamon Studio</span>
       </div>
@@ -841,13 +872,22 @@ function StudioShell() {
           </button>
         )}
         {pages.length > 0 && (
-          <div className="flex shrink-0 gap-4 border-b border-line bg-rail px-4">
-            {pages.map(([id, label]) => (
-              <button key={id} type="button" aria-current={tab === id ? "page" : undefined}
-                className={cx("cursor-pointer border-b-2 py-3 text-xs font-semibold", tab === id ? "border-accent text-ink" : "border-transparent text-ink-2")}
-                onClick={() => switchTab(id)}>{label}</button>
+          <nav aria-label={groupLabel} className={cx(
+            "shrink-0 gap-2 border-b border-line bg-rail px-3 py-2.5 sm:flex sm:flex-wrap sm:px-4",
+            group === "inbox" ? "grid grid-cols-2" : "flex flex-wrap",
+          )}>
+            {pages.map(({ id, label, icon: Icon, count, countLabel }) => (
+              <SectionLink key={id} href={`/studio/${id}`} current={tab === id} onSelect={() => switchTab(id)}>
+                <Icon size={16} />
+                {label}
+                {!!count && (
+                  <span className="rounded-full bg-accent/15 px-1.5 text-[11.5px] tabular-nums text-ink" title={countLabel}>
+                    {count.toLocaleString()}<span className="sr-only"> {countLabel}</span>
+                  </span>
+                )}
+              </SectionLink>
             ))}
-          </div>
+          </nav>
         )}
         <BackgroundProgress storage={storageJob} upkeep={upkeep} scans={runningScans} libraries={catalog?.libraries}
           inbox={inbox} disconnected={hygieneBusy ? storageOffline : pulseOffline}
@@ -884,8 +924,9 @@ function StudioShell() {
           </div>
         )}
         {tab === "inbox" && <InboxView inbox={inbox} onReload={loadInbox} />}
-        {tab === "requests" && (
+        {isRequestPage(tab) && (
           <RequestsView
+            page={tab}
             catalog={catalog}
             onNeedCatalog={ensureCatalog}
             onPendingCountChange={setPendingRequests}
