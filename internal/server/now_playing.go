@@ -20,6 +20,7 @@ type liveReport struct {
 	activePlayback
 	library, show string
 	at, started   time.Time
+	scrobbled     string // the state last sent to Trakt
 }
 
 // Keep one session per user and item. Return a snapshot so SQLite writes
@@ -49,7 +50,7 @@ func (a *App) reportLive(user int64, item media.Item, state string, position, du
 	}
 	report := liveReport{
 		activePlayback: activePlayback{ItemID: item.ID, State: state, PositionMS: max(0, position), DurationMS: max(0, duration)},
-		at:             now, started: started, library: item.LibraryID, show: item.ShowTitle,
+		at:             now, started: started, library: item.LibraryID, show: item.ShowTitle, scrobbled: prev.scrobbled,
 	}
 	if state == "stopped" {
 		delete(a.live, key)
@@ -60,6 +61,27 @@ func (a *App) reportLive(user int64, item media.Item, state string, position, du
 		a.live[key] = report
 	}
 	return report, true
+}
+
+// scrobbleState returns the state to send to Trakt for a progress report.
+// Heartbeats without a state repeat the current one, which only matters when
+// the report that named it came too early to count.
+func (a *App) scrobbleState(user, item int64, state string) (string, bool) {
+	a.playbackMu.Lock()
+	defer a.playbackMu.Unlock()
+	key := liveKey{user, item}
+	live, ok := a.live[key]
+	if state == "" {
+		if !ok || live.State == live.scrobbled {
+			return "", false
+		}
+		state = live.State
+	}
+	if ok {
+		live.scrobbled = state
+		a.live[key] = live
+	}
+	return state, true
 }
 
 func (a *App) expireLive() {

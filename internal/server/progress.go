@@ -187,7 +187,7 @@ func (a *App) progressSave(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, progress)
 		return
 	}
-	if state != "" || progress.Completed {
+	if state, changed := a.scrobbleState(user.ID, item.ID, state); changed || progress.Completed {
 		go a.scrobblePlayback(user.ID, item, progress, state)
 	}
 	writeJSON(w, http.StatusOK, progress)
