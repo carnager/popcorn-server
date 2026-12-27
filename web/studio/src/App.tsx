@@ -606,6 +606,20 @@ function StudioShell() {
     [loadCatalog, loadScans],
   );
 
+  // Say how each import ended, on whichever page you are
+  const lastImport = useRef(0);
+  const activeImports = useRef(new Set<number>());
+  useEffect(() => {
+    const jobs = inbox?.jobs || [];
+    for (const j of jobs) {
+      if (!activeImports.current.has(j.id)) continue;
+      if (j.status === "done") toast(`${j.title} is in your library`, "ok");
+      else if (j.status === "failed") toast(`Could not import ${j.title}: ${j.error || "unknown error"}`, "error");
+    }
+    activeImports.current = new Set(jobs.filter((j) => j.status === "queued" || j.status === "running").map((j) => j.id));
+    if (activeImports.current.size > 0) lastImport.current = Date.now();
+  }, [inbox, toast]);
+
   // Refresh catalog whenever a library scan finishes
   const prevScanBusy = useRef(false);
   useEffect(() => {
@@ -615,7 +629,7 @@ function StudioShell() {
       const failed = scans.filter((s) => s.status === "failed");
       if (failed.length > 0) {
         toast(`Library scan failed: ${failed[0].message || failed[0].libraryId}`, "error");
-      } else {
+      } else if (Date.now() - lastImport.current > 10_000) { // an import announces its own result
         const imported = scans.reduce((acc, s) => acc + (s.itemsImported || 0), 0);
         toast(
           imported > 0
@@ -889,9 +903,10 @@ function StudioShell() {
             ))}
           </nav>
         )}
-        <BackgroundProgress storage={storageJob} upkeep={upkeep} scans={runningScans} libraries={catalog?.libraries}
+        {/* The inbox shows its own progress, and a banner here would push it down. */}
+        {tab !== "inbox" && <BackgroundProgress storage={storageJob} upkeep={upkeep} scans={runningScans} libraries={catalog?.libraries}
           inbox={inbox} disconnected={hygieneBusy ? storageOffline : pulseOffline}
-          onJobs={tab === "activity" ? undefined : () => switchTab("activity")} />
+          onJobs={tab === "activity" ? undefined : () => switchTab("activity")} />}
         <div className="studio-page min-h-0 flex-1">
         {(tab === "library" || catalog) && (
           <div className="h-full" hidden={tab !== "library"} inert={tab !== "library"}>
@@ -923,7 +938,7 @@ function StudioShell() {
           />
           </div>
         )}
-        {tab === "inbox" && <InboxView inbox={inbox} onReload={loadInbox} />}
+        {tab === "inbox" && <InboxView inbox={inbox} disconnected={pulseOffline} onReload={loadInbox} />}
         {isRequestPage(tab) && (
           <RequestsView
             page={tab}
