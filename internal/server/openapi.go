@@ -73,7 +73,7 @@ func apiSpec(ops []v1Operation) []byte {
 		case "/items", "/tv/shows":
 			query = []string{"libraryId", "q", "genre", "decades", "sort", "seen", "minRating", "limit", "offset"}
 			if op.path == "/tv/shows" {
-				query = append(query, "fields")
+				query = append(query, "fields", "showTitle")
 			}
 		case "/items/{id}/image/{kind}":
 			query = []string{"w"}
@@ -99,7 +99,7 @@ func apiSpec(ops []v1Operation) []byte {
 				schema["description"] = "Larger page sizes are clamped."
 				schema["maximum"] = map[string]int{"/items": 2000, "/tv/shows": 1000, "/search": 500}[op.path]
 			}
-			required := op.path == "/requests/ratings" || name == "id" || name == "revision" || name == "showTitle" || name == "libraryId" && (op.path == "/tv/seasons" || op.path == "/tv/episodes")
+			required := op.path == "/requests/ratings" || name == "id" || name == "revision" || (name == "showTitle" || name == "libraryId") && (op.path == "/tv/seasons" || op.path == "/tv/episodes")
 			params = append(params, obj{"name": name, "in": "query", "required": required, "schema": schema})
 		}
 		if len(params) > 0 {

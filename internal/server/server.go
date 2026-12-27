@@ -692,6 +692,7 @@ func (a *App) tvShows(w http.ResponseWriter, r *http.Request) {
 			LibraryID:    libraryID,
 			LibraryScope: libraryScope(user),
 			Query:        r.URL.Query().Get("q"),
+			ShowTitle:    r.URL.Query().Get("showTitle"),
 			Genre:        r.URL.Query().Get("genre"),
 			Decades:      r.URL.Query().Get("decades"),
 			Sort:         r.URL.Query().Get("sort"),

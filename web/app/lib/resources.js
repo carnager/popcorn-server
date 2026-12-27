@@ -32,11 +32,11 @@ export const R = {
     maxAge: 120_000,
   }),
 
-  // A show is addressed by library + title; the shows endpoint filters by q.
+  // A show is addressed by library + title; q would be a fuzzy search.
   show: (libraryId, title) => ({
     key: `show:${libraryId}:${title}`,
     fetch: async () => {
-      const rows = await api(q("/api/v1/tv/shows", { libraryId, q: title, limit: 20 }));
+      const rows = await api(q("/api/v1/tv/shows", { libraryId, showTitle: title, limit: 1 }));
       return (rows || []).find((s) => s.title === title) || null;
     },
     maxAge: 120_000,

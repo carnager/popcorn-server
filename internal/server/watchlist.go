@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -119,18 +121,16 @@ func (a *App) lookupShowFromQuery(w http.ResponseWriter, r *http.Request) (media
 		http.Error(w, "libraryId and showTitle are required", http.StatusBadRequest)
 		return media.ShowSummary{}, false
 	}
-	shows, err := a.store.ListShows(r.Context(), libraryID, showTitle, "", "", 0, 20, 0)
+	show, err := a.store.ShowByTitle(r.Context(), libraryID, showTitle)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.NotFound(w, r)
+		return media.ShowSummary{}, false
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return media.ShowSummary{}, false
 	}
-	for _, show := range shows {
-		if show.LibraryID == libraryID && show.Title == showTitle {
-			return show, true
-		}
-	}
-	http.NotFound(w, r)
-	return media.ShowSummary{}, false
+	return show, true
 }
 
 type savedTitle struct {

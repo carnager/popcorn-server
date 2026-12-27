@@ -1,8 +1,10 @@
 package media
 
 import (
-	"fmt"
 	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -538,6 +540,40 @@ func TestUpsertEpisodeIdentityClaimsRenamedFile(t *testing.T) {
 	}
 	if progress.PositionMS != 60_000 {
 		t.Fatalf("progress lost after rename: %#v", progress)
+	}
+}
+
+// A short title such as "Lost" also occurs in other shows' descriptions
+// ("gelöst"), and those may sort first. The lookup must not depend on rank.
+func TestShortShowTitleAmongFuzzyMatches(t *testing.T) {
+	store, ctx := newTestStore(t)
+	add := func(show, overview string) {
+		upsertTestItem(t, ctx, store, Item{
+			LibraryID: "tv", Kind: "episode", Title: show + " S01E01", SortTitle: strings.ToLower(show),
+			Path: "/media/tv/" + show + "/s01e01.mkv", ShowTitle: show, SeasonNumber: 1, EpisodeNumber: 1, Overview: overview,
+		})
+	}
+	for i := range 25 {
+		add(fmt.Sprintf("Akte %02d", i), "Der Fall wird gelöst.")
+	}
+	add("Lost", "Eine Insel.")
+	show, err := store.ShowByTitle(ctx, "tv", "Lost")
+	if err != nil || show.Title != "Lost" || show.EpisodeCount != 1 {
+		t.Fatalf("ShowByTitle = %#v, %v", show, err)
+	}
+	add("Almost Lost", "Noch eine.")
+	add("Lost Girl", "Und noch eine.")
+	found, err := store.SearchShows(ctx, ShowOptions{LibraryID: "tv", Query: "lost", Limit: 4})
+	if err != nil || len(found) != 4 {
+		t.Fatalf("search = %#v, %v", found, err)
+	}
+	for i, want := range []string{"Lost", "Lost Girl", "Almost Lost", "Akte 00"} {
+		if found[i].Title != want {
+			t.Fatalf("search result %d = %q, want %q", i, found[i].Title, want)
+		}
+	}
+	if _, err := store.ShowByTitle(ctx, "tv", "Los"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("partial title: %v, want ErrNoRows", err)
 	}
 }
 

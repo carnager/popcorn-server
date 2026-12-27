@@ -51,9 +51,12 @@ type SearchOptions struct {
 type ShowOptions struct {
 	LibraryScope []string // nil allows all libraries, an empty slice allows none.
 	Query        string
-	LibraryID    string
-	Genre        string
-	Decades      string
+	// ShowTitle selects shows by exact title. Query is a fuzzy search over
+	// descriptions and cast too, so it cannot be used to look up one show.
+	ShowTitle string
+	LibraryID string
+	Genre     string
+	Decades   string
 	// Matched against the episodes that make up the show, the same columns the
 	// item search filters on.
 	Studio         string
@@ -1632,6 +1635,22 @@ const showStartedEpisodes = `SUM(CASE WHEN pp.item_id IS NOT NULL AND (
 	)
 ) THEN 1 ELSE 0 END)`
 
+// ShowByTitle returns one show by its exact library and title, or
+// sql.ErrNoRows.
+func (s *Store) ShowByTitle(ctx context.Context, libraryID, showTitle string) (ShowSummary, error) {
+	if libraryID == "" || showTitle == "" {
+		return ShowSummary{}, sql.ErrNoRows
+	}
+	shows, err := s.SearchShows(ctx, ShowOptions{LibraryID: libraryID, ShowTitle: showTitle, Limit: 1})
+	if err != nil {
+		return ShowSummary{}, err
+	}
+	if len(shows) == 0 {
+		return ShowSummary{}, sql.ErrNoRows
+	}
+	return shows[0], nil
+}
+
 func (s *Store) SearchShows(ctx context.Context, opts ShowOptions) ([]ShowSummary, error) {
 	libraryID := opts.LibraryID
 	q := opts.Query
@@ -1697,7 +1716,22 @@ func (s *Store) SearchShows(ctx context.Context, opts ShowOptions) ([]ShowSummar
 		textWhere += " AND mi.library_id IN (SELECT value FROM json_each(?))"
 		textArgs = append(textArgs, string(scope))
 	}
+	if opts.ShowTitle != "" {
+		textWhere += " AND mi.show_title = ?"
+		textArgs = append(textArgs, opts.ShowTitle)
+	}
 	orderBy := "ORDER BY sort_title"
+	var orderArgs []any
+	if nq != "" && strings.TrimSpace(opts.Sort) == "" {
+		// A search without an explicit order puts the best title match first:
+		// exact, prefix, substring, then description and cast matches.
+		orderBy = `ORDER BY CASE
+	WHEN searchnorm(mi.show_title) = ? OR searchnorm(ms.original_title) = ? THEN 0
+	WHEN searchnorm(mi.show_title) LIKE ? || '%' OR searchnorm(ms.original_title) LIKE ? || '%' THEN 1
+	WHEN searchnorm(mi.show_title) LIKE '%' || ? || '%' OR searchnorm(ms.original_title) LIKE '%' || ? || '%' THEN 2
+	ELSE 3 END, sort_title`
+		orderArgs = []any{nq, nq, nq, nq, nq, nq}
+	}
 	switch normalizedSort(opts.Sort) {
 	case "title_desc":
 		orderBy = "ORDER BY sort_title DESC"
@@ -1769,7 +1803,7 @@ AND (
 	OR (? = 'started' AND ? > 0 AND `+showStartedEpisodes+` > 0 AND `+showCompletedEpisodes+` < COUNT(*))
 )
 `+orderBy+`, mi.library_id, mi.show_title
-LIMIT ? OFFSET ?`, append(append(append(append(append(append(append([]any{userID, libraryID, libraryID}, genreArgs...), studioArgs...), countryArgs...), opts.MaxDurationMS, opts.MaxDurationMS), contentRatingArgs...), nameStartsWith, nameStartsWith, nameStartsWith, nameStartsWith), append(textArgs, opts.MinRating, opts.MinRating, seenStatus, seenStatus, userID, seenStatus, userID, seenStatus, userID, limit, offset)...)...)
+LIMIT ? OFFSET ?`, append(append(append(append(append(append(append([]any{userID, libraryID, libraryID}, genreArgs...), studioArgs...), countryArgs...), opts.MaxDurationMS, opts.MaxDurationMS), contentRatingArgs...), nameStartsWith, nameStartsWith, nameStartsWith, nameStartsWith), append(append(append(textArgs, opts.MinRating, opts.MinRating, seenStatus, seenStatus, userID, seenStatus, userID, seenStatus, userID), orderArgs...), limit, offset)...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -1997,17 +2031,15 @@ LIMIT ? OFFSET ?`, actorName, libraryID, libraryID, limit, offset)
 	}
 	shows := make([]ShowSummary, 0, len(keys))
 	for _, k := range keys {
-		candidates, err := s.SearchShows(ctx, ShowOptions{LibraryID: k.libraryID, Query: k.showTitle, Limit: 20})
+		show, err := s.ShowByTitle(ctx, k.libraryID, k.showTitle)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
-		for _, show := range candidates {
-			if show.LibraryID == k.libraryID && strings.EqualFold(show.Title, k.showTitle) {
-				show.Actors, _ = s.ListShowActors(ctx, show.LibraryID, show.Title)
-				shows = append(shows, show)
-				break
-			}
-		}
+		show.Actors, _ = s.ListShowActors(ctx, show.LibraryID, show.Title)
+		shows = append(shows, show)
 	}
 	return shows, nil
 }
@@ -2688,16 +2720,11 @@ ORDER BY updated_at DESC`, userID)
 			entry.Path = item.Path
 			entry.SizeBytes = item.SizeBytes
 		} else {
-			shows, err := s.ListShows(ctx, saved.libraryID, saved.showTitle, "", "", 0, 20, 0)
-			if err != nil {
+			show, err := s.ShowByTitle(ctx, saved.libraryID, saved.showTitle)
+			if err == nil {
+				entry.Show = &show
+			} else if !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
-			}
-			for i := range shows {
-				if shows[i].LibraryID == saved.libraryID && shows[i].Title == saved.showTitle {
-					show := shows[i]
-					entry.Show = &show
-					break
-				}
 			}
 			var samplePath string
 			if err := s.db.QueryRowContext(ctx, `
