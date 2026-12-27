@@ -401,6 +401,8 @@ fun BrowserView(
     var discoverError by remember { mutableStateOf("") }
     var discoverFetchedAt by remember { mutableStateOf("") }
     var wantedKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    // null searches titles, an empty string browses genres, otherwise the selected genre.
+    var requestGenre by remember { mutableStateOf<String?>(null) }
     var requestQuery by remember { mutableStateOf("") }
     var requestKind by remember { mutableStateOf("all") }
     var requestHits by remember { mutableStateOf<List<RequestSearchHit>>(emptyList()) }
@@ -559,7 +561,7 @@ fun BrowserView(
         }
         if (chip == DiscoverChip.Search) {
             loadRequests(silent = true)
-            if (force && requestQuery.trim().length >= 2) {
+            if (force && requestGenre == null && requestQuery.trim().length >= 2) {
                 val q = requestQuery.trim()
                 val k = requestKind
                 requestSearchLoading = true
@@ -581,7 +583,7 @@ fun BrowserView(
         loadRequests(silent = true)
         feedJob = scope.launch {
             try {
-                val list = api.caramelTitles(chip, kind, upcomingTab, force, movieMix.map { it.tmdbId })
+                val list = api.caramelTitles(context, chip, kind, upcomingTab, force, movieMix.map { it.tmdbId })
                 discoverFetchedAt = list.fetchedAt
                 discoverEntries = list.entries
                 wantedKeys = list.entries.filter { it.saved }.map { it.mediaRequestKey }.toSet()
@@ -1655,10 +1657,10 @@ fun BrowserView(
         searchLoading = false
     }
 
-    LaunchedEffect(requestQuery, requestKind) {
+    LaunchedEffect(requestQuery, requestKind, requestGenre) {
         val q = requestQuery.trim()
         val k = requestKind
-        if (q.length < 2) {
+        if (requestGenre != null || q.length < 2) {
             requestHits = emptyList()
             requestSearchError = ""
             requestSearchLoading = false
@@ -2029,6 +2031,11 @@ fun BrowserView(
                                         }
                                     }
                                 },
+                                requestGenre = requestGenre,
+                                onRequestGenre = { genre ->
+                                    requestGenre = genre
+                                    requestQuery = genre.orEmpty()
+                                },
                                 requestQuery = requestQuery,
                                 onRequestQuery = { requestQuery = it },
                                 requestKind = requestKind,
@@ -2071,6 +2078,7 @@ fun BrowserView(
                                 onMovie = ::openDetail,
                                 onShow = ::openShow,
                                 onRequestSearch = { term ->
+                                    requestGenre = null
                                     requestQuery = term
                                     requestKind = when (searchScope) {
                                         "movies" -> "movie"

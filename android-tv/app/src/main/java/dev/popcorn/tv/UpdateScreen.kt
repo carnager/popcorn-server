@@ -90,11 +90,7 @@ fun UpdateApplyDialog(session: Session?, onDismiss: () -> Unit, onUpdateStarted:
                 val apk = File(context.cacheDir, "updates/popcorn-tv-${info.versionCode}.apk")
                 Api(active).downloadTvUpdate(info, apk)
             }.onSuccess { apk ->
-                status = installApk(context, apk)
-                // Only when the installer actually opened: a redirect to the
-                // "install unknown apps" setting cleared the update badge
-                // although nothing had been installed.
-                if (installerLaunched(context)) onUpdateStarted()
+                status = installApk(context, apk, onUpdateStarted)
             }.onFailure {
                 status = it.message ?: "Download failed"
             }
@@ -203,8 +199,12 @@ private fun UpdateDialogButton(
     }
 }
 
-private fun installApk(context: Context, apk: File): String {
-	if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+private fun installApk(context: Context, apk: File, onStarted: () -> Unit): String {
+    // A server can be publishing the production package while this TV runs Nova.
+    if (novaEdition && context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName != context.packageName) {
+        return "This update is for another edition of Cinnamon. Install a Nova build instead."
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
@@ -217,14 +217,12 @@ private fun installApk(context: Context, apk: File): String {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(intent)
+    onStarted()
     Handler(Looper.getMainLooper()).postDelayed({
         (context as? Activity)?.finishAndRemoveTask()
     }, 600)
     return "Opening Android installer. Reopen Cinnamon after installation."
 }
-
-private fun installerLaunched(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
 
 private fun formatBytes(bytes: Long): String {
     val mib = bytes.toDouble() / (1024.0 * 1024.0)

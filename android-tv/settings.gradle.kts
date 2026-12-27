@@ -18,3 +18,4 @@ rootProject.name = "PopcornTV"
 include(":app")
 include(":companion")
 include(":api")
+include(":marquee")

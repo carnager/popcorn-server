@@ -63,6 +63,7 @@ fun ActorView(
     watchlistItems: Set<Long>,
     watchlistShows: Set<String>,
     onBack: () -> Unit,
+    onFilmography: (FilmPerson) -> Unit,
     onItem: (PopItem) -> Unit,
     onShow: (ShowSummary) -> Unit,
     onItemMenu: (PopItem, FocusRequester?) -> Unit,
@@ -147,6 +148,11 @@ fun ActorView(
                     ActorHero(session, loaded, bioFocus = bioFocus, onBio = { bioOpen = true }, onBioDown = {
                         runCatching { firstTitleFocus.requestFocus() }.isSuccess
                     })
+                    val personId = loaded.info.tmdbId.toIntOrNull()
+                    if (novaEdition && personId != null && personId > 0) {
+                        Spacer(Modifier.height(12.dp))
+                        Pill("Filmography", false) { onFilmography(FilmPerson(personId, loaded.actor.name)) }
+                    }
                     if (loaded.movies.isNotEmpty()) {
                         Spacer(Modifier.height(28.dp))
                         ActorSectionHeader("Movies", loaded.movies.size)
@@ -213,6 +219,7 @@ fun ActorView(
 
 @Composable
 private fun ActorHero(session: Session?, detail: ActorDetail, bioFocus: FocusRequester, onBio: () -> Unit, onBioDown: () -> Boolean) {
+    val portrait = if (nova) androidx.compose.foundation.shape.RoundedCornerShape(12.dp) else CircleShape
     val profileUrl = actorImageUrl(session, detail.profileUrl)
     Row(
         Modifier.widthIn(max = 980.dp),
@@ -221,10 +228,10 @@ private fun ActorHero(session: Session?, detail: ActorDetail, bioFocus: FocusReq
     ) {
         Box(
             Modifier
-                .size(172.dp)
-                .clip(CircleShape)
+                .size(if (nova) 148.dp else 172.dp, if (nova) 212.dp else 172.dp)
+                .clip(portrait)
                 .background(Surface2)
-                .border(2.dp, Line, CircleShape),
+                .border(2.dp, Line, portrait),
             contentAlignment = Alignment.Center,
         ) {
             if (profileUrl.isNotBlank()) {
@@ -234,7 +241,7 @@ private fun ActorHero(session: Session?, detail: ActorDetail, bioFocus: FocusReq
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     widthPx = 344,
-                    heightPx = 344,
+                    heightPx = if (nova) 424 else 344,
                     authToken = if (detail.profileUrl.startsWith("/")) session?.token.orEmpty() else "",
                 )
             } else {
@@ -242,7 +249,8 @@ private fun ActorHero(session: Session?, detail: ActorDetail, bioFocus: FocusReq
             }
         }
         Column(Modifier.widthIn(max = 720.dp)) {
-            Text(detail.actor.name, color = TextColor, fontSize = 36.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (nova) NovaLabel("Filmography")
+            Text(detail.actor.name, color = TextColor, fontSize = if (nova) 42.sp else 36.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = listOf(
                 detail.info.knownForDepartment,
                 detail.info.birthday,

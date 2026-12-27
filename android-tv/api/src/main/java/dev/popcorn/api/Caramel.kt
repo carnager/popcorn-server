@@ -87,7 +87,7 @@ class Caramel(private val server: String, private val token: String) {
         return cards
     }
 
-    private fun matchLibrary(rows: List<JSONObject>, tv: Boolean) {
+    fun matchLibrary(rows: List<JSONObject>, tv: Boolean) {
         for (group in rows.chunked(500)) {
             val ids = group.map { it.getInt("tmdbId") }.distinct()
             val body = JSONObject().put("kind", if (tv) "tv" else "movie").put("ids", JSONArray(ids))
@@ -123,6 +123,18 @@ class Caramel(private val server: String, private val token: String) {
     private fun catalogueLanguage(): String =
         if (read("catalog").optJSONObject("preferences")?.optString("language") == "de-DE") "de-DE" else "en-US"
 
+    /** The server caches person details with combined movie and television credits. */
+    fun person(id: Int): JSONObject {
+        require(id in 1..999999999)
+        return read("tmdb/person/$id?language=${catalogueLanguage()}")
+    }
+
+    fun matchTitles(titles: List<JSONObject>) {
+        for ((kind, rows) in titles.groupBy { it.getString("kind") }) {
+            matchLibrary(rows, kind == "tv")
+        }
+    }
+
     fun details(kind: String, id: Int): JSONObject {
         val key = "$kind/$id"
         require(keyPattern.matches(key))
@@ -143,6 +155,7 @@ class Caramel(private val server: String, private val token: String) {
             return JSONArray(rows.rows().map { row ->
                 val date = row.text("release_date")
                 card("movie/${row.getInt("id")}", row.text("title"), row.text("poster_path"), row.text("reason"))
+                    .put("genre_ids", row.optJSONArray("genre_ids")).put("genreLanguage", language)
                     .put("releaseDate", date).put("year", date.take(4).toIntOrNull() ?: 0)
                     .put("overview", row.text("overview")).put("rating", row.optDouble("vote_average", 0.0))
             })
@@ -178,6 +191,7 @@ class Caramel(private val server: String, private val token: String) {
                 if (-1 in affinity) continue
                 val date = row.text(if (tv) "first_air_date" else "release_date")
                 val item = card(key, row.text(if (tv) "name" else "title"), row.text("poster_path"), reason)
+                    .put("genre_ids", row.optJSONArray("genre_ids")).put("genreLanguage", language)
                     .put("releaseDate", date).put("year", date.take(4).toIntOrNull() ?: 0)
                     .put("overview", row.text("overview")).put("rating", row.optDouble("vote_average", 0.0))
                 val score = weight + affinity.sum() * 5

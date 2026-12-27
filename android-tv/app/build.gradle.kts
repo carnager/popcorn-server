@@ -21,6 +21,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.popcorn.tv"
+        buildConfigField("boolean", "MODERN_LAYOUT", "false")
         minSdk = 26
         targetSdk = 36
         versionCode = popcornAndroidVersionCode
@@ -60,10 +61,18 @@ android {
                 "proguard-rules.pro",
             )
         }
-        // Side-by-side libmpv test build: its own package, so it never
-        // touches the release install or its in-app updates.
-        // Release settings (R8, not debuggable — a debuggable Compose build is
-        // visibly sluggish on the Streamer), signed with the debug key.
+        // Locally signed, optimized builds with separate package names and
+        // preferences. Keep production's ABI and shrinking settings for TV tests.
+        create("nova") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".nova"
+            // Use -PnovaModern=true to compare the alternate layout with the classic trial.
+            buildConfigField("boolean", "MODERN_LAYOUT",
+                providers.gradleProperty("novaModern").orNull.toBoolean().toString())
+            versionNameSuffix = "-nova"
+            matchingFallbacks += listOf("release")
+        }
         create("mpv") {
             initWith(getByName("release"))
             signingConfig = signingConfigs.getByName("debug")

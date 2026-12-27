@@ -118,8 +118,8 @@ fun ArrangeHomeView(
         )
         Column(Modifier.fillMaxSize().padding(start = 44.dp, end = 44.dp, top = 26.dp, bottom = 18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                CinnamonBrand(markSize = 34, fontSize = 17)
-                Text("Arrange home", color = TextColor, fontSize = 26.sp, fontWeight = FontWeight.Black)
+                CinnamonBrand(markSize = 34, fontSize = 17, showName = !nova)
+                Text("Arrange home", color = TextColor, fontSize = if (nova) 32.sp else 26.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.weight(1f))
                 Text(
                     if (draft.size == 1) "1 shelf" else "${draft.size} shelves",
@@ -133,7 +133,7 @@ fun ArrangeHomeView(
             Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 LazyColumn(
                     state = railState,
-                    modifier = Modifier.width(430.dp).fillMaxHeight(),
+                    modifier = Modifier.width(if (nova) 368.dp else 430.dp).fillMaxHeight(),
                     contentPadding = PaddingValues(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
@@ -337,6 +337,7 @@ private fun ArrangePreview(
             Text("Nothing selected", color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             return@Column
         }
+        if (nova) NovaLabel("Shelf preview")
         Text(
             sectionLabel(section, definition),
             color = Color.White,

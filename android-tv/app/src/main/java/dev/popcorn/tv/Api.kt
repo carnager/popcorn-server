@@ -654,6 +654,34 @@ class Api(private val session: Session) {
         )
     }
 
+    internal suspend fun filmography(id: Int): List<FilmCredit> = withContext(Dispatchers.IO) {
+        val credits = parseCredits(caramel.person(id).getJSONObject("combined_credits"))
+        val matches = credits.map { Requests.identity(it.title.kind, it.title.tmdbId) }
+        caramel.matchTitles(matches)
+        val mine = try {
+            requestArray(Requests.list(true))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Availability is checked again by the request dialog.
+            JSONArray()
+        }
+        val requests = (0 until mine.length()).map { discoverTitle(mine.getJSONObject(it)) }
+            .filter { it.status !in listOf("", "failed", "declined", "cancelled", "available") }
+            .groupBy { it.kind to it.tmdbId }
+        credits.mapIndexed { i, credit ->
+            val match = matches[i]
+            val pending = requests[credit.title.kind to credit.title.tmdbId]?.maxByOrNull { it.requestId }
+            val title = credit.title.copy(
+                inLibrary = match.optBoolean("inLibrary"),
+                libraryId = match.optString("libraryId"),
+                libraryItemId = match.optLong("libraryItemId"),
+                libraryTitle = match.optString("libraryTitle"),
+            )
+            credit.copy(title = if (pending == null) title else title.withRequest(pending))
+        }
+    }
+
     suspend fun actorDetail(name: String): ActorDetail = withContext(Dispatchers.IO) {
         val o = request("/api/actors?name=${enc(name)}")
         val movies = o.optJSONArray("movies") ?: JSONArray()

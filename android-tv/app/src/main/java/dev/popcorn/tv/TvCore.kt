@@ -18,21 +18,25 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-// ── Cinnamon TV palette ──
-val Bg = Color(0xFF050B0F)
-val SurfaceColor = Color(0xFF0C141A)
-val Surface2 = Color(0xFF111B22)
-val Surface3 = Color(0xFF19262E)
-val Line = Color(0xFF2B3942)
-val TextColor = Color(0xFFF3F1EF)
-val Muted = Color(0xFF99A5AD)
-val Accent = Color(0xFFF47B35)
-val AccentDim = Color(0xFFB95525)
-val Teal = Color(0xFF42C7BD)
-val Gold = Color(0xFFF28A2E)
+// Shared by the two Cinnamon editions. R8 can strip the other edition's UI.
+internal val novaEdition = BuildConfig.BUILD_TYPE == "nova"
+internal val nova = novaEdition && BuildConfig.MODERN_LAYOUT
+
+private fun tone(classic: Long, modern: Long) = Color(if (nova) modern else classic)
+val Bg = tone(0xFF050B0F, 0xFF100F19)
+val SurfaceColor = tone(0xFF0C141A, 0xFF181622)
+val Surface2 = tone(0xFF111B22, 0xFF242132)
+val Surface3 = tone(0xFF19262E, 0xFF363044)
+val Line = tone(0xFF2B3942, 0xFF473E53)
+val TextColor = tone(0xFFF3F1EF, 0xFFFFF6ED)
+val Muted = tone(0xFF99A5AD, 0xFFC1BBCC)
+val Accent = tone(0xFFF47B35, 0xFFFF996F)
+val AccentDim = tone(0xFFB95525, 0xFFBD5739)
+val Teal = tone(0xFF42C7BD, 0xFF7DDCCF)
+val Gold = tone(0xFFF28A2E, 0xFFFFCC80)
 val ErrorRed = Color(0xFFFF6B6B)
 val FocusGlow = Color(0xFFFFFFFF)
-val CardShape = RoundedCornerShape(6.dp)
+val CardShape = RoundedCornerShape(if (nova) 10.dp else 6.dp)
 val TvPageMaxWidth = 1200.dp
 val TvDetailMaxWidth = 880.dp
 

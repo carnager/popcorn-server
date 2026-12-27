@@ -49,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -75,6 +77,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 
+// Two full rows, including the 3dp inset inside each focus frame. Keep the
+// remaining space outside the scrolling viewport to avoid a sliver of row 3.
+internal object NovaWallLayout {
+    const val start = 23
+    const val end = 62
+    const val gap = 12
+    const val rowGap = 10
+    const val inset = 6
+
+    fun columns(width: Float, height: Float): Int {
+        val maxHeight = ((height - 9 - 18 - rowGap) / 2).coerceAtLeast(60f)
+        val maxWidth = (maxHeight - inset) * 2 / 3 + inset
+        return kotlin.math.ceil((width - start - end + gap) / (maxWidth + gap)).toInt().coerceAtLeast(1)
+    }
+
+    fun viewport(width: Float, columns: Int): Float {
+        val cardWidth = (width - start - end - (columns - 1) * gap) / columns
+        return 2 * ((cardWidth - inset) * 1.5f + inset) + rowGap + inset
+    }
+}
+
 internal fun posterColumns(width: Float, endPadding: Float, minCell: Float = 118f, spacing: Float = 12f): Int =
     max(1, ((width - 32f - endPadding + spacing) / (minCell + spacing)).toInt())
 
@@ -88,12 +111,14 @@ internal fun <T> PosterGrid(
     alphabetEntries: List<AlphabetEntry> = emptyList(),
     browser: LibraryBrowser? = null,
     alphabetFocusRequester: FocusRequester? = null,
-    selectedAlphabetLetter: String? = null,
+    selectedAlphabetLetter: androidx.compose.runtime.State<String?>? = null,
     restoreFocus: (() -> Boolean)? = null,
     content: @Composable (T, Boolean, Int, Boolean, Boolean, FocusRequester) -> Unit,
 ) {
     val firstKey = entries.firstOrNull()?.let { key(it) }
-    val targetKey = initialFocusKey?.takeIf { requested -> entries.any { key(it) == requested } } ?: firstKey
+    val targetKey = remember(entries, initialFocusKey, key) {
+        initialFocusKey?.takeIf { requested -> entries.any { key(it) == requested } } ?: firstKey
+    }
     // Start the grid scrolled to the restore target: a lazy grid only composes
     // visible items, so an off-screen target would otherwise never receive its
     // autoFocus request and the grid would open at the top.
@@ -148,17 +173,21 @@ internal fun <T> PosterGrid(
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val endPadding = if (alphabetIndex.isEmpty()) 32.dp else 74.dp
-        val minCellWidth = 118f
-        val spacing = 12f
-        val columns = posterColumns(maxWidth.value, endPadding.value, minCellWidth, spacing)
+        val endPadding = if (nova && browser != null) NovaWallLayout.end.dp else if (alphabetIndex.isEmpty()) 32.dp else if (nova) 62.dp else 74.dp
+        val minCellWidth = if (nova) 98f else 118f
+        val spacing = NovaWallLayout.gap.toFloat()
+        val wall = nova && browser != null
+        val columns = if (wall) NovaWallLayout.columns(maxWidth.value, maxHeight.value)
+            else posterColumns(maxWidth.value, endPadding.value, minCellWidth, spacing)
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             state = gridState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 32.dp, end = endPadding, top = 16.dp, bottom = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = if (wall) Modifier.fillMaxWidth().padding(top = 6.dp)
+                .height(NovaWallLayout.viewport(maxWidth.value, columns).dp) else Modifier.fillMaxSize(),
+            contentPadding = if (wall) PaddingValues(start = NovaWallLayout.start.dp, end = endPadding, top = 3.dp, bottom = 3.dp)
+                else PaddingValues(start = 32.dp, end = endPadding, top = 16.dp, bottom = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing.dp),
+            verticalArrangement = Arrangement.spacedBy(if (wall) NovaWallLayout.rowGap.dp else 14.dp),
         ) {
             gridItemsIndexed(entries, key = { _, item -> key(item) }) { index, item ->
                 val focusRequester = remember { FocusRequester() }
@@ -213,9 +242,9 @@ internal fun <T> PosterGrid(
                 focusRequester = alphabetFocusRequester,
                 requestedFocusLetter = selectedAlphabetLetter,
                 restoreFocus = restoreFocus,
-                availableHeight = maxHeight,
+                availableHeight = if (wall) maxHeight + 20.dp else maxHeight,
                 // Inside the TV overscan margin (was 10dp from the screen edge).
-                modifier = Modifier.align(Alignment.TopEnd).padding(end = 26.dp, top = 8.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(end = if (wall) 16.dp else 26.dp, top = 8.dp),
             )
         }
         previewLetter?.let { letter ->
@@ -242,15 +271,15 @@ private fun AlphabetRail(
     onPreview: (Int) -> Unit,
     onJump: (Int) -> Unit,
     focusRequester: FocusRequester? = null,
-    requestedFocusLetter: String? = null,
+    requestedFocusLetter: androidx.compose.runtime.State<String?>? = null,
     restoreFocus: (() -> Boolean)? = null,
     availableHeight: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val letters = listOf("#") + ('A'..'Z').map { it.toString() }
+    val letters = remember { listOf("#") + ('A'..'Z').map { it.toString() } }
     val firstEnabledLetter = letters.firstOrNull { index[it] != null }
-    val focusLetter = requestedFocusLetter?.takeIf { index[it] != null } ?: firstEnabledLetter
+    val focusLetter = requestedFocusLetter?.value?.takeIf { index[it] != null } ?: firstEnabledLetter
     // Fit all 27 entries above the bottom overscan margin; the rail used to
     // run off the screen with "Z" cut off.
     val letterHeight = ((availableHeight - 6.dp - 44.dp) / letters.size).coerceIn(10.dp, 16.dp)
@@ -342,6 +371,7 @@ fun ShowCard(
     watched: Boolean = false,
     watchlisted: Boolean = false,
     autoFocus: Boolean = false,
+    posterOnly: Boolean = false,
     focusRequester: FocusRequester? = null,
     onFocus: (() -> Unit)? = null,
     onLeftEdge: (() -> Boolean)? = null,
@@ -352,8 +382,8 @@ fun ShowCard(
 ) {
     CardShell(autoFocus = autoFocus, focusRequester = focusRequester, onFocus = onFocus, onLeftEdge = onLeftEdge, onRightEdge = onRightEdge, onUp = onUp, onClick = onClick, onLongClick = onLongClick) {
         Box {
-            Poster(session, show.posterItemId, Modifier.fillMaxWidth(), show.posterMtimeUnix)
-            PosterCornerMarks(watched, watchlisted, show.rating, notInterested = notInterestedKey(show) in LocalNotInterested.current)
+            Poster(session, show.posterItemId, Modifier.fillMaxWidth(), show.posterMtimeUnix, show.title)
+            PosterCornerMarks(watched, watchlisted, if (posterOnly) 0.0 else show.rating, notInterested = notInterestedKey(show) in LocalNotInterested.current)
             val newCount = LocalNewEpisodes.current[newEpisodesKey(show)] ?: 0
             if (newCount > 0) {
                 // Episodes added since you last watched this show.
@@ -371,6 +401,7 @@ fun ShowCard(
                 )
             }
         }
+        if (posterOnly) return@CardShell
         Spacer(Modifier.height(5.dp))
         Text(show.title, color = TextColor, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("${show.seasonCount}S \u00b7 ${show.episodeCount}E", color = Muted, fontSize = 12.sp)
@@ -384,6 +415,7 @@ fun ItemCard(
     watched: Boolean = false,
     watchlisted: Boolean = false,
     autoFocus: Boolean = false,
+    posterOnly: Boolean = false,
     focusRequester: FocusRequester? = null,
     onFocus: (() -> Unit)? = null,
     onLeftEdge: (() -> Boolean)? = null,
@@ -394,24 +426,25 @@ fun ItemCard(
 ) {
     CardShell(autoFocus = autoFocus, focusRequester = focusRequester, onFocus = onFocus, onLeftEdge = onLeftEdge, onRightEdge = onRightEdge, onUp = onUp, onClick = onClick, onLongClick = onLongClick) {
         Box {
-            Poster(session, item.id, Modifier.fillMaxWidth(), item.posterMtimeUnix)
-            PosterCornerMarks(watched, watchlisted, item.rating, notInterested = notInterestedKey(item)?.let { it in LocalNotInterested.current } == true)
+            Poster(session, item.id, Modifier.fillMaxWidth(), item.posterMtimeUnix, item.title)
+            PosterCornerMarks(watched, watchlisted, if (posterOnly) 0.0 else item.rating, notInterested = notInterestedKey(item)?.let { it in LocalNotInterested.current } == true)
             val progress = LocalResumeProgress.current[item.id] ?: 0f
             if (progress > 0f) PosterProgressBar(progress)
         }
+        if (posterOnly) return@CardShell
         Spacer(Modifier.height(5.dp))
         Text(
             if (item.kind == "episode") item.episodeTitle.ifBlank { item.title } else item.title,
             color = TextColor, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-        val meta = listOfNotNull(
+        val meta = remember(item) { listOfNotNull(
             item.year.takeIf { it > 0 }?.toString(),
             fmtDuration(item.durationMs).ifBlank { null },
-        ).joinToString(" \u00b7 ")
+        ).joinToString(" \u00b7 ") }
         if (meta.isNotBlank()) Text(meta, color = Muted, fontSize = 12.sp)
-        if (item.kind == "movie" && item.genres.isNotBlank()) {
+        if (!nova && item.kind == "movie" && item.genres.isNotBlank()) {
             Text(
-                item.genres.split(",", "/", "|").map { it.trim() }.filter { it.isNotBlank() }.take(2).joinToString(", "),
+                remember(item.genres) { item.genres.split(",", "/", "|").map { it.trim() }.filter { it.isNotBlank() }.take(2).joinToString(", ") },
                 color = Teal.copy(alpha = .86f),
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -731,14 +764,34 @@ fun CardShell(
     val requester = focusRequester ?: remember { FocusRequester() }
     val scope = rememberCoroutineScope()
 
-    val scale by animateFloatAsState(
-        targetValue = if (focused) focusScale else 1f,
-        animationSpec = tween(durationMillis = 150),
-        label = "cardScale",
-    )
+    // Nova reads focus in the draw phase only. Key repeats redraw the two
+    // affected frames without remeasuring text or scaling poster textures.
+    val frame = if (nova) {
+        Modifier.drawBehind {
+            if (focused) {
+                val inset = 2.dp.toPx()
+                drawRoundRect(Accent, Offset(-inset, -inset),
+                    androidx.compose.ui.geometry.Size(size.width + 2 * inset, size.height + 2 * inset),
+                    CornerRadius(14.dp.toPx()))
+                drawRoundRect(Surface3, cornerRadius = CornerRadius(12.dp.toPx()))
+            }
+        }
+    } else {
+        val scale by animateFloatAsState(
+            targetValue = if (focused) focusScale else 1f,
+            animationSpec = tween(durationMillis = 150),
+            label = "cardScale",
+        )
+        Modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }.clip(CardShape)
+            .border(if (focused) 2.5.dp else 1.dp, if (focused) Accent else Color.White.copy(alpha = .12f), CardShape)
+            .background(if (focused) Accent.copy(alpha = .12f) else Color.Black.copy(alpha = .10f))
+    }
 
-    LaunchedEffect(autoFocus) {
-        if (autoFocus) {
+    if (autoFocus) {
+        LaunchedEffect(requester) {
             // Wait for the lazy item to be placed, without a timer that can
             // steal focus after the viewer has already pressed a direction.
             androidx.compose.runtime.withFrameNanos { }
@@ -747,7 +800,7 @@ fun CardShell(
     }
     Column(
         modifier
-            .zIndex(if (focused) 1f else 0f)
+            .then(if (nova) Modifier else Modifier.zIndex(if (focused) 1f else 0f))
             .focusRequester(requester)
             .onFocusChanged {
                 focused = it.isFocused
@@ -799,13 +852,7 @@ fun CardShell(
             }
             // No ripple or second focus target: keys are handled above.
             .clickable(interactionSource = null, indication = null, onClick = onClick)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CardShape)
-            .border(if (focused) 2.5.dp else 1.dp, if (focused) Accent else Color.White.copy(alpha = .12f), CardShape)
-            .background(if (focused) Accent.copy(alpha = .12f) else Color.Black.copy(alpha = .10f))
+            .then(frame)
             .padding(3.dp),
         content = content,
     )

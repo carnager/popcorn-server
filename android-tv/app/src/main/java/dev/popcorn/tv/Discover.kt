@@ -44,6 +44,7 @@ data class DiscoverTitle(
     val libraryTitle: String = "",
     val libraryId: String = "",
     val genres: List<String> = emptyList(),
+    val cast: List<FilmPerson> = emptyList(),
 ) {
     val canRequest: Boolean get() = tmdbId > 0 && episode.isBlank() &&
         (!inLibrary || kind == "tv") && (status in listOf("", "failed", "declined") || (kind == "tv" && status == "available"))
@@ -80,6 +81,7 @@ private fun genreNames(row: JSONObject): List<String> {
 }
 
 internal fun DiscoverTitle.withDetails(row: JSONObject): DiscoverTitle = copy(
+    cast = titleCast(row),
     genres = genreNames(row).ifEmpty { genres },
     title = row.optString(if (kind == "tv") "name" else "title").ifBlank { title },
     posterUrl = row.optString("poster_path").takeIf { it.startsWith("/") }?.let { "https://image.tmdb.org/t/p/w500$it" } ?: posterUrl,

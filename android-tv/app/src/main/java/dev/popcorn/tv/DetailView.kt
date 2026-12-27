@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -49,13 +50,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -126,7 +127,7 @@ fun DetailView(
     completedItems: Set<Long> = emptySet(),
     watchlistItems: Set<Long> = emptySet(),
 ) {
-    val streams = remember { mutableStateListOf<StreamInfo>() }
+    var streams by remember(item.id) { mutableStateOf(emptyList<StreamInfo>()) }
     var detailItem by remember(item.id) { mutableStateOf(item) }
     var ratingMenuOpen by remember(item.id) { mutableStateOf(false) }
     var selectedAudio by remember(item.id) { mutableStateOf<Int?>(null) }
@@ -158,8 +159,7 @@ fun DetailView(
         val active = session ?: return@LaunchedEffect
         runCatching { Api(active).streams(item.id) }
             .onSuccess { list ->
-                streams.clear()
-                streams.addAll(list)
+                streams = list
                 selectedAudio = preferredAudioIndex(list.filter { it.type == "audio" })
                 selectedSubtitle = preferredSubtitleIndex(list.filter { it.type == "subtitle" })
                 streamsLoaded = true
@@ -193,10 +193,10 @@ fun DetailView(
         similar = runCatching { Api(active).similar(item.id) }.getOrDefault(emptyList())
     }
 
-    val audioTracks = streams.filter { it.type == "audio" }
-    val subtitleTracks = streams.filter { it.type == "subtitle" }
+    val audioTracks = remember(streams) { streams.filter { it.type == "audio" } }
+    val subtitleTracks = remember(streams) { streams.filter { it.type == "subtitle" } }
     val displayTitle = if (detailItem.kind == "episode") detailItem.episodeTitle.ifBlank { detailItem.title } else detailItem.title
-    val metadata = detailMetadata(detailItem)
+    val metadata = remember(detailItem) { detailMetadata(detailItem) }
     val audioLabel = selectedTrackLabel(audioTracks, selectedAudio, if (streamsLoaded) "Default audio" else "Loading\u2026")
     val subtitleLabel = selectedTrackLabel(subtitleTracks, selectedSubtitle, if (streamsLoaded) "Off" else "Loading\u2026")
     val resumePosition = resumeProgress?.positionMs ?: 0L
@@ -207,7 +207,7 @@ fun DetailView(
     val hasSavedProgress = resumeProgress?.let { it.positionMs > 0 || it.completed } == true
 
     LaunchedEffect(item.id) {
-        delay(260)
+        if (nova) androidx.compose.runtime.withFrameNanos { } else delay(260)
         runCatching { playFocus.requestFocus() }
     }
 
@@ -239,6 +239,9 @@ fun DetailView(
     }
 
     Box(Modifier.fillMaxSize().background(Bg)) {
+        if (nova) {
+            NovaScene(session, remember(detailItem) { NovaTitle(item = detailItem) })
+        } else {
         // Full-screen backdrop
         if (detailItem.backdropPath.isNotBlank() && session != null) {
             SizedAsyncImage(
@@ -246,8 +249,8 @@ fun DetailView(
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                widthPx = 1920,
-                heightPx = 1080,
+                widthPx = 1280,
+                heightPx = 720,
                 authToken = session.token,
             )
         } else if (detailItem.posterPath.isNotBlank() && session != null) {
@@ -292,6 +295,7 @@ fun DetailView(
             )
         )
 
+        }
         SideNavigation(
             session = session,
             libraries = libraries,
@@ -312,9 +316,9 @@ fun DetailView(
 
         // Fades out while the page is shifted, so content sliding up doesn't
         // run underneath it.
-        val brandAlpha by animateFloatAsState(if (detailShift > 8) 0f else 1f, tween(180), label = "brandAlpha")
-        CinnamonBrand(
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 26.dp, top = 24.dp).graphicsLayer { alpha = brandAlpha },
+        val brandAlpha by animateFloatAsState(if (detailTargetShift > 8) 0f else 1f, tween(180), label = "brandAlpha")
+        if (!nova) CinnamonBrand(
+            modifier = Modifier.align(Alignment.TopStart).zIndex(if (nova) 3f else 0f).padding(start = 26.dp, top = 24.dp).graphicsLayer { alpha = brandAlpha },
             markSize = 42,
             fontSize = 21,
             collapsible = true,
@@ -328,6 +332,7 @@ fun DetailView(
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .padding(start = if (nova) NovaRailWidth else 0.dp).clipToBounds()
                 .onSizeChanged { detailViewportPx = it.height },
         ) {
         Column(
@@ -338,9 +343,9 @@ fun DetailView(
                 .offset { IntOffset(0, -detailShift) }
                 .onGloballyPositioned { detailColumnCoords = it }
                 .onFocusedBoundsChanged { followFocus(it) }
-                .padding(start = 116.dp, end = 34.dp),
+                .padding(start = if (nova) 26.dp else 116.dp, end = 34.dp),
         ) {
-            Spacer(Modifier.height(82.dp))
+            Spacer(Modifier.height(if (nova) 26.dp else 82.dp))
             DetailHeroContent(
                 session = session,
                 detailItem = detailItem,
@@ -516,11 +521,11 @@ private fun DetailHeroContent(
         else -> MediaPreference.Unwatched
     }
     Row(
-        Modifier.widthIn(max = 820.dp),
+        Modifier.fillMaxWidth().widthIn(max = 900.dp),
         horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        if (detailItem.posterPath.isNotBlank() && session != null) {
+        if (!nova && detailItem.posterPath.isNotBlank() && session != null) {
             Column(Modifier.width(134.dp)) {
                 SizedAsyncImage(
                     model = imageUrl(session, detailItem.id, "poster", detailItem.posterMtimeUnix, ArtworkCard),
@@ -550,13 +555,21 @@ private fun DetailHeroContent(
             }
         }
 
-        Column(Modifier.widthIn(max = 640.dp)) {
+        Column(Modifier.widthIn(max = if (nova) 670.dp else 640.dp)) {
+            if (nova) {
+                val category = if (detailItem.kind == "episode") {
+                    "${detailItem.showTitle}   /   S${detailItem.seasonNumber} E${detailItem.episodeNumber}"
+                } else detailGenres(detailItem).joinToString("   /   ").ifBlank { "Feature film" }
+                NovaLabel(category)
+                Spacer(Modifier.height(8.dp))
+            }
             Text(
                 displayTitle,
                 color = Color.White,
-                fontSize = 30.sp,
+                fontSize = if (nova) 43.sp else 30.sp,
+                letterSpacing = if (nova) (-1.4).sp else 0.sp,
                 fontWeight = FontWeight.Black,
-                lineHeight = 33.sp,
+                lineHeight = if (nova) 45.sp else 33.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -604,7 +617,7 @@ private fun DetailHeroContent(
                     label = if (canResume) "Resume" else "Play",
                     detail = if (canResume) fmtClock(resumePositionMs) else null,
                     focusRequester = playFocus,
-                    onUp = { true },
+                    onUp = { !nova },
                     onDown = { requestDetailFocus(audioFocus) },
                     onClick = { if (canResume) onResume() else onPlayFromStart() },
                 )
@@ -613,7 +626,7 @@ private fun DetailHeroContent(
                         label = "Start over",
                         icon = Icons.Filled.Replay,
                         active = false,
-                        onUp = { true },
+                        onUp = { !nova },
                         onDown = { requestDetailFocus(audioFocus) },
                         onClick = { resumeMenuOpen = true },
                     )
@@ -622,7 +635,7 @@ private fun DetailHeroContent(
                     label = "Trailer",
                     icon = Icons.Filled.PlayCircleOutline,
                     active = false,
-                    onUp = { true },
+                    onUp = { !nova },
                     onDown = { requestDetailFocus(audioFocus) },
                     onClick = onTrailer,
                 )
@@ -640,7 +653,7 @@ private fun DetailHeroContent(
                     contentDescription = "Viewing preference",
                     active = preference != MediaPreference.Unwatched,
                     activeTint = if (preference == MediaPreference.NotInterested) ErrorRed else Accent,
-                    onUp = { true },
+                    onUp = { !nova },
                     onDown = { requestDetailFocus(audioFocus) },
                     onClick = { preferenceMenuOpen = true },
                 )
@@ -650,7 +663,7 @@ private fun DetailHeroContent(
                     contentDescription = if (watchlisted) "On watchlist" else "Add to watchlist",
                     active = watchlisted,
                     activeTint = Teal,
-                    onUp = { true },
+                    onUp = { !nova },
                     onDown = { requestDetailFocus(audioFocus) },
                     onClick = onWatchlistChange,
                 )
@@ -660,7 +673,7 @@ private fun DetailHeroContent(
                     contentDescription = if (userRating > 0) "Rated $userRating of 10" else "Rate",
                     active = userRating > 0,
                     activeTint = Gold,
-                    onUp = { true },
+                    onUp = { !nova },
                     onDown = { requestDetailFocus(audioFocus) },
                     onClick = onRateMenu,
                 )
@@ -669,7 +682,7 @@ private fun DetailHeroContent(
                         label = "Similar",
                         icon = Icons.Filled.Tune,
                         active = false,
-                        onUp = { true },
+                        onUp = { !nova },
                         onDown = { requestDetailFocus(audioFocus) },
                         onClick = onSimilar,
                     )
@@ -708,13 +721,24 @@ private fun DetailHeroContent(
             FocusableDescriptionPanel(
                 overview = detailItem.overview,
                 focusRequester = descriptionFocus,
-                maxLines = 8,
-                maxWidth = 900.dp,
+                maxLines = if (nova) 4 else 8,
+                maxWidth = if (nova) 590.dp else 900.dp,
                 onUp = { requestDetailFocus(audioFocus) },
                 onDown = { requestDetailFocus(castFocus) },
                 onClick = onFullText,
             )
 
+        }
+        if (nova && detailItem.posterPath.isNotBlank()) {
+            Column(Modifier.weight(1f).padding(top = 6.dp, end = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Poster(session, detailItem.id, Modifier.fillMaxWidth(), detailItem.posterMtimeUnix, displayTitle)
+                if (canResume) {
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(Surface3)) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(LocalResumeProgress.current[detailItem.id] ?: 0f)
+                            .background(Accent))
+                    }
+                }
+            }
         }
     }
 
@@ -771,7 +795,7 @@ fun PlayButton(
         primary -> AccentDim
         else -> SurfaceColor
     }
-    val contentColor = TextColor
+    val contentColor = if (nova && focused) Bg else TextColor
     val borderColor = when {
         focused -> Color(0xFFFFA66A)
         primary -> Color.Transparent
@@ -780,9 +804,9 @@ fun PlayButton(
     Row(
         Modifier
             .height(42.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(if (nova) RoundedCornerShape(50) else RoundedCornerShape(11.dp))
             .background(bg)
-            .border(2.dp, borderColor, RoundedCornerShape(11.dp))
+            .border(2.dp, borderColor, if (nova) RoundedCornerShape(50) else RoundedCornerShape(11.dp))
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocus()
@@ -1287,12 +1311,7 @@ private fun TvSelectionShelf(
             contentAlignment = Alignment.CenterEnd,
         ) {
             Column(
-                Modifier
-                    .fillMaxHeight()
-                    .width(356.dp)
-                    .background(Bg.copy(alpha = .98f))
-                    .border(1.dp, Color.White.copy(alpha = .10f))
-                    .padding(horizontal = 28.dp, vertical = 42.dp),
+                Modifier.tvDrawerPanel(),
             ) {
                 Text(title, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.height(7.dp))
@@ -1377,7 +1396,7 @@ fun ActionIcon(
             .width(78.dp)
             .height(54.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (focused) Accent.copy(alpha = .22f) else Color.Transparent)
+            .background(if (focused) Accent.copy(alpha = .22f) else if (nova) Surface2.copy(.82f) else Color.Transparent)
             .border(if (focused) 2.dp else 0.dp, if (focused) Accent else Color.Transparent, RoundedCornerShape(12.dp))
             .onFocusChanged {
                 focused = it.isFocused

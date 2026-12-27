@@ -402,6 +402,7 @@ data class RequestSearchHit(
     val librarySeasons: List<Int>,
     val requestStatus: String,
     val requestId: Long,
+    val genres: String = "",
 ) {
     val mediaKey: String get() = "$kind:$tmdbId"
 }

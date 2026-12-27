@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed as rowItemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -43,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -197,7 +200,9 @@ fun ShowView(
     }
 
     val resumeProgress = LocalResumeProgress.current
-    val nextEpisode = showEpisodes.firstOrNull { it.id !in completedItems } ?: showEpisodes.firstOrNull()
+    val nextEpisode = remember(showEpisodes.toList(), completedItems) {
+        showEpisodes.firstOrNull { it.id !in completedItems } ?: showEpisodes.firstOrNull()
+    }
     val nextEpisodeLabel = nextEpisode?.let { episode ->
         val verb = if ((resumeProgress[episode.id] ?: 0f) > 0f) "Continue" else "Play"
         "$verb S%02dE%02d".format(episode.seasonNumber, episode.episodeNumber)
@@ -207,7 +212,7 @@ fun ShowView(
     val hasNextEpisode = nextEpisode != null
     LaunchedEffect(hasNextEpisode) {
         if (hasNextEpisode && !startWithEpisodes) {
-            delay(250)
+            if (nova) androidx.compose.runtime.withFrameNanos { } else delay(250)
             requestTvFocus(actionFocus)
         }
     }
@@ -253,122 +258,194 @@ fun ShowView(
     }
 
     Box(Modifier.fillMaxSize().background(Bg)) {
-        ShowBackdrop(session, show)
-        Box(
-            Modifier
-                .fillMaxSize()
-                .clipToBounds()
-                .onSizeChanged { viewportPx = it.height },
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .wrapContentHeight(Alignment.Top, unbounded = true)
-                    .onSizeChanged { contentPx = it.height }
-                    .offset { IntOffset(0, -shift) }
-                    .onGloballyPositioned { columnCoords = it }
-                    .onFocusedBoundsChanged { followFocus(it) }
-                    .padding(start = 116.dp, end = 34.dp),
-            ) {
-                // Clear of the brand mark in the corner (the title used to
-                // run into it).
-                Spacer(Modifier.height(82.dp))
-                ShowTitleBlock(show)
-                Spacer(Modifier.height(16.dp))
-                ShowActionRow(
-                    session = session,
-                    show = show,
-                    watched = showWatched,
-                    watchlisted = showWatchlisted,
-                    recommendationExcluded = recommendationExcluded,
-                    nextEpisodeLabel = nextEpisodeLabel,
-                    actionFocus = actionFocus,
-                    onNextEpisode = nextEpisode?.let { episode -> { onPlayEpisode(episode) } },
-                    onWatchlistChange = onShowWatchlistChange,
-                    onPreferenceChange = onPreferenceChange,
-                    onDown = { requestTvFocus(descriptionFocus) || requestTvFocus(seasonFocus) },
-                )
-                if (show.overview.isNotBlank()) {
-                    FocusableDescriptionPanel(
-                        overview = show.overview,
-                        maxLines = 6,
-                        maxWidth = 900.dp,
-                        focusRequester = descriptionFocus,
-                        onUp = { requestTvFocus(actionFocus) },
-                        onDown = { requestTvFocus(seasonFocus) },
-                        onClick = { fullTextOpen = true },
-                    )
+        if (nova) {
+            val currentEpisode = remember(selectedSeason, refreshToken) { mutableStateOf<PopItem?>(null) }
+            val listFocus = remember { mutableStateOf<FocusRequester?>(null) }
+            fun enterEpisodes(): Boolean = requestTvFocus(listFocus.value) || requestTvFocus(firstEpisodeFocus)
+            NovaScene(session, remember(show) { NovaTitle(show = show) })
+            Row(Modifier.fillMaxSize().padding(start = NovaRailWidth + 22.dp, end = 26.dp, top = 30.dp, bottom = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Column(Modifier.weight(1.05f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
+                    NovaLabel(show.genres.ifBlank { "TV series" })
+                    Spacer(Modifier.height(8.dp))
+                    ShowTitleBlock(show)
+                    Spacer(Modifier.height(14.dp))
+                    ShowActionRow(session, show, showWatched, showWatchlisted, recommendationExcluded,
+                        nextEpisodeLabel, actionFocus, nextEpisode?.let { { onPlayEpisode(it) } },
+                        onShowWatchlistChange, onPreferenceChange,
+                        onDown = { requestTvFocus(descriptionFocus) || requestTvFocus(seasonFocus) })
+                    FocusableDescriptionPanel(show.overview, maxLines = 3, maxWidth = 480.dp,
+                        focusRequester = descriptionFocus, onUp = { requestTvFocus(actionFocus) },
+                        onDown = { requestTvFocus(seasonFocus) }, onClick = { fullTextOpen = true })
+                    EpisodeSynopsis(currentEpisode, show.overview)
                 }
-                if (error.isNotBlank()) {
-                    Text(error, color = ErrorRed, modifier = Modifier.padding(vertical = 6.dp), fontSize = 13.sp)
-                }
-                Spacer(Modifier.height(18.dp))
-                if (loading) {
-                    Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
-                    }
-                } else {
-                    // SeasonTabs and the rows carry their own 32dp inset;
-                    // pull back so they line up with the title.
-                    Column(Modifier.offset(x = (-32).dp)) {
-                        SeasonTabs(
-                            seasons = seasons,
-                            selectedSeason = selectedSeason,
-                            focusRequester = seasonFocus,
-                            autoFocus = false,
+                Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(18.dp))
+                    .background(Bg.copy(.89f)).padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    if (error.isNotBlank()) Text(error, color = ErrorRed, maxLines = 2)
+                    if (loading) {
+                        CircularProgressIndicator(color = Accent)
+                    } else {
+                        SeasonTabs(seasons, selectedSeason, seasonFocus, false,
                             onFocus = { focusedSeason = it },
                             onSeason = {
                                 seasonChosen = true
-                                selectedSeason = it
-                                focusedSeason = it
-                                focusedEpisode = null
-                                onSeason(it)
-                            },
-                            onSeasonMenu = onSeasonMenu,
-                            onUp = { requestTvFocus(descriptionFocus) || requestTvFocus(actionFocus) },
-                            onDown = { requestTvFocus(firstEpisodeFocus) },
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    if (episodesLoading && episodes.isEmpty()) {
-                        Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                        }
-                    } else if (episodes.isEmpty()) {
-                        Text("No episodes found", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 20.dp))
-                    } else {
-                        val targetId = remember(episodes.toList()) {
-                            initialEpisodeFocus?.takeIf { id -> episodes.any { it.id == id } } ?: episodes.first().id
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            episodes.forEachIndexed { index, episode ->
-                                key(episode.id) {
-                                    val localRequester = remember { FocusRequester() }
-                                    ShowEpisodeRow(
-                                        session = session,
-                                        item = episode,
-                                        watched = completedItems.contains(episode.id),
-                                        watchlisted = watchlistItems.contains(episode.id),
-                                        autoFocus = startWithEpisodes && episode.id == targetId,
-                                        focusRequester = if (episode.id == targetId) firstEpisodeFocus else localRequester,
-                                        onFocus = { focusedEpisode = episode },
-                                        onUp = if (index == 0) ({ requestTvFocus(seasonFocus) }) else null,
-                                        onClick = {
-                                            focusedEpisode = episode
-                                            onEpisodeFocus(episode)
-                                            onEpisode(episode)
+                                if (selectedSeason == it) enterEpisodes() else {
+                                    selectedSeason = it
+                                    focusedSeason = it
+                                    onSeason(it)
+                                }
+                            }, onSeasonMenu = onSeasonMenu,
+                            onUp = { requestTvFocus(navFocus) }, onDown = ::enterEpisodes)
+                        if (episodesLoading) CircularProgressIndicator(color = Accent)
+                        else if (episodes.isEmpty()) Text("No episodes found", color = Muted)
+                        else key(selectedSeason?.seasonNumber) {
+                            val start = remember {
+                                episodes.indexOfFirst { it.id == (initialEpisodeFocus ?: nextEpisode?.id) }.coerceAtLeast(0)
+                            }
+                            val state = rememberLazyListState(start)
+                            var restore by remember { mutableStateOf(startWithEpisodes && initialEpisodeFocus == episodes.getOrNull(start)?.id) }
+                            LaunchedEffect(Unit) {
+                                currentEpisode.value = episodes.getOrNull(start)
+                                listFocus.value = null
+                            }
+                            LazyColumn(Modifier.fillMaxSize(), state = state, contentPadding = PaddingValues(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowItemsIndexed(episodes, key = { _, episode -> episode.id }) { i, episode ->
+                                    val local = remember { FocusRequester() }
+                                    val focus = if (i == start) firstEpisodeFocus else local
+                                    ShowEpisodeRow(session, episode, episode.id in completedItems, episode.id in watchlistItems,
+                                        restore && i == start, focus,
+                                        onFocus = {
+                                            restore = false
+                                            currentEpisode.value = episode
+                                            listFocus.value = focus
                                         },
-                                        onLongClick = { requester -> onEpisodeMenu(episode, requester) },
-                                    )
+                                        onUp = if (i == 0) ({ requestTvFocus(seasonFocus) }) else null,
+                                        onClick = { onEpisodeFocus(episode); onEpisode(episode) },
+                                        onLongClick = { onEpisodeMenu(episode, it) })
                                 }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(36.dp))
+            }
+        } else {
+            ShowBackdrop(session, show)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .onSizeChanged { viewportPx = it.height },
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight(Alignment.Top, unbounded = true)
+                        .onSizeChanged { contentPx = it.height }
+                        .offset { IntOffset(0, -shift) }
+                        .onGloballyPositioned { columnCoords = it }
+                        .onFocusedBoundsChanged { followFocus(it) }
+                        .padding(start = 116.dp, end = 34.dp),
+                ) {
+                    // Clear of the brand mark in the corner (the title used to
+                    // run into it).
+                    Spacer(Modifier.height(82.dp))
+                    ShowTitleBlock(show)
+                    Spacer(Modifier.height(16.dp))
+                    ShowActionRow(
+                        session = session,
+                        show = show,
+                        watched = showWatched,
+                        watchlisted = showWatchlisted,
+                        recommendationExcluded = recommendationExcluded,
+                        nextEpisodeLabel = nextEpisodeLabel,
+                        actionFocus = actionFocus,
+                        onNextEpisode = nextEpisode?.let { episode -> { onPlayEpisode(episode) } },
+                        onWatchlistChange = onShowWatchlistChange,
+                        onPreferenceChange = onPreferenceChange,
+                        onDown = { requestTvFocus(descriptionFocus) || requestTvFocus(seasonFocus) },
+                    )
+                    if (show.overview.isNotBlank()) {
+                        FocusableDescriptionPanel(
+                            overview = show.overview,
+                            maxLines = 6,
+                            maxWidth = 900.dp,
+                            focusRequester = descriptionFocus,
+                            onUp = { requestTvFocus(actionFocus) },
+                            onDown = { requestTvFocus(seasonFocus) },
+                            onClick = { fullTextOpen = true },
+                        )
+                    }
+                    if (error.isNotBlank()) {
+                        Text(error, color = ErrorRed, modifier = Modifier.padding(vertical = 6.dp), fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    if (loading) {
+                        Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                        }
+                    } else {
+                        // SeasonTabs and the rows carry their own 32dp inset;
+                        // pull back so they line up with the title.
+                        Column(Modifier.offset(x = (-32).dp)) {
+                            SeasonTabs(
+                                seasons = seasons,
+                                selectedSeason = selectedSeason,
+                                focusRequester = seasonFocus,
+                                autoFocus = false,
+                                onFocus = { focusedSeason = it },
+                                onSeason = {
+                                    seasonChosen = true
+                                    selectedSeason = it
+                                    focusedSeason = it
+                                    focusedEpisode = null
+                                    onSeason(it)
+                                },
+                                onSeasonMenu = onSeasonMenu,
+                                onUp = { requestTvFocus(descriptionFocus) || requestTvFocus(actionFocus) },
+                                onDown = { requestTvFocus(firstEpisodeFocus) },
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        if (episodesLoading && episodes.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                            }
+                        } else if (episodes.isEmpty()) {
+                            Text("No episodes found", color = Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 20.dp))
+                        } else {
+                            val targetId = remember(episodes.toList()) {
+                                initialEpisodeFocus?.takeIf { id -> episodes.any { it.id == id } } ?: episodes.first().id
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                episodes.forEachIndexed { index, episode ->
+                                    key(episode.id) {
+                                        val localRequester = remember { FocusRequester() }
+                                        ShowEpisodeRow(
+                                            session = session,
+                                            item = episode,
+                                            watched = completedItems.contains(episode.id),
+                                            watchlisted = watchlistItems.contains(episode.id),
+                                            autoFocus = startWithEpisodes && episode.id == targetId,
+                                            focusRequester = if (episode.id == targetId) firstEpisodeFocus else localRequester,
+                                            onFocus = { focusedEpisode = episode },
+                                            onUp = if (index == 0) ({ requestTvFocus(seasonFocus) }) else null,
+                                            onClick = {
+                                                focusedEpisode = episode
+                                                onEpisodeFocus(episode)
+                                                onEpisode(episode)
+                                            },
+                                            onLongClick = { requester -> onEpisodeMenu(episode, requester) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(36.dp))
+                }
             }
         }
-
         SideNavigation(
             session = session,
             libraries = libraries,
@@ -389,9 +466,9 @@ fun ShowView(
 
         // Fades out while the page is shifted, so content sliding up doesn't
         // run underneath it.
-        val brandAlpha by animateFloatAsState(if (shift > 8) 0f else 1f, tween(180), label = "brandAlpha")
-        CinnamonBrand(
-            modifier = Modifier.align(Alignment.TopStart).padding(start = 26.dp, top = 24.dp).graphicsLayer { alpha = brandAlpha },
+        val brandAlpha by animateFloatAsState(if (targetShift > 8) 0f else 1f, tween(180), label = "brandAlpha")
+        if (!nova) CinnamonBrand(
+            modifier = Modifier.align(Alignment.TopStart).zIndex(if (nova) 3f else 0f).padding(start = 26.dp, top = 24.dp).graphicsLayer { alpha = brandAlpha },
             markSize = 42,
             fontSize = 21,
             collapsible = true,
@@ -501,10 +578,16 @@ private fun SeasonTabs(
     onDown: (() -> Boolean)? = null,
 ) {
     val scope = rememberCoroutineScope()
+    val selectedIndex = seasons.indexOfFirst { it.seasonNumber == selectedSeason?.seasonNumber }.coerceAtLeast(0)
+    val scroll = rememberLazyListState(selectedIndex)
+    LaunchedEffect(selectedIndex) {
+        if (nova && scroll.layoutInfo.visibleItemsInfo.none { it.index == selectedIndex }) scroll.scrollToItem(selectedIndex)
+    }
     Column(Modifier.fillMaxWidth()) {
         LazyRow(
+            state = scroll,
             modifier = Modifier.fillMaxWidth().height(58.dp),
-            contentPadding = PaddingValues(horizontal = 32.dp, vertical = 7.dp),
+            contentPadding = PaddingValues(horizontal = if (nova) 4.dp else 32.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             rowItemsIndexed(seasons, key = { _, season -> seasonFocusKey(season) }) { _, season ->
@@ -810,7 +893,7 @@ private fun ShowTitleBlock(show: ShowSummary) {
             if (show.rating > 0) RatingBadge(show.rating)
         }
         val genres = show.genres.split(",", "/", "|").map { it.trim() }.filter { it.isNotBlank() }
-        if (genres.isNotEmpty()) {
+        if (!nova && genres.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             // Its own line: squeezed beside the facts, genres were cut to "…".
             Text(genres.take(5).joinToString("  \u00b7  "), color = Teal, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -844,7 +927,7 @@ private fun ShowActionRow(
             PlayButton(
                 label = nextEpisodeLabel,
                 focusRequester = actionFocus,
-                onUp = { true },
+                onUp = { !nova },
                 onDown = onDown,
                 onClick = onNextEpisode!!,
             )
@@ -860,7 +943,7 @@ private fun ShowActionRow(
             active = preference != MediaPreference.Unwatched,
             activeTint = if (preference == MediaPreference.NotInterested) ErrorRed else Accent,
             focusRequester = if (!hasPrimary) actionFocus else null,
-            onUp = { true },
+            onUp = { !nova },
             onDown = onDown,
             onClick = { preferenceOpen = true },
         )
@@ -870,7 +953,7 @@ private fun ShowActionRow(
             contentDescription = if (watchlisted) "On watchlist" else "Add to watchlist",
             active = watchlisted,
             activeTint = Teal,
-            onUp = { true },
+            onUp = { !nova },
             onDown = onDown,
             onClick = onWatchlistChange,
         )
@@ -883,7 +966,7 @@ private fun ShowActionRow(
                 contentDescription = "Trailer",
                 active = false,
                 activeTint = Teal,
-                onUp = { true },
+                onUp = { !nova },
                 onDown = onDown,
                 onClick = {
                     dev.popcorn.api.openTrailer(context, scope, session.server, session.token,
@@ -921,7 +1004,7 @@ private fun ShowEpisodeRow(
     onLongClick: (FocusRequester) -> Unit,
 ) {
     CardShell(
-        modifier = Modifier.widthIn(max = 1000.dp).fillMaxWidth().height(132.dp),
+        modifier = Modifier.widthIn(max = 1000.dp).fillMaxWidth().height(if (nova) 90.dp else 132.dp),
         autoFocus = autoFocus,
         focusRequester = focusRequester,
         onFocus = onFocus,
@@ -955,12 +1038,12 @@ private fun ShowEpisodeRow(
                 Text(
                     item.episodeTitle.ifBlank { item.title },
                     color = TextColor,
-                    fontSize = 17.sp,
+                    fontSize = if (nova) 15.sp else 17.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = if (nova) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (item.overview.isNotBlank()) {
+                if (!nova && item.overview.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         item.overview,
@@ -972,6 +1055,20 @@ private fun ShowEpisodeRow(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EpisodeSynopsis(current: androidx.compose.runtime.State<PopItem?>, showOverview: String) {
+    val episode = current.value
+    Column(Modifier.height(128.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (episode != null) {
+            NovaLabel("Season ${episode.seasonNumber}     /     Episode ${episode.episodeNumber}", Teal)
+            Text(episode.episodeTitle.ifBlank { episode.title }, color = TextColor, fontSize = 19.sp,
+                fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (episode.overview != showOverview) Text(episode.overview, color = Muted, fontSize = 14.sp, lineHeight = 18.sp,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
 }

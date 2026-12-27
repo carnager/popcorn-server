@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <application android:banner="@drawable/nova_banner" android:icon="@drawable/nova_mark"
+        android:roundIcon="@drawable/nova_mark" android:logo="@drawable/nova_mark"
+        tools:replace="android:banner,android:icon,android:roundIcon,android:logo">
+        <activity android:name=".MainActivity" android:banner="@drawable/nova_banner"
+            android:icon="@drawable/nova_mark" android:roundIcon="@drawable/nova_mark" android:logo="@drawable/nova_mark"
+            tools:replace="android:banner,android:icon,android:roundIcon,android:logo" />
+    </application>
+</manifest>

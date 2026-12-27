@@ -1,6 +1,9 @@
 package dev.popcorn.tv
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -62,6 +65,10 @@ fun CinnamonBrand(
     ) {
         Canvas(Modifier.size(markSize.dp)) {
             val stroke = (size.minDimension * .075f).coerceAtLeast(2f)
+            if (nova) {
+                val r = size.minDimension
+                drawCircle(Gold, .078f * r, androidx.compose.ui.geometry.Offset(.84f * r, .5f * r))
+            }
             listOf(.43f, .31f, .19f).forEach { radiusFraction ->
                 val radius = size.minDimension * radiusFraction
                 drawArc(
@@ -81,7 +88,7 @@ fun CinnamonBrand(
             exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkHorizontally(),
         ) {
             Text(
-                "Cinnamon",
+                if (novaEdition) "Cinnamon Nova" else "Cinnamon",
                 color = TextColor,
                 fontSize = fontSize.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -95,38 +102,47 @@ fun CinnamonBrand(
 fun FocusButton(label: String, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
+        nova && focused -> Accent
         primary && focused -> Accent
         primary -> AccentDim
         focused -> Surface3
         else -> Surface2
     }
     val border = when {
+        nova -> Color.Transparent
         focused -> FocusGlow
         primary -> Accent.copy(alpha = .4f)
         else -> Color.Transparent
     }
+    val shape = if (nova) CircleShape else RoundedCornerShape(6.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(shape)
             .background(bg)
-            .border(2.dp, border, RoundedCornerShape(6.dp))
+            .then(if (border == Color.Transparent) Modifier else Modifier.border(2.dp, border, shape))
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .tvActivate(onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = if (primary) Color.White else TextColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        Text(label, color = if (nova && focused) Bg else if (primary) Color.White else TextColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
     }
 }
 
 @Composable
-fun Poster(session: Session?, itemId: Long, modifier: Modifier, version: Long = 0) {
+fun Poster(session: Session?, itemId: Long, modifier: Modifier, version: Long, title: String) {
     val url = imageUrl(session, itemId, "poster", version, ArtworkCard)
     Box(modifier.aspectRatio(2f / 3f).clip(CardShape).background(Surface2), contentAlignment = Alignment.Center) {
+        if (nova) {
+            // Keep the title legible while loading or if the server has no poster.
+            Text(title, color = TextColor, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, maxLines = 5,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(10.dp))
+        }
         if (url.isNotBlank()) {
             SizedAsyncImage(model = url, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop, widthPx = 260, heightPx = 390, authToken = session?.token.orEmpty())
-        } else {
+        } else if (!nova) {
             Text("?", color = Muted, fontSize = 20.sp)
         }
     }
@@ -165,7 +181,13 @@ fun SizedAsyncImage(
 @Composable
 fun Pill(text: String, selected: Boolean, badge: String? = null, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val background = Color.Transparent
+    val background = when {
+        !nova -> Color.Transparent
+        focused -> Accent
+        selected -> Surface3
+        else -> Surface2
+    }
+    val shape = if (nova) CircleShape else RoundedCornerShape(11.dp)
     val border = when {
         focused -> Accent
         selected -> Accent.copy(alpha = .48f)
@@ -173,9 +195,9 @@ fun Pill(text: String, selected: Boolean, badge: String? = null, modifier: Modif
     }
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
+            .clip(shape)
             .background(background)
-            .border(1.dp, border, RoundedCornerShape(11.dp))
+            .then(if (border == Color.Transparent) Modifier else Modifier.border(1.dp, border, shape))
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .tvActivate(onClick)
@@ -183,9 +205,9 @@ fun Pill(text: String, selected: Boolean, badge: String? = null, modifier: Modif
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(text, color = TextColor, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+        Text(text, color = if (nova && focused) Bg else TextColor, fontWeight = FontWeight.Medium, fontSize = 13.sp)
         if (badge != null) {
-            Text(badge, color = Muted, fontSize = 12.sp)
+            Text(badge, color = if (nova && focused) Bg else Muted, fontSize = 12.sp)
         }
     }
 }
@@ -300,4 +322,12 @@ fun formatRating(value: Double): String {
 // App-wide: whether corner brands still show the name (see CinnamonBrand).
 object BrandChrome {
     var expanded by mutableStateOf(true)
+}
+
+internal fun Modifier.tvDrawerPanel(): Modifier {
+    if (!nova) return fillMaxHeight().width(356.dp).background(Bg.copy(alpha = .98f))
+        .border(1.dp, Color.White.copy(alpha = .10f)).padding(horizontal = 28.dp, vertical = 42.dp)
+    val shape = RoundedCornerShape(22.dp)
+    return padding(16.dp).fillMaxHeight().width(380.dp).clip(shape)
+        .background(SurfaceColor).border(1.dp, Line, shape).padding(horizontal = 24.dp, vertical = 26.dp)
 }

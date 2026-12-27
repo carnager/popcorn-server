@@ -10,9 +10,9 @@ class CaramelMetadataTest {
         val facts = parseCaramelFacts(JSONObject("""{
             "genres":[{"name":"Science Fiction"},{"name":"Drama"},{"name":"Drama"}],
             "production_countries":[{"iso_3166_1":"GB"},{"iso_3166_1":"FR"}],
-            "runtime":113, "release_date":"2025-03-16", "overview":"Full plot."
+            "vote_average":7.8, "runtime":113, "release_date":"2025-03-16", "overview":"Full plot."
         }"""), Locale.US)
-        assertEquals(CaramelFacts("Science Fiction · Drama", "United Kingdom · France", "Full plot.", 113, 2025), facts)
+        assertEquals(CaramelFacts("Science Fiction · Drama", "United Kingdom · France", "Full plot.", 113, 2025, 7.8), facts)
     }
 
     @Test fun seriesOriginsAndEpisodeDuration() {

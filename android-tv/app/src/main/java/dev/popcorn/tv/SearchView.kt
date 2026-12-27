@@ -3,12 +3,15 @@ package dev.popcorn.tv
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.focusable
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -137,58 +140,49 @@ fun SearchView(
         loading = false
     }
 
-    Column(Modifier.fillMaxSize().background(Bg)) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            CinnamonBrand(markSize = 34, fontSize = 19)
-            Spacer(Modifier.width(18.dp))
-            Text("Search", color = TextColor, fontSize = 25.sp, fontWeight = FontWeight.Black)
-            Spacer(Modifier.weight(1f))
-            VoiceSearch { query = it }
-            Pill("Back", selected = false, onClick = onBack)
-        }
-
+    val focusManager = LocalFocusManager.current
+    val controls: @Composable () -> Unit = {
+        SearchInput(
+            value = query,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 920.dp).focusRequester(searchFocus)
+                .onPreviewKeyEvent {
+                    if (!nova || it.type != KeyEventType.KeyDown) false else when (it.key) {
+                        Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Down)
+                        Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Up)
+                        Key.DirectionRight -> combinedResults.isNotEmpty() && focusManager.moveFocus(FocusDirection.Right)
+                        else -> false
+                    }
+                },
+            onChange = { query = it },
+        )
+        Spacer(Modifier.height(10.dp))
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 62.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            Modifier.fillMaxWidth().widthIn(max = 1060.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            SearchInput(
-                value = query,
-                modifier = Modifier.fillMaxWidth().widthIn(max = 920.dp).focusRequester(searchFocus),
-                onChange = { query = it },
-            )
-            Spacer(Modifier.height(10.dp))
-            Column(
-                Modifier.fillMaxWidth().widthIn(max = 1060.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                SearchOptionRow("Scope") {
-                    listOf("both" to "Movies & TV", "movies" to "Movies", "tv" to "TV shows").forEach { choice ->
-                        SearchChoice(choice.second, active = options.scope == choice.first) {
-                            options = options.copy(scope = choice.first)
-                        }
+            SearchOptionRow("Scope") {
+                listOf("both" to "Movies & TV", "movies" to "Movies", "tv" to "TV shows").forEach { choice ->
+                    SearchChoice(choice.second, active = options.scope == choice.first) {
+                        options = options.copy(scope = choice.first)
                     }
                 }
-                SearchOptionRow("Search in") {
-                    listOf(
-                        "title" to "Title",
-                        "original" to "Original title",
-                        "people" to "People",
-                        "description" to "Description",
-                    ).forEach { choice ->
-                        SearchChoice(choice.second, active = choice.first in options.fields) {
-                            val selected = if (choice.first in options.fields) options.fields - choice.first else options.fields + choice.first
-                            if (selected.isNotEmpty()) options = options.copy(fields = selected)
-                        }
+            }
+            SearchOptionRow("Search in") {
+                listOf(
+                    "title" to "Title",
+                    "original" to "Original title",
+                    "people" to "People",
+                    "description" to "Description",
+                ).forEach { choice ->
+                    SearchChoice(choice.second, active = choice.first in options.fields) {
+                        val selected = if (choice.first in options.fields) options.fields - choice.first else options.fields + choice.first
+                        if (selected.isNotEmpty()) options = options.copy(fields = selected)
                     }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-
+    }
+    val results: @Composable () -> Unit = {
         when {
             query.trim().length < 2 -> SearchWelcome()
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -232,6 +226,49 @@ fun SearchView(
             }
         }
     }
+    if (nova) {
+        Row(Modifier.fillMaxSize().background(Bg)) {
+            Column(
+                Modifier.width(300.dp).fillMaxHeight().background(Surface2.copy(alpha = .52f))
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    NovaTab("Back", false, action = onBack)
+                    Spacer(Modifier.weight(1f))
+                    VoiceSearch { query = it }
+                }
+                Spacer(Modifier.height(18.dp))
+                controls()
+            }
+            Column(Modifier.weight(1f).padding(top = 20.dp)) { results() }
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().background(Bg)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 34.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            CinnamonBrand(markSize = 34, fontSize = 19)
+            Spacer(Modifier.width(18.dp))
+            Text("Search", color = TextColor, fontSize = 25.sp, fontWeight = FontWeight.Black)
+            Spacer(Modifier.weight(1f))
+            VoiceSearch { query = it }
+            Pill("Back", selected = false, onClick = onBack)
+        }
+
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 62.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            controls()
+        }
+        Spacer(Modifier.height(8.dp))
+
+        results()
+    }
 }
 
 @Composable
@@ -244,7 +281,7 @@ private fun SearchInput(value: String, modifier: Modifier = Modifier, onChange: 
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = if (focused) Accent else Muted) },
-        placeholder = { Text("Search movies and TV shows", color = Muted) },
+        placeholder = { Text(if (nova) "Search library" else "Search movies and TV shows", color = Muted) },
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = TextColor,
             unfocusedTextColor = TextColor,
@@ -259,6 +296,14 @@ private fun SearchInput(value: String, modifier: Modifier = Modifier, onChange: 
 
 @Composable
 private fun SearchOptionRow(label: String, content: @Composable () -> Unit) {
+    if (nova) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Spacer(Modifier.height(5.dp))
+            NovaLabel(label)
+            content()
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -274,10 +319,11 @@ private fun SearchChoice(label: String, active: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Row(
         Modifier
+            .then(if (nova) Modifier.fillMaxWidth() else Modifier)
             .clip(RoundedCornerShape(10.dp))
+            .background(if (nova && focused) Accent.copy(alpha = .20f) else Color.Transparent)
             .border(1.dp, if (focused) Accent else Color.Transparent, RoundedCornerShape(10.dp))
             .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .tvActivate(onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

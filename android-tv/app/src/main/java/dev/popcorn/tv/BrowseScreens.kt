@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -146,6 +147,7 @@ fun HomeView(
 ) {
     var restoreContentFocus by remember { mutableStateOf<FocusRequester?>(null) }
     val sideNavigationFocus = remember { FocusRequester() }
+    val arrangeFocus = remember { FocusRequester() }
     AppChrome(
         session,
         libraries,
@@ -167,7 +169,7 @@ fun HomeView(
             restoreContentFocus?.let { target -> runCatching { target.requestFocus() }.isSuccess } ?: false
         },
         headerActions = {
-            Pill(text = "Arrange", selected = false, onClick = onArrange)
+            Pill(text = "Arrange", selected = false, modifier = Modifier.focusRequester(arrangeFocus), onClick = onArrange)
         },
     ) {
         if (loading) {
@@ -175,7 +177,11 @@ fun HomeView(
                 CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
             }
         } else {
-            CuratedLanding(
+            if (nova) {
+                NovaHome(session, sections, completedItems, completedShows, watchlistItems, watchlistShows,
+                    onPlayItem, onPlayShow, onItem, onShow, onMore, onItemMenu, onShowMenu,
+                    { restoreContentFocus = it }, { sideNavigationFocus.requestFocus() }, arrangeFocus)
+            } else CuratedLanding(
                 session = session,
                 sections = sections,
                 completedItems = completedItems,
@@ -254,6 +260,21 @@ fun AppChrome(
             }
         }
     }
+    if (nova) {
+        Box(Modifier.fillMaxSize()) {
+            NovaRail(libraries, selected, resolvedNavFocusRequester, onHome, onLibrary, onDiscover,
+                onWatchlist, onHistory, onSearch, { sideNavigationHasFocus = it }, onSideNavigationExit) {
+                UserMenuButton(session, showUpdate, onUpdates, onScan, onLogout)
+            }
+            Column(Modifier.fillMaxSize().padding(start = NovaRailWidth)) {
+                if (selected != "home" && topBar == null) Spacer(Modifier.height(20.dp))
+                topBar?.invoke()
+                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) { content() }
+            }
+            if (headerActions != null) PageTopActions(headerActions)
+        }
+        return
+    }
     Box(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxSize()) {
             SideNavigation(
@@ -276,7 +297,8 @@ fun AppChrome(
                 onFocusChange = { sideNavigationHasFocus = it },
             )
             Column(Modifier.fillMaxSize()) {
-                PageTopActions(headerActions)
+                if (novaEdition && selected == "discover") Spacer(Modifier.height(20.dp))
+                else PageTopActions(headerActions)
                 topBar?.invoke()
                 Box(
                     Modifier
@@ -290,6 +312,7 @@ fun AppChrome(
         }
         CinnamonBrand(
             modifier = Modifier.align(Alignment.TopStart).padding(start = 26.dp, top = 24.dp),
+            showName = !novaEdition || selected != "discover",
             markSize = 42,
             fontSize = 21,
             collapsible = true,
@@ -317,6 +340,13 @@ fun SideNavigation(
     expansionSuppressed: Boolean = false,
     onFocusChange: (Boolean) -> Unit = {},
 ) {
+    if (nova) {
+        NovaRail(libraries, selected, firstFocusRequester, onHome, onLibrary, onDiscover, onWatchlist,
+            onHistory, onSearch, onFocusChange, onExit) {
+            UserMenuButton(session, showUpdate, onUpdates, onScan, onLogout)
+        }
+        return
+    }
     Column(
         Modifier
             // Drawn above the content so a focused item's label can extend
@@ -423,13 +453,17 @@ fun PageTopActions(headerActions: (@Composable () -> Unit)? = null) {
     Row(
         Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(if (nova) 52.dp else 64.dp)
             .padding(start = 26.dp, end = 32.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Spacer(Modifier.weight(1f))
         headerActions?.invoke()
+        if (nova) {
+            Spacer(Modifier.width(10.dp))
+            NovaClock()
+        }
     }
 }
 
@@ -495,6 +529,7 @@ fun WatchlistView(
     var restoreContentFocus by remember { mutableStateOf<FocusRequester?>(null) }
     val movieKeys = remember(movies) { movies.map { "movie:${it.id}" } }
     val showKeys = remember(shows) { shows.map { "show:${it.libraryId}:${it.title}" } }
+    val savedSelection = remember(filter, movies, shows, missing) { mutableStateOf<NovaTitle?>(null) }
     val targetKey = remember { memory.watchlistKey }
     var initialFocusPending by remember { mutableStateOf(targetKey != null) }
     val watchlistGridState = remember(filter, movieKeys, showKeys) {
@@ -540,7 +575,7 @@ fun WatchlistView(
         Column(Modifier.fillMaxSize().padding(horizontal = 32.dp)) {
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Watchlist", color = TextColor, fontSize = 22.sp, fontWeight = FontWeight.Black)
+                Text(if (nova) "My list" else "Watchlist", color = TextColor, fontSize = if (nova) 30.sp else 22.sp, fontWeight = FontWeight.Black)
                 WatchlistFilter.entries.forEach { option ->
                     Pill(option.label, option == filter, modifier = if (option == filter) Modifier.focusRequester(filters) else Modifier) {
                         initialFocusPending = false
@@ -560,71 +595,87 @@ fun WatchlistView(
                     filter == WatchlistFilter.Missing -> "No missing titles"
                     else -> "No watchlist items"
                 })
-            } else LazyVerticalGrid(
-                columns = GridCells.Adaptive(120.dp),
-                state = watchlistGridState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 28.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (movies.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        GridSectionHeader("Movies", "${movies.size} saved", compact = true)
+            } else Row(Modifier.fillMaxSize()) {
+                if (nova) {
+                    LaunchedEffect(movies, shows) {
+                        if (savedSelection.value == null) savedSelection.value = movies.firstOrNull()?.let { NovaTitle(item = it) }
+                            ?: shows.firstOrNull()?.let { NovaTitle(show = it) }
+                            ?: missing.firstOrNull()?.let { NovaTitle(missing = it) }
                     }
-                    gridItemsIndexed(movies, key = { _, item -> "movie:${item.id}" }) { index, item ->
-                        val requester = remember { FocusRequester() }
-                        val focusNow = initialFocusPending && movieKeys.getOrNull(index) == targetKey
-                        ItemCard(
-                            session = session,
-                            item = item,
-                            watched = completedItems.contains(item.id),
-                            watchlisted = watchlistItems.contains(item.id),
-                            autoFocus = focusNow,
-                            focusRequester = requester,
-                            onFocus = {
-                                restoreContentFocus = requester
-                                if (focusNow) initialFocusPending = false
-                                memory.watchlistKey = "movie:${item.id}"
-                            },
-                            onClick = { onItem(item) },
-                            onLongClick = { requester -> onItemMenu(item, requester) },
-                        )
-                    }
+                    NovaPreview(session, savedSelection, Modifier.fillMaxWidth(.35f).padding(end = 22.dp, bottom = 24.dp))
                 }
-                if (shows.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        GridSectionHeader("TV Shows", "${shows.size} saved", compact = true)
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(if (nova) 104.dp else 120.dp),
+                    state = watchlistGridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (movies.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            GridSectionHeader("Movies", "${movies.size} saved", compact = true)
+                        }
+                        gridItemsIndexed(movies, key = { _, item -> "movie:${item.id}" }) { index, item ->
+                            val requester = remember { FocusRequester() }
+                            val focusNow = initialFocusPending && movieKeys.getOrNull(index) == targetKey
+                            ItemCard(
+                                session = session,
+                                item = item,
+                                watched = completedItems.contains(item.id),
+                                watchlisted = watchlistItems.contains(item.id),
+                                autoFocus = focusNow,
+                                focusRequester = requester,
+                                onFocus = {
+                                    restoreContentFocus = requester
+                                    if (focusNow) initialFocusPending = false
+                                    if (nova) savedSelection.value = NovaTitle(item = item)
+                                    memory.watchlistKey = "movie:${item.id}"
+                                },
+                                onClick = { onItem(item) },
+                                onLongClick = { requester -> onItemMenu(item, requester) },
+                            )
+                        }
                     }
-                    gridItemsIndexed(shows, key = { _, show -> "show:${show.libraryId}:${show.title}" }) { index, show ->
-                        val requester = remember { FocusRequester() }
-                        val focusNow = initialFocusPending && showKeys.getOrNull(index) == targetKey
-                        ShowCard(
-                            session = session,
-                            show = show,
-                            watched = completedShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
-                            watchlisted = watchlistShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
-                            autoFocus = focusNow,
-                            focusRequester = requester,
-                            onFocus = {
-                                restoreContentFocus = requester
-                                if (focusNow) initialFocusPending = false
-                                memory.watchlistKey = "show:${show.libraryId}:${show.title}"
-                            },
-                            onClick = { onShow(show) },
-                            onLongClick = { requester -> onShowMenu(show, requester) },
-                        )
+                    if (shows.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            GridSectionHeader("TV Shows", "${shows.size} saved", compact = true)
+                        }
+                        gridItemsIndexed(shows, key = { _, show -> "show:${show.libraryId}:${show.title}" }) { index, show ->
+                            val requester = remember { FocusRequester() }
+                            val focusNow = initialFocusPending && showKeys.getOrNull(index) == targetKey
+                            ShowCard(
+                                session = session,
+                                show = show,
+                                watched = completedShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
+                                watchlisted = watchlistShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
+                                autoFocus = focusNow,
+                                focusRequester = requester,
+                                onFocus = {
+                                    restoreContentFocus = requester
+                                    if (focusNow) initialFocusPending = false
+                                    if (nova) savedSelection.value = NovaTitle(show = show)
+                                    memory.watchlistKey = "show:${show.libraryId}:${show.title}"
+                                },
+                                onClick = { onShow(show) },
+                                onLongClick = { requester -> onShowMenu(show, requester) },
+                            )
+                        }
                     }
-                }
-                if (missing.isNotEmpty() && session != null) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
-                        GridSectionHeader("Missing", "${missing.size} saved", compact = true)
-                    }
-                    gridItemsIndexed(missing, key = { _, title -> "missing:${title.identity()}" }) { _, title ->
-                        val requester = remember { FocusRequester() }
-                        DiscoverCard(session, title, Modifier.focusRequester(requester),
-                            onFocus = { restoreContentFocus = requester; memory.watchlistKey = null },
-                            onClick = { selected = title })
+                    if (missing.isNotEmpty() && session != null) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            GridSectionHeader("Missing", "${missing.size} saved", compact = true)
+                        }
+                        gridItemsIndexed(missing, key = { _, title -> "missing:${title.identity()}" }) { _, title ->
+                            val requester = remember { FocusRequester() }
+                            DiscoverCard(session, title, Modifier.focusRequester(requester),
+                                onFocus = {
+                                    if (nova) savedSelection.value = NovaTitle(missing = title)
+                                    restoreContentFocus = requester
+                                    memory.watchlistKey = null
+                                },
+                                onClick = { selected = title })
+                        }
                     }
                 }
             }
@@ -730,6 +781,7 @@ fun HistoryView(
                     itemsIndexed(result.items, key = { index, entry -> "${entry.id}:$index" }) { index, entry ->
                         val requester = remember { FocusRequester() }
                         HistoryListRow(
+                            session = session,
                             entry = entry,
                             autoFocus = index == restoreIndex.coerceAtMost(result.items.lastIndex),
                             focusRequester = requester,
@@ -754,6 +806,7 @@ fun HistoryView(
 
 @Composable
 private fun HistoryListRow(
+    session: Session?,
     entry: WatchHistoryEntry,
     autoFocus: Boolean,
     focusRequester: FocusRequester,
@@ -770,9 +823,9 @@ private fun HistoryListRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(66.dp)
+            .height(if (novaEdition) 98.dp else 66.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.Transparent)
+            .background(if (novaEdition) (if (focused) Surface3 else SurfaceColor) else Color.Transparent)
             .border(1.dp, if (focused) Accent else Color.Transparent, RoundedCornerShape(12.dp))
             .focusRequester(focusRequester)
             .onFocusChanged {
@@ -785,14 +838,22 @@ private fun HistoryListRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(
+        if (novaEdition && entry.item != null) {
+            val title = remember(entry.item) { NovaTitle(item = entry.item) }
+            Box(Modifier.size(144.dp, 80.dp).clip(CardShape).background(Surface2)) {
+                SizedAsyncImage(title.backdrop(session), null, Modifier.fillMaxSize(), ContentScale.Crop,
+                    320, 180, session?.token.orEmpty())
+                val progress = LocalResumeProgress.current[entry.item.id] ?: 0f
+                if (progress > 0) PosterProgressBar(progress)
+            }
+        } else Icon(
             if (entry.kind == "movie") Icons.Filled.Movie else Icons.Filled.LiveTv,
             contentDescription = entry.kind,
             tint = if (entry.kind == "movie") Accent else Teal,
             modifier = Modifier.size(22.dp),
         )
         Column(Modifier.weight(1f)) {
-            Text(entry.title, color = TextColor, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(entry.title, color = TextColor, fontSize = if (novaEdition) 19.sp else 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val details = listOfNotNull(
                 entry.subtitle.takeIf { it.isNotBlank() },
                 entry.year.takeIf { it > 0 }?.toString(),
@@ -851,8 +912,15 @@ internal fun LibraryPageView(
     var restoreGridFocus by remember(activeLibrary.id, selectedGenre) { mutableStateOf<FocusRequester?>(null) }
     // Held as a State object and read only inside BrowseBackdropLayer: reading
     // it here recomposed the whole library page on every D-pad move.
+    val selectedTitle = remember(browser.query) { mutableStateOf<NovaTitle?>(null) }
+    LaunchedEffect(browser.query, items.firstOrNull()?.id, shows.firstOrNull()?.title) {
+        if (nova && selectedTitle.value == null) {
+            selectedTitle.value = items.firstOrNull()?.let { NovaTitle(item = it) }
+                ?: shows.firstOrNull()?.let { NovaTitle(show = it) }
+        }
+    }
     val focusedBackdrop = remember(activeLibrary.id) { mutableStateOf<BrowseBackdropPreview?>(null) }
-    var focusedAlphabetLetter by remember(activeLibrary.id, selectedGenre, selectedSort) { mutableStateOf<String?>(null) }
+    val focusedAlphabetLetter = remember(activeLibrary.id, selectedGenre, selectedSort) { mutableStateOf<String?>(null) }
     var suppressSideNavigationExpansion by remember { mutableStateOf(false) }
     var filterMenuOpen by remember(activeLibrary.id) { mutableStateOf(false) }
     var gridEntryFocusPending by remember(activeLibrary.id) { mutableStateOf(true) }
@@ -866,7 +934,7 @@ internal fun LibraryPageView(
         }
     }
     Box(Modifier.fillMaxSize().background(Bg)) {
-        BrowseBackdropLayer(session, focusedBackdrop)
+        if (!nova) BrowseBackdropLayer(session, focusedBackdrop)
         AppChrome(
             session,
             libraries,
@@ -889,28 +957,31 @@ internal fun LibraryPageView(
             suppressSideNavigationExpansion = suppressSideNavigationExpansion,
             backShortcutEnabled = !filterMenuOpen,
             topBar = {
-                LibraryFilterBar(
-                    activeLibrary = activeLibrary,
-                    count = if (alphabet.isEmpty()) browser.rows.size else alphabet.sumOf { it.count },
-                    partial = alphabet.isEmpty() && (browser.more || browser.start > 0),
-                    loading = loading,
-                    selectedGenre = selectedGenre,
-                    selectedDecades = selectedDecades,
-                    selectedSort = selectedSort,
-                    selectedMinRating = selectedMinRating,
-                    selectedSeenStatus = selectedSeenStatus,
-                    genres = genres,
-                    decades = decades,
-                    firstFocusRequester = filterFocusRequester,
-                    onApply = onFilters,
-                    onMenuOpenChange = { open ->
-                        filterMenuOpen = open
-                        suppressSideNavigationExpansion = open
-                    },
-                )
+                Box(if (nova) Modifier.fillMaxWidth().fillMaxHeight(.41f) else Modifier) {
+                    if (nova) NovaWallPreview(session, selectedTitle)
+                    LibraryFilterBar(
+                        activeLibrary = activeLibrary,
+                        count = if (alphabet.isEmpty()) browser.rows.size else alphabet.sumOf { it.count },
+                        partial = alphabet.isEmpty() && (browser.more || browser.start > 0),
+                        loading = loading,
+                        selectedGenre = selectedGenre,
+                        selectedDecades = selectedDecades,
+                        selectedSort = selectedSort,
+                        selectedMinRating = selectedMinRating,
+                        selectedSeenStatus = selectedSeenStatus,
+                        genres = genres,
+                        decades = decades,
+                        firstFocusRequester = filterFocusRequester,
+                        onApply = onFilters,
+                        onMenuOpenChange = { open ->
+                            filterMenuOpen = open
+                            suppressSideNavigationExpansion = open
+                        },
+                    )
+                }
             },
         ) {
-            Box(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize()) {
                 if (loading) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
@@ -940,12 +1011,14 @@ internal fun LibraryPageView(
                             watched = completedShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
                             watchlisted = watchlistShows.contains("${show.libraryId}\n${show.title.lowercase()}"),
                             autoFocus = autoFocus,
+                            posterOnly = nova,
                             focusRequester = focusRequester,
                             onFocus = {
                                 gridEntryFocusPending = false
                                 restoreGridFocus = focusRequester
-                                focusedAlphabetLetter = alphabetRailLetter(show.title, show.sortTitle)
-                                focusedBackdrop.value = show.backdropPreview()
+                                focusedAlphabetLetter.value = alphabetRailLetter(show.title, show.sortTitle)
+                                if (nova) selectedTitle.value = NovaTitle(show = show)
+                                else focusedBackdrop.value = show.backdropPreview()
                             },
                             onLeftEdge = if (column == 0) {
                                 {
@@ -992,12 +1065,14 @@ internal fun LibraryPageView(
                             watched = completedItems.contains(item.id),
                             watchlisted = watchlistItems.contains(item.id),
                             autoFocus = autoFocus,
+                            posterOnly = nova,
                             focusRequester = focusRequester,
                             onFocus = {
                                 gridEntryFocusPending = false
                                 restoreGridFocus = focusRequester
-                                focusedAlphabetLetter = alphabetRailLetter(item.title, item.sortTitle)
-                                focusedBackdrop.value = item.backdropPreview()
+                                focusedAlphabetLetter.value = alphabetRailLetter(item.title, item.sortTitle)
+                                if (nova) selectedTitle.value = NovaTitle(item = item)
+                                else focusedBackdrop.value = item.backdropPreview()
                             },
                             onLeftEdge = if (column == 0) {
                                 {
@@ -1070,6 +1145,10 @@ private fun BrowseBackdropLayer(session: Session?, target: State<BrowseBackdropP
             heightPx = if (shown.type == "backdrop") 540 else 600,
             authToken = session.token,
         )
+    }
+    if (nova) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Bg))))
+        return
     }
     Box(
         Modifier.fillMaxSize().background(
@@ -1149,7 +1228,8 @@ fun LibraryFilterBar(
             filterReloadPending = false
         }
     }
-    val countLabel = "$count${if (partial) "+" else ""} ${if (activeLibrary.type == "tv") "shows" else "movies"}"
+    val noun = if (activeLibrary.type == "tv") "show" else "movie"
+    val countLabel = "$count${if (partial) "+" else ""} $noun${if (count == 1 && !partial) "" else "s"}"
     val selectedGenres = splitSelectedGenres(selectedGenre)
     val genreLabel = when (selectedGenres.size) {
         0 -> "Genre: All"
@@ -1210,16 +1290,17 @@ fun LibraryFilterBar(
         // Scrolls rather than squeezing: long library names and filter labels
         // ("Sort: IMDb rating highest") pushed the last pills off screen.
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().then(if (nova) Modifier else Modifier.horizontalScroll(rememberScrollState())),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // Two controls instead of five pills: sorting, and one filter
             // drawer that says how many filters are on.
-            Text(activeLibrary.name, color = TextColor, fontSize = 24.sp, fontWeight = FontWeight.Black)
+            Text(activeLibrary.name, color = TextColor, fontSize = 24.sp, fontWeight = FontWeight.Black,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = if (nova) Modifier.widthIn(max = 240.dp) else Modifier)
             Text(countLabel, color = Muted, fontSize = 14.sp)
-            Spacer(Modifier.width(14.dp))
-            Pill(text = "Sort: ${sortLabel(selectedSort)}", selected = selectedSort.isNotBlank(), modifier = Modifier.focusRequester(sortFocus), onClick = { openDrawer(LibraryFilterPage.Sort, sortFocus) })
+            if (nova) Spacer(Modifier.weight(1f)) else Spacer(Modifier.width(14.dp))
+            Pill(text = if (nova) sortLabel(selectedSort) else "Sort: ${sortLabel(selectedSort)}", selected = selectedSort.isNotBlank(), modifier = Modifier.focusRequester(sortFocus), onClick = { openDrawer(LibraryFilterPage.Sort, sortFocus) })
             Pill(text = if (activeFilters == 0) "Filter" else "Filter \u00b7 $activeFilters active", selected = activeFilters > 0, modifier = Modifier.focusRequester(filterFocus), onClick = { openDrawer(LibraryFilterPage.Root, filterFocus) })
             if (activeFilters > 0) {
                 Pill(text = "Clear", selected = false, onClick = {
@@ -1227,6 +1308,10 @@ fun LibraryFilterBar(
                     restoreFocus = filterFocus
                     onApply(selectedSort, "", 0.0, "", "")
                 })
+            }
+            if (nova) {
+                Spacer(Modifier.width(8.dp))
+                NovaClock()
             }
         }
         drawerPage?.let { page ->
@@ -1348,7 +1433,7 @@ private fun LibraryFilterDrawer(
             contentAlignment = Alignment.CenterEnd,
         ) {
             Column(
-                Modifier.fillMaxHeight().width(356.dp).background(Bg.copy(alpha = .98f)).border(1.dp, Color.White.copy(alpha = .10f)).padding(horizontal = 28.dp, vertical = 42.dp),
+                Modifier.tvDrawerPanel(),
             ) {
                 Text(if (page == LibraryFilterPage.Sort) "SORT" else "FILTERS", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Black)
                 Spacer(Modifier.height(7.dp))
@@ -1411,7 +1496,7 @@ private fun tvExclusionSizeLabel(bytes: Long): String {
 }
 
 @Composable
-private fun UserMenuButton(
+internal fun UserMenuButton(
     session: Session?,
     showUpdate: Boolean,
     onUpdates: () -> Unit,
@@ -1437,7 +1522,7 @@ private fun UserMenuButton(
         if (avatar.isNotBlank()) {
             AvatarButton(url = avatar, session = session, selected = open, focusRequester = buttonFocus, onClick = { open = true })
         } else {
-            Pill(text = session.userDisplayName(), selected = open, modifier = Modifier.focusRequester(buttonFocus), onClick = { open = true })
+            Pill(text = if (novaEdition) session.userDisplayName().take(1).uppercase() else session.userDisplayName(), selected = open, modifier = Modifier.focusRequester(buttonFocus), onClick = { open = true })
         }
         if (open) {
             UserMenuDrawer(
@@ -1623,12 +1708,7 @@ private fun UserMenuDrawer(
             contentAlignment = Alignment.CenterEnd,
         ) {
             Column(
-                Modifier
-                    .fillMaxHeight()
-                    .width(356.dp)
-                    .background(Bg.copy(alpha = .98f))
-                    .border(1.dp, Color.White.copy(alpha = .10f))
-                    .padding(horizontal = 28.dp, vertical = 42.dp),
+                Modifier.tvDrawerPanel(),
                 verticalArrangement = Arrangement.Top,
             ) {
                 Text(
@@ -1821,7 +1901,7 @@ private fun HomeHero(
     var selectedAction by remember { mutableStateOf(0) }
     LaunchedEffect(autoFocus) {
         if (autoFocus) {
-            delay(200)
+            androidx.compose.runtime.withFrameNanos { }
             runCatching { heroRequester.requestFocus() }
         }
     }
@@ -1839,14 +1919,12 @@ private fun HomeHero(
     val pick = picks.getOrNull(index) ?: picks.firstOrNull() ?: return
     Box(
         Modifier
-            .padding(start = 24.dp, end = 28.dp, top = 5.dp, bottom = 8.dp)
+            .then(if (nova) Modifier else Modifier.padding(start = 24.dp, end = 28.dp, top = 5.dp, bottom = 8.dp))
             .fillMaxWidth()
             // 324dp left room for only a sliver of the first shelf on a 540dp
             // tall TV layout; at 250dp the first row of posters shows whole.
-            .height(250.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Surface2)
-            .border(2.dp, Color.Transparent, RoundedCornerShape(14.dp))
+            .height(if (nova) 238.dp else 250.dp)
+            .then(if (nova) Modifier else Modifier.clip(RoundedCornerShape(14.dp)).background(Surface2))
             .focusRequester(heroRequester)
             .onFocusChanged {
                 heroFocused = it.isFocused
@@ -1866,7 +1944,9 @@ private fun HomeHero(
                         }
                     }
                     Key.DirectionRight -> {
-                        selectedAction = 1
+                        if (nova && selectedAction == 1 && picks.size > 1) {
+                            onIndexChange((index + 1) % picks.size)
+                        } else selectedAction = 1
                         true
                     }
                     Key.DirectionDown -> onDpadDown?.invoke() ?: false
@@ -2192,6 +2272,7 @@ internal class BrowseMemory {
     var searchOptions = SearchOptions()
     var watchlistKey: String? = null
     var watchlistFilter = WatchlistFilter.All
+    val shelfKeys = mutableMapOf<String, Any>()
     var sectionId: String? = null
     var key: Any? = null
     var heroIndex = 0
@@ -2210,7 +2291,7 @@ private fun HomeSection.contentSize(): Int = maxOf(items.size, shows.size, entri
 
 // How many cards a row shows before More takes over. The shelf's own item count
 // decides how many there are to page through, not how many are on screen.
-private const val HomeShelfLimit = 10
+internal const val HomeShelfLimit = 10
 
 @Composable
 fun ItemShelfView(
@@ -2247,31 +2328,37 @@ fun ItemShelfView(
             EmptyState("No items")
             return@Column
         }
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(122.dp),
-            state = shelfGridState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 32.dp, vertical = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            gridItemsIndexed(items, key = { _, item -> item.id }) { index, item ->
-                val requester = remember { FocusRequester() }
-                val focusNow = initialFocusPending && item.id == targetId
-                ItemCard(
-                    session = session,
-                    item = item,
-                    watched = completedItems.contains(item.id),
-                    watchlisted = watchlistItems.contains(item.id),
-                    autoFocus = focusNow,
-                    focusRequester = requester,
-                    onFocus = {
-                        if (focusNow) initialFocusPending = false
-                        memory.byTitle[title] = item.id
-                    },
-                    onClick = { onItem(item) },
-                    onLongClick = { onItemMenu(item, requester) },
-                )
+        val selection = remember(title, items) { mutableStateOf<NovaTitle?>(null) }
+        Row(Modifier.fillMaxSize()) {
+            if (nova) NovaPreview(session, selection,
+                Modifier.fillMaxWidth(.37f).padding(start = 32.dp, top = 18.dp, bottom = 24.dp))
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(if (nova) 104.dp else 122.dp),
+                state = shelfGridState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 32.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                gridItemsIndexed(items, key = { _, item -> item.id }) { index, item ->
+                    val requester = remember { FocusRequester() }
+                    val focusNow = initialFocusPending && item.id == targetId
+                    ItemCard(
+                        session = session,
+                        item = item,
+                        watched = completedItems.contains(item.id),
+                        watchlisted = watchlistItems.contains(item.id),
+                        autoFocus = focusNow,
+                        focusRequester = requester,
+                        onFocus = {
+                            if (focusNow) initialFocusPending = false
+                            if (nova) selection.value = NovaTitle(item = item)
+                            memory.byTitle[title] = item.id
+                        },
+                        onClick = { onItem(item) },
+                        onLongClick = { onItemMenu(item, requester) },
+                    )
+                }
             }
         }
     }
@@ -2300,7 +2387,7 @@ fun <T> PosterShelf(
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(title, color = TextColor, fontSize = 16.sp, fontWeight = FontWeight.Black)
+            Text(title, color = TextColor, fontSize = if (nova) 19.sp else 16.sp, fontWeight = FontWeight.Black)
             Text(subtitle, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 2.dp))
         }
         val rowSpec = LocalRowBringIntoViewSpec.current ?: LocalBringIntoViewSpec.current

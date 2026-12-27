@@ -22,7 +22,10 @@ internal data class CaramelFacts(
     val overview: String = "",
     val runtime: Int = 0,
     val year: Int = 0,
-)
+    val rating: Double = 0.0,
+) {
+    val scoreLabel: String get() = if (rating > 0) "TMDb %.1f".format(rating) else ""
+}
 
 internal fun parseCaramelFacts(row: JSONObject, locale: Locale = Locale.getDefault()): CaramelFacts {
     fun names(key: String, field: String? = null): List<String> {
@@ -43,6 +46,7 @@ internal fun parseCaramelFacts(row: JSONObject, locale: Locale = Locale.getDefau
         overview = if (row.isNull("overview")) "" else row.optString("overview").trim(),
         runtime = row.optInt("runtime").takeIf { it > 0 } ?: row.optJSONArray("episode_run_time")?.optInt(0) ?: 0,
         year = date.take(4).toIntOrNull() ?: 0,
+        rating = row.optDouble("vote_average", 0.0),
     )
 }
 
@@ -53,6 +57,18 @@ internal class CaramelMetadata(session: Session) {
     private val cache = LruCache<String, CaramelFacts>(100)
     private val slots = Semaphore(3)
     private val locks = mutableMapOf<String, Mutex>()
+
+    var revision by mutableStateOf(0)
+        private set
+
+    fun cachedGenres(kind: String, id: Int) = genreTags(cache.get("$kind/$id")?.genres.orEmpty())
+
+    fun cachedGenres(entry: TraktEntry): List<String> {
+        val id = if (entry.kind == "episode") entry.showTmdbId else entry.tmdbId
+        return genreTags(entry.genres.ifBlank {
+            cache.get("${entry.requestKind}/$id")?.genres.orEmpty().ifBlank { entry.item?.genres.orEmpty() }
+        })
+    }
 
     @Composable
     fun facts(kind: String, id: Int, immediate: Boolean = false): CaramelFacts {
@@ -65,7 +81,10 @@ internal class CaramelMetadata(session: Session) {
             try {
                 lock.withLock {
                     value = cache.get(key) ?: slots.withPermit {
-                        api.caramelFacts(kind, id).also { cache.put(key, it) }
+                        api.caramelFacts(kind, id).also {
+                            cache.put(key, it)
+                            revision++
+                        }
                     }
                 }
             } catch (e: CancellationException) {

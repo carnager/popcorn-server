@@ -568,7 +568,7 @@ private fun AccountScreens(account: SessionViewModel) {
         var backoff = 2000L
         while (true) {
             val registered = try {
-                api.registerDevice(deviceId.ifBlank { null }, shieldDeviceName())
+                api.registerDevice(deviceId.ifBlank { null }, if (novaEdition) "${android.os.Build.MODEL} · Nova" else shieldDeviceName())
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -756,6 +756,9 @@ private fun AccountScreens(account: SessionViewModel) {
     LaunchedEffect(startupAttempt) {
         val active = session ?: return@LaunchedEffect
         loading = true
+        // Overlap the first request with disk reads. The cached UI remains
+        // available even while an unreachable server is timing out.
+        val firstRequest = async { runCatching { Api(active).home() } }
         val cachedLibraries = withContext(Dispatchers.IO) { AppCache.readLibraries(context, active) }
         if (cachedLibraries.isNotEmpty()) {
             libraries = cachedLibraries
@@ -768,8 +771,8 @@ private fun AccountScreens(account: SessionViewModel) {
         // Only a rejected token sends you to login. A server that is down or
         // restarting is waited out, so restarting popcornd never costs a login.
         var backoff = 2_000L
+        var result = firstRequest.await()
         while (true) {
-            val result = runCatching { Api(active).home() }
             val payload = result.getOrNull()
             if (payload != null) {
                 // Cached home may have let you browse on while this retried.
@@ -785,6 +788,7 @@ private fun AccountScreens(account: SessionViewModel) {
             loading = false
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(30_000L)
+            result = runCatching { Api(active).home() }
         }
     }
 
@@ -958,6 +962,7 @@ private fun AccountScreens(account: SessionViewModel) {
             is Screen.Detail -> returnFromDetail(s)
             is Screen.ItemShelf -> screen = s.returnTo ?: Screen.Home
             is Screen.Actor -> screen = s.returnTo
+            is Screen.Filmography -> screen = s.returnTo
             is Screen.Player -> returnFromPlayer()
             is Screen.SidecarPlayer -> screen = s.returnScreen
             else -> screen = Screen.Home
@@ -1144,7 +1149,9 @@ private fun AccountScreens(account: SessionViewModel) {
             onLogout = ::logout,
         ) {
             session?.let { active ->
-                DiscoverView(active, discover, appVisible, requestsRevision, onWatchlistChanged = { refreshWatchlist(active) }, onOpenShow = {
+                DiscoverView(active, discover, appVisible, requestsRevision,
+                    onPerson = { screen = Screen.Filmography(it, Screen.Discover) },
+                    onWatchlistChanged = { refreshWatchlist(active) }, onOpenShow = {
                     showFocusSeason = null
                     screen = Screen.Show(it, Screen.Discover)
                 }) { item ->
@@ -1343,7 +1350,21 @@ private fun AccountScreens(account: SessionViewModel) {
             completedItems = completedItems,
             watchlistItems = watchlistItems,
         )
+        is Screen.Filmography -> key(current) {
+            session?.let { active ->
+                FilmographyView(active, current.person, current.state,
+                    onBack = { screen = current.returnTo },
+                    onPerson = { screen = Screen.Filmography(it, current) },
+                    onOpen = { screen = Screen.Detail(it, current) },
+                    onOpenShow = {
+                        showFocusSeason = null
+                        screen = Screen.Show(it, current)
+                    },
+                    onWatchlistChanged = { refreshWatchlist(active) })
+            }
+        }
         is Screen.Actor -> ActorView(
+            onFilmography = { screen = Screen.Filmography(it, current) },
             session = session,
             actor = current.actor,
             completedItems = completedItems,

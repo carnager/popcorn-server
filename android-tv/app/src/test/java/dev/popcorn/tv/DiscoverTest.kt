@@ -51,6 +51,8 @@ class DiscoverTest {
                         "GET /caramel/api/v1/tmdb/trailer/movie/42?language=de-DE" -> """{"key":"abc_DEF-123"}"""
                         "GET /caramel/api/v1/tmdb/movie/42?language=de-DE" ->
                             """{"overview":"Ein Film","genres":[{"name":"Drama"},{"name":"Komödie"},{"name":"Drama"},{"name":""}]}"""
+                        "GET /caramel/api/v1/tmdb/person/7?language=de-DE" ->
+                            """{"combined_credits":{"cast":[{"media_type":"movie","id":1,"title":"Film","character":"Lead"},{"media_type":"movie","id":42,"title":"Title","character":"Guest"}]}}"""
                         "GET /caramel/api/v1/catalog" -> """{"preferences":{"language":"de-DE"}}"""
                         "GET /caramel/api/v1/wishlist" -> """["movie/1","tv/3"]"""
                         "GET /caramel/api/v1/tmdb/saved" -> """{"tv/3":{"name":"Saved show","poster":"/saved.jpg"}}"""
@@ -63,7 +65,7 @@ class DiscoverTest {
                             """{"items":[{"kind":"episode","target":"tv/3/1/5","title":"Pilot","showTitle":"Series"}]}"""
                         "GET /caramel/api/v1/history" ->
                             """{"plays":[{"id":6,"target":"tv/3/1/5","name":"Show","watched":"2026-12-01T10:00:00Z"}],"ratings":{}}"""
-                        "GET /api/requests?mine=1" -> """[{"kind":"movie","id":9,"status":"pending"}]"""
+                        "GET /api/requests?mine=1" -> """[{"kind":"movie","tmdbId":42,"id":9,"status":"pending"}]"""
                         else -> "{}"
                     }.toByteArray()
                     val output = socket.getOutputStream()
@@ -120,6 +122,12 @@ class DiscoverTest {
             assertEquals(1998, mix.year)
             assertEquals("Ähnlich wie Regen + Sonne · Drama", mix.reason)
             assertTrue(DiscoverAction.Hide in mix.actions(DiscoverTab.Mixer, Session("test", "token")))
+            assertFalse(calls.drop(before).any { it.first.startsWith("POST /api/requests") })
+            val credits = api.filmography(7)
+            assertTrue(credits.first().title.inLibrary)
+            assertEquals(61L, credits.first().title.libraryItemId)
+            assertEquals("pending", credits.last().title.status)
+            assertFalse(credits.last().title.canRequest)
             assertFalse(calls.drop(before).any { it.first.startsWith("POST /api/requests") })
             val caramel = dev.popcorn.api.Caramel("http://127.0.0.1:${server.localPort}", "test-token")
             assertEquals("https://www.youtube.com/watch?v=abc_DEF-123", caramel.trailerUrl("movie", "42", "Film", 2026, true))

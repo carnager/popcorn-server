@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
@@ -57,7 +58,7 @@ internal class DiscoverState {
 @Composable
 internal fun DiscoverView(
     session: Session, state: DiscoverState, visible: Boolean, requestsRevision: Long,
-    onWatchlistChanged: () -> Unit, onOpenShow: (ShowSummary) -> Unit, onOpen: (PopItem) -> Unit,
+    onPerson: (FilmPerson) -> Unit, onWatchlistChanged: () -> Unit, onOpenShow: (ShowSummary) -> Unit, onOpen: (PopItem) -> Unit,
 ) {
     val api = remember(session) { Api(session) }
     val tab = state.tab
@@ -109,52 +110,58 @@ internal fun DiscoverView(
         if (mixing) state.mixSearch = text else state.search = text
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            DiscoverTab.entries.forEach { entry ->
-                Pill(entry.label, tab == entry, modifier = if (tab == entry) Modifier.focusRequester(first) else Modifier) {
-                    if (tab == entry) refresh++ else {
-                        resetPosition()
-                        state.alternate = false
-                        state.tab = entry
-                    }
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (mixing) {
-                if (mix.size < 4) {
-                    TvTextField(search, "Add a movie · ${mix.size}/4", modifier = Modifier.width(240.dp), onChange = ::searchFor)
-                    VoiceSearch(::searchFor)
-                    if (search.isNotEmpty()) Pill("Clear", false) { searchFor(""); first.requestFocus() }
-                }
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    mix.forEach { movie ->
-                        Pill("${movie.title}  ×", true) {
-                            first.requestFocus()
+        if (novaEdition) {
+            CaramelToolbar(state, first, onReset = ::resetPosition, onRefresh = { refresh++ })
+        } else {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                DiscoverTab.entries.forEach { entry ->
+                    val modifier = if (tab == entry) Modifier.focusRequester(first) else Modifier
+                    val change: () -> Unit = {
+                        if (tab == entry) refresh++ else {
                             resetPosition()
-                            state.mix = mix - movie
+                            state.alternate = false
+                            state.tab = entry
                         }
                     }
+                    Pill(entry.label, tab == entry, modifier = modifier, onClick = change)
                 }
-            } else if (tab == DiscoverTab.Browse) {
-                TvTextField(search, "Search movies and TV shows", modifier = Modifier.width(262.dp), onChange = ::searchFor)
-                VoiceSearch(::searchFor)
-                if (search.isNotEmpty()) Pill("Clear", false) { searchFor(""); first.requestFocus() }
-                BrowseKind.entries.forEach { kind ->
-                    Pill(kind.label, browseKind == kind) { resetPosition(); state.browseKind = kind }
-                }
-            } else {
-                val filters = when (tab) {
-                    DiscoverTab.Requests -> "All requests" to "Mine"
-                    DiscoverTab.Upcoming -> "Airing soon" to "Upcoming picks"
-                    else -> "Movies" to "Shows"
-                }
-                Pill(filters.first, !alternate) { resetPosition(); state.alternate = false }
-                Pill(filters.second, alternate) { resetPosition(); state.alternate = true }
-                if (tab == DiscoverTab.Upcoming) Text("Trakt", color = Muted, fontSize = 13.sp)
             }
-            if (!mixing) Spacer(Modifier.weight(1f))
-            Pill("Refresh", false) { refresh++ }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (mixing) {
+                    if (mix.size < 4) {
+                        TvTextField(search, "Add a movie · ${mix.size}/4", modifier = Modifier.width(240.dp), onChange = ::searchFor)
+                        VoiceSearch(::searchFor)
+                        if (search.isNotEmpty()) Pill("Clear", false) { searchFor(""); first.requestFocus() }
+                    }
+                    Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        mix.forEach { movie ->
+                            Pill("${movie.title}  ×", true) {
+                                first.requestFocus()
+                                resetPosition()
+                                state.mix = mix - movie
+                            }
+                        }
+                    }
+                } else if (tab == DiscoverTab.Browse) {
+                    TvTextField(search, "Search movies and TV shows", modifier = Modifier.width(262.dp), onChange = ::searchFor)
+                    VoiceSearch(::searchFor)
+                    if (search.isNotEmpty()) Pill("Clear", false) { searchFor(""); first.requestFocus() }
+                    BrowseKind.entries.forEach { kind ->
+                        Pill(kind.label, browseKind == kind) { resetPosition(); state.browseKind = kind }
+                    }
+                } else {
+                    val filters = when (tab) {
+                        DiscoverTab.Requests -> "All requests" to "Mine"
+                        DiscoverTab.Upcoming -> "Airing soon" to "Upcoming picks"
+                        else -> "Movies" to "Shows"
+                    }
+                    Pill(filters.first, !alternate) { resetPosition(); state.alternate = false }
+                    Pill(filters.second, alternate) { resetPosition(); state.alternate = true }
+                    if (tab == DiscoverTab.Upcoming) Text("Trakt", color = Muted, fontSize = 13.sp)
+                }
+                if (!mixing) Spacer(Modifier.weight(1f))
+                Pill("Refresh", false) { refresh++ }
+            }
         }
         val rows = remember(titles, browseKind, mixing, mix, query) {
             if (mixing && query.isNotBlank()) titles?.filter { hit ->
@@ -175,85 +182,105 @@ internal fun DiscoverView(
             tab == DiscoverTab.Upcoming -> "Nothing coming up"
             else -> "No suggestions right now"
         }
-        if (message.isNotBlank()) Text(message, color = Muted, fontSize = 15.sp, maxLines = 2)
+        if (message.isNotBlank()) {
+            if (nova && rows.isNullOrEmpty()) {
+                Column(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(20.dp)).background(SurfaceColor)
+                    .padding(32.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                    NovaLabel(if (tab == DiscoverTab.Browse) "New this week" else tab.label)
+                    Text(message, color = TextColor, fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    if (error.isNotBlank()) FocusButton("Try again", false) { refresh++ }
+                }
+            } else Text(message, color = Muted, fontSize = 15.sp, maxLines = 2)
+        }
         if (!rows.isNullOrEmpty()) key(tab, alternate, query, browseKind, mix) {
             val start = remember {
                 if (tab == DiscoverTab.Browse && query.isEmpty() && !restore) {
                     rows.indexOfFirst { it.kind == "movie" }.coerceAtLeast(0)
                 } else state.index.coerceIn(rows.indices)
             }
-            var index by remember { mutableIntStateOf(start) }
-            val current = rows[index.coerceIn(rows.indices)]
-            val cardFocus = remember { FocusRequester() }
-            val cards = @Composable { position: Int, title: DiscoverTitle ->
-                val target = restore && position == start
-                DiscoverCard(session, title, if (target) Modifier.focusRequester(cardFocus) else Modifier,
-                    onFocus = { index = position; state.index = position },
-                    onClick = {
-                        if (mixing && query.isNotBlank()) {
-                            first.requestFocus()
-                            state.mix = mix + title
-                            searchFor("")
-                        } else selected = title
-                    })
-                if (target) LaunchedEffect(Unit) {
-                    cardFocus.requestFocus()
-                    restore = false
-                }
+            val cursor = remember { mutableIntStateOf(start) }
+            fun activate(title: DiscoverTitle) {
+                if (mixing && query.isNotBlank()) {
+                    first.requestFocus()
+                    state.mix = mix + title
+                    searchFor("")
+                } else selected = title
             }
-            if (tab == DiscoverTab.Requests || query.isNotBlank()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(130.dp), state = rememberLazyGridState(start),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(rows.size, key = if (tab == DiscoverTab.Requests) { i -> rows[i].requestId } else null) { i ->
-                        cards(i, rows[i])
+            if (nova) {
+                CaramelList(session, rows, start, restore, tab, cursor, first, {
+                    state.index = it
+                    restore = false
+                }, ::activate)
+            } else {
+                var index by cursor
+                val current = rows[index.coerceIn(rows.indices)]
+                val cardFocus = remember { FocusRequester() }
+                val cards = @Composable { position: Int, title: DiscoverTitle ->
+                    val target = restore && position == start
+                    DiscoverCard(session, title, if (target) Modifier.focusRequester(cardFocus) else Modifier,
+                        onFocus = { index = position; state.index = position },
+                        onClick = { activate(title) })
+                    if (target) LaunchedEffect(Unit) {
+                        cardFocus.requestFocus()
+                        restore = false
                     }
                 }
-            } else if (tab == DiscoverTab.Browse) {
-                DiscoverPreview(session, current, Modifier.height(112.dp))
-                val sections = remember(rows) { recentSections(rows) }
-                val scroll = rememberScrollState()
-                Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    sections.forEach { (kind, positions) ->
-                        key(kind) {
-                            val rowStart = positions.indexOf(start).coerceAtLeast(0)
-                            val section = remember { BringIntoViewRequester() }
-                            var focused by remember { mutableStateOf(false) }
-                            LaunchedEffect(focused) { if (focused) section.bringIntoView() }
-                            Column(Modifier.bringIntoViewRequester(section)
-                                .onFocusChanged { focused = it.hasFocus }.focusGroup(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("${kind.label} · Last 7 days", color = TextColor, fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold)
-                                LazyRow(state = rememberLazyListState(rowStart),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    contentPadding = PaddingValues(bottom = 12.dp)) {
-                                    items(positions.size) { i ->
-                                        val position = positions[i]
-                                        Box(Modifier.width(100.dp)) { cards(position, rows[position]) }
+                if (tab == DiscoverTab.Requests || query.isNotBlank()) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(130.dp), state = rememberLazyGridState(start),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        items(rows.size, key = if (tab == DiscoverTab.Requests) { i -> rows[i].requestId } else null) { i ->
+                            cards(i, rows[i])
+                        }
+                    }
+                } else if (tab == DiscoverTab.Browse) {
+                    DiscoverPreview(session, current, Modifier.height(112.dp))
+                    val sections = remember(rows) { recentSections(rows) }
+                    val scroll = rememberScrollState()
+                    Column(Modifier.weight(1f).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        sections.forEach { (kind, positions) ->
+                            key(kind) {
+                                val rowStart = positions.indexOf(start).coerceAtLeast(0)
+                                val section = remember { BringIntoViewRequester() }
+                                var focused by remember { mutableStateOf(false) }
+                                LaunchedEffect(focused) { if (focused) section.bringIntoView() }
+                                Column(Modifier.bringIntoViewRequester(section)
+                                    .onFocusChanged { focused = it.hasFocus }.focusGroup(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("${kind.label} · Last 7 days", color = TextColor, fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold)
+                                    LazyRow(state = rememberLazyListState(rowStart),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        contentPadding = PaddingValues(bottom = 12.dp)) {
+                                        items(positions.size) { i ->
+                                            val position = positions[i]
+                                            Box(Modifier.width(100.dp)) { cards(position, rows[position]) }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            } else {
-                DiscoverPreview(session, current, Modifier.weight(1f), mixing)
-                LazyRow(
-                    state = rememberLazyListState(start),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 26.dp),
-                ) {
-                    items(rows.size) { i -> Box(Modifier.width(110.dp)) { cards(i, rows[i]) } }
+                } else {
+                    DiscoverPreview(session, current, Modifier.weight(1f), mixing)
+                    LazyRow(
+                        state = rememberLazyListState(start),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(bottom = 26.dp),
+                    ) {
+                        items(rows.size) { i -> Box(Modifier.width(110.dp)) { cards(i, rows[i]) } }
+                    }
                 }
             }
         }
     }
     selected?.let { title ->
         DiscoverDialog(api, session, tab, title, onDismiss = { selected = null },
+            onPerson = if (novaEdition) ({ person -> state.restore = true; onPerson(person) }) else null,
             onOpen = { state.restore = true; onOpen(it) },
             onOpenShow = { state.restore = true; onOpenShow(it) },
             onWatchlist = { listed ->
@@ -327,11 +354,12 @@ internal fun DiscoverCard(session: Session, title: DiscoverTitle, modifier: Modi
 }
 
 @Composable
-private fun DiscoverPoster(session: Session, title: DiscoverTitle, modifier: Modifier) {
+internal fun DiscoverPoster(session: Session, title: DiscoverTitle, modifier: Modifier, thumbnail: Boolean = false) {
     Box(modifier.aspectRatio(2f / 3).clip(RoundedCornerShape(8.dp)).background(Surface2), contentAlignment = Alignment.Center) {
-        Text(title.title, color = Muted, modifier = Modifier.padding(12.dp), maxLines = 4)
+        if (!nova || title.posterUrl.isBlank()) Text(title.title, color = Muted, modifier = Modifier.padding(8.dp), maxLines = 4, overflow = TextOverflow.Ellipsis)
         if (title.posterUrl.startsWith("https://") || title.posterUrl.startsWith("http://")) {
-            SizedAsyncImage(title.posterUrl, title.title, Modifier.fillMaxSize(), ContentScale.Crop, 342, 513, authToken = session.posterToken(title.posterUrl))
+            SizedAsyncImage(title.posterUrl, title.title, Modifier.fillMaxSize(), ContentScale.Crop,
+                if (thumbnail) 96 else 342, if (thumbnail) 144 else 513, authToken = session.posterToken(title.posterUrl))
         }
     }
 }
@@ -399,7 +427,8 @@ private fun DiscoverSynopsis(title: DiscoverTitle) {
 internal fun DiscoverDialog(
     api: Api, session: Session, tab: DiscoverTab?, title: DiscoverTitle, onDismiss: () -> Unit,
     onOpen: (PopItem) -> Unit, onOpenShow: (ShowSummary) -> Unit,
-    onWatchlist: (Boolean) -> Unit, onAction: (DiscoverAction) -> Unit, onSent: (DiscoverTitle) -> Unit,
+    onWatchlist: (Boolean) -> Unit, onAction: (DiscoverAction) -> Unit,
+    onPerson: ((FilmPerson) -> Unit)? = null, onSent: (DiscoverTitle) -> Unit,
 ) {
     var confirm by remember(title.requestId, title.status) { mutableStateOf<DiscoverAction?>(null) }
     var ratings by remember { mutableStateOf<ExternalRatings?>(null) }
@@ -474,7 +503,7 @@ internal fun DiscoverDialog(
         LaunchedEffect(Unit) { trailer.requestFocus() }
         val shape = RoundedCornerShape(16.dp)
         Column(
-            Modifier.width(800.dp).heightIn(max = 480.dp).clip(shape).background(SurfaceColor)
+            Modifier.width(if (nova) 880.dp else 800.dp).heightIn(max = 480.dp).clip(shape).background(SurfaceColor)
                 .border(1.dp, Line, shape).padding(22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -482,7 +511,7 @@ internal fun DiscoverDialog(
             Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                 DiscoverPoster(session, details, Modifier.width(174.dp))
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text(details.title, color = TextColor, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(details.title, color = TextColor, fontSize = if (nova) 30.sp else 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(title.metadata, color = Accent, fontSize = 14.sp)
                     if (details.genres.isNotEmpty()) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -500,6 +529,14 @@ internal fun DiscoverDialog(
                         ratings?.metacriticRating?.takeIf { it > 0 }?.let { "Metacritic $it" },
                     )
                     if (scores.isNotEmpty()) Text(scores.joinToString("   "), color = TextColor, fontSize = 13.sp)
+                    if (onPerson != null && details.cast.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(details.cast.size, key = { details.cast[it].id }) { i ->
+                                val person = details.cast[i]
+                                Pill(person.name, false) { if (!sending) onPerson(person) }
+                            }
+                        }
+                    }
                     if (details.overview.isNotBlank()) DiscoverSynopsis(details)
                     if (title.reason.isNotBlank()) Text(title.reason, color = Muted, fontSize = 13.sp)
                     if (title.statusMessage.isNotBlank()) Text(title.statusMessage, color = Muted, fontSize = 13.sp)
@@ -659,3 +696,88 @@ internal fun DiscoverDialog(
 
 private fun Session.posterToken(url: String) =
     if (url.startsWith(server.trimEnd('/') + "/caramel/api/v1/tmdb/poster/")) token else ""
+
+// Keep the list live during key repeats. Only the large preview waits for focus to settle.
+@Composable
+private fun CaramelSelection(session: Session, rows: List<DiscoverTitle>, cursor: State<Int>,
+                             tab: DiscoverTab, modifier: Modifier) {
+    val index = cursor.value.coerceIn(rows.indices)
+    val hit = rows[index]
+    val score = hit.imdbRating.takeIf { it > 0 } ?: hit.rating
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(19.dp), verticalAlignment = Alignment.CenterVertically) {
+        var artwork by remember { mutableStateOf(hit) }
+        LaunchedEffect(hit) {
+            delay(140)
+            artwork = hit
+        }
+        DiscoverPoster(session, artwork, Modifier.fillMaxWidth(.39f))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NovaLabel(when {
+                tab == DiscoverTab.Requests -> hit.stage.ifBlank { "Request" }
+                tab == DiscoverTab.Mixer && hit.reason.isNotBlank() -> hit.reason
+                hit.inLibrary -> "In library"
+                hit.saved -> "On your list"
+                tab == DiscoverTab.Browse -> "New this week"
+                else -> tab.label
+            })
+            Text(hit.title, color = TextColor, fontSize = 26.sp, lineHeight = 28.sp,
+                fontWeight = FontWeight.Black, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            if (score > 0) Text("★ ${formatRating(score)}", color = Gold, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(hit.metadata, color = Muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+            val summary = hit.statusMessage.ifBlank { hit.overview.ifBlank { hit.reason } }
+            if (summary.isNotBlank()) Text(summary, color = TextColor.copy(.90f), fontSize = 14.sp,
+                lineHeight = 19.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun CaramelList(session: Session, rows: List<DiscoverTitle>, start: Int, restore: Boolean,
+                        tab: DiscoverTab, cursor: MutableIntState, tabs: FocusRequester, onPosition: (Int) -> Unit,
+                        onActivate: (DiscoverTitle) -> Unit) {
+    val list = rememberLazyListState(start)
+    val returned = remember { FocusRequester() }
+    Row(Modifier.fillMaxSize().padding(top = 4.dp, bottom = 22.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        CaramelSelection(session, rows, cursor, tab, Modifier.weight(1.25f).fillMaxHeight())
+        androidx.compose.foundation.lazy.LazyColumn(modifier = Modifier.weight(1f).fillMaxHeight(),
+            state = list, contentPadding = PaddingValues(4.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(rows.size, key = if (tab == DiscoverTab.Requests) { i -> rows[i].requestId } else null) { i ->
+                val title = rows[i]
+                var focused by remember { mutableStateOf(false) }
+                val highlighted = cursor.intValue == i
+                Row(Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (focused) TextColor else if (highlighted) Surface3 else SurfaceColor)
+                    .focusProperties { left = tabs }
+                    .then(if (i == start) Modifier.focusRequester(returned) else Modifier)
+                    .onFocusChanged {
+                        focused = it.hasFocus
+                        if (focused) {
+                            cursor.intValue = i
+                            onPosition(i)
+                        }
+                    }.tvActivate { onActivate(title) }.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text((i + 1).toString().padStart(2, '0'), color = if (focused) Bg else Accent,
+                        fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp))
+                    DiscoverPoster(session, title, Modifier.width(38.dp), thumbnail = true)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(title.title, color = if (focused) Bg else TextColor, fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title.metadata, color = if (focused) Surface3 else Muted, fontSize = 12.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (title.progress > 0 && title.status in listOf("downloading", "copying")) {
+                            Box(Modifier.fillMaxWidth().height(3.dp).background(Line)) {
+                                Box(Modifier.fillMaxWidth((title.progress / 100f).coerceIn(0f, 1f))
+                                    .fillMaxHeight().background(Accent))
+                            }
+                        }
+                    }
+                    if (title.saved) Icon(Icons.Filled.Bookmark, "Saved", Modifier.size(16.dp), if (focused) Bg else Teal)
+                }
+                if (restore && i == start) LaunchedEffect(Unit) { returned.requestFocus() }
+            }
+        }
+    }
+}

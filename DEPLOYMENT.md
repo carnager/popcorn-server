@@ -68,6 +68,32 @@ POPCORN_ANDROID_VERSION_NAME=v0.1.0-39-g6ce8f7d-dirty \
 scripts/release
 ```
 
+## Cinnamon Nova on Google TV
+
+Nova uses the Cinnamon TV app module, player, remote protocol and server API.
+It installs as `dev.popcorn.tv.nova` with its own preferences and login. The
+local build is optimized with R8 and signed with the Android debug key. Use
+the same key for subsequent installs to retain the session.
+
+From the repository root with JDK 21 selected, build and install on a paired
+Streamer using its ADB serial.
+
+```sh
+cd android-tv
+./gradlew :app:assembleNova :app:testNovaUnitTest
+adb -s "$STREAMER_SERIAL" install -r app/build/outputs/apk/nova/app-nova.apk
+```
+
+Nova defaults to the classic Cinnamon layout with a compact Caramel toolbar
+and illustrated History rows. Press Up from a Caramel tab to reach Search.
+To build the alternate poster wall and Home layout, add `-PnovaModern=true`
+to the Gradle command. Both layouts use the same Nova package and preferences.
+
+Open Cinnamon Nova and sign in manually or pair with Cinnamon Remote.
+The server may advertise the production TV APK. Nova checks the downloaded
+package name before starting the installer. Use the command above for Nova
+updates when the server publishes only Cinnamon.
+
 ## Android Release Signing
 
 Android release builds require a real signing key. Debug keys are not used for
@@ -241,7 +267,7 @@ published version.
 The user service runs:
 
 ```text
-/home/carnager/.local/bin/popcornd -config /home/carnager/.config/popcorn/popcornd.toml
+/usr/bin/popcornd -config /home/carnager/.config/popcorn/popcornd.toml
 ```
 
 Runtime paths:
@@ -251,19 +277,17 @@ config:   /home/carnager/.config/popcorn/popcornd.toml
 database: /home/carnager/.local/share/popcorn/database.db
 updates:  /home/carnager/.local/share/popcorn/updates/
 service:  /home/carnager/.config/systemd/user/popcornd.service
-binary:   /home/carnager/.local/bin/popcornd
+binary:   /usr/bin/popcornd
 ```
 
-Deploy a new server binary without racing the running executable:
+After upgrading the system package `popcorn-media`, restart the user service
+and verify the running executable.
 
 ```sh
-scp dist/<git-version>/popcornd gemenon:/home/carnager/.local/bin/popcornd.new
 ssh gemenon 'set -e
-systemctl --user stop popcornd
-mv /home/carnager/.local/bin/popcornd.new /home/carnager/.local/bin/popcornd
-chmod +x /home/carnager/.local/bin/popcornd
-systemctl --user start popcornd
+systemctl --user restart popcornd
 sleep 1
+readlink /proc/$(systemctl --user show popcornd -p MainPID --value)/exe
 systemctl --user --no-pager --full status popcornd | sed -n "1,12p"'
 ```
 

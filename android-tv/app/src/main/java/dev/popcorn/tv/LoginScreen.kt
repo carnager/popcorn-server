@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.text.font.FontWeight
@@ -38,9 +39,9 @@ import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
@@ -49,6 +50,14 @@ import org.json.JSONObject
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.util.UUID
+
+@Composable
+private fun loginButtonFrame(): Modifier {
+    if (!nova) return Modifier
+    var focused by remember { mutableStateOf(false) }
+    return Modifier.onFocusChanged { focused = it.isFocused }
+        .border(3.dp, if (focused) TextColor else Color.Transparent, RoundedCornerShape(50))
+}
 
 @Composable
 fun LoginView(initialServer: String, initialUsername: String = "", error: String, busy: Boolean = false, onLogin: (String, String, String) -> Unit, onQrLogin: (Session) -> Unit) {
@@ -65,10 +74,21 @@ fun LoginView(initialServer: String, initialUsername: String = "", error: String
     // Nothing had focus on the first screen, so the first D-pad press only
     // found the buttons.
     val chooseFocus = remember { FocusRequester() }
+    val manualFocus = remember { FocusRequester() }
+    fun abandonPairing() {
+        setupJob?.cancel()
+        runCatching { setupSocket?.close() }
+        setupPayload = ""
+        setupAddress = ""
+        qrError = ""
+        mode = "choose"
+    }
+    androidx.activity.compose.BackHandler(enabled = mode != "choose") { abandonPairing() }
     LaunchedEffect(mode) {
-        if (mode == "choose") {
-            delay(120)
-            runCatching { chooseFocus.requestFocus() }
+        androidx.compose.runtime.withFrameNanos { }
+        when (mode) {
+            "choose" -> chooseFocus.requestFocus()
+            "manual" -> manualFocus.requestFocus()
         }
     }
 
@@ -100,6 +120,7 @@ fun LoginView(initialServer: String, initialUsername: String = "", error: String
             }.onSuccess {
                 onQrLogin(it)
             }.onFailure {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 if (qrError.isBlank()) qrError = it.message ?: "Phone setup failed"
             }
         }
@@ -114,10 +135,12 @@ fun LoginView(initialServer: String, initialUsername: String = "", error: String
 
     Box(
         modifier = Modifier.fillMaxSize().background(Bg),
-        contentAlignment = Alignment.Center,
+        contentAlignment = if (nova) Alignment.CenterEnd else Alignment.Center,
     ) {
+        if (nova) NovaWelcome()
         Column(
             modifier = Modifier
+                .then(if (nova) Modifier.padding(end = 54.dp) else Modifier)
                 .width(if (mode == "qr") 440.dp else 360.dp)
                 .clip(CardShape)
                 .background(SurfaceColor)
@@ -126,28 +149,34 @@ fun LoginView(initialServer: String, initialUsername: String = "", error: String
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            CinnamonBrand(markSize = 48, fontSize = 26)
+            if (nova) {
+                Text(when (mode) {
+                    "qr" -> "Pair your phone"
+                    "manual" -> "Server details"
+                    else -> "Sign in"
+                }, color = TextColor, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            } else CinnamonBrand(markSize = 48, fontSize = 26)
             Spacer(Modifier.height(4.dp))
 
             when (mode) {
                 "manual" -> {
-                    TvTextField(server, "Server URL", onChange = { server = it })
+                    TvTextField(server, "Server URL", modifier = Modifier.fillMaxWidth().focusRequester(manualFocus), onChange = { server = it })
                     TvTextField(username, "Username", onChange = { username = it })
                     TvTextField(password, "Password", password = true, onChange = { password = it })
                     Spacer(Modifier.height(2.dp))
                     Button(
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        modifier = loginButtonFrame().fillMaxWidth().height(40.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = if (nova) RoundedCornerShape(50) else RoundedCornerShape(6.dp),
                         // Ignore repeat presses while a sign-in is in flight.
                         onClick = { if (!busy) onLogin(server, username, password) },
                     ) {
                         Text(if (busy) "Signing in\u2026" else "Sign In", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Button(
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        modifier = loginButtonFrame().fillMaxWidth().height(40.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Surface2, contentColor = TextColor),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = if (nova) RoundedCornerShape(50) else RoundedCornerShape(6.dp),
                         onClick = { mode = "choose" },
                     ) {
                         Text("Back", fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -164,23 +193,19 @@ fun LoginView(initialServer: String, initialUsername: String = "", error: String
                         }
                     }
                     Button(
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        modifier = loginButtonFrame().fillMaxWidth().height(40.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = if (nova) RoundedCornerShape(50) else RoundedCornerShape(6.dp),
                         onClick = { startPhoneSetup() },
                     ) {
                         Text(if (setupPayload.isBlank()) "Create QR Code" else "Refresh QR Code", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Button(
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        modifier = loginButtonFrame().fillMaxWidth().height(40.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Surface2, contentColor = TextColor),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = if (nova) RoundedCornerShape(50) else RoundedCornerShape(6.dp),
                         onClick = {
-                            setupPayload = ""
-                            setupAddress = ""
-                            setupJob?.cancel()
-                            runCatching { setupSocket?.close() }
-                            mode = "choose"
+                            abandonPairing()
                         },
                     ) {
                         Text("Back", fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -188,9 +213,9 @@ fun LoginView(initialServer: String, initialUsername: String = "", error: String
                 }
                 else -> {
                     Button(
-                        modifier = Modifier.fillMaxWidth().height(44.dp).focusRequester(chooseFocus),
+                        modifier = loginButtonFrame().fillMaxWidth().height(44.dp).focusRequester(chooseFocus),
                         colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = if (nova) RoundedCornerShape(50) else RoundedCornerShape(6.dp),
                         onClick = {
                             mode = "qr"
                             startPhoneSetup()
@@ -199,9 +224,9 @@ fun LoginView(initialServer: String, initialUsername: String = "", error: String
                         Text("Login with QR Code", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Button(
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = loginButtonFrame().fillMaxWidth().height(44.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Surface2, contentColor = TextColor),
-                        shape = RoundedCornerShape(6.dp),
+                        shape = if (nova) RoundedCornerShape(50) else RoundedCornerShape(6.dp),
                         onClick = { mode = "manual" },
                     ) {
                         Text("Login Manually", fontWeight = FontWeight.Bold, fontSize = 14.sp)

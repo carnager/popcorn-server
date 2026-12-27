@@ -8,6 +8,7 @@ import dev.popcorn.api.TvTarget
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.DropdownMenu
@@ -39,6 +40,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.key
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +83,8 @@ import java.time.format.DateTimeFormatter
 private fun CaramelNavigation(
     chip: DiscoverChip,
     activeRequests: Int,
+    filtering: Boolean,
+    onFilter: () -> Unit,
     kind: String,
     onKind: (String) -> Unit,
     onChip: (DiscoverChip) -> Unit,
@@ -118,14 +123,19 @@ private fun CaramelNavigation(
                                 },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("Refresh", color = TextColor) },
+                            trailingIcon = { Icon(Icons.Default.Refresh, null, tint = Muted) },
+                            onClick = { expanded = false; onRefresh() },
+                        )
                     }
                 }
                 if (formats && !compact) Formats()
                 if (chip != DiscoverChip.Search) IconButton(onClick = { onChip(DiscoverChip.Search) }) {
                     Icon(Icons.Default.Search, contentDescription = "Search Caramel", tint = TextColor)
                 }
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Caramel", tint = Muted)
+                IconButton(onClick = onFilter) {
+                    Icon(Icons.Default.Tune, contentDescription = "Filter titles", tint = if (filtering) Accent else TextColor)
                 }
             }
             if (formats && compact) Formats()
@@ -163,6 +173,8 @@ fun DiscoverPage(
     onArrived: (PopItem) -> Unit,
     onLibrary: (TraktEntry) -> Unit,
     // Request search
+    requestGenre: String?,
+    onRequestGenre: (String?) -> Unit,
     requestQuery: String,
     onRequestQuery: (String) -> Unit,
     requestKind: String,
@@ -199,6 +211,8 @@ fun DiscoverPage(
     var mixQuery by remember(chip) { mutableStateOf("") }
     var requestFilter by remember { mutableStateOf("active") }
 
+    val pickingMovie = chip == DiscoverChip.Mixer && mixQuery.isNotBlank()
+    val filters = remember(metadata, chip, kind, upcomingTab, pickingMovie, requestGenre) { TitleFilters(metadata) }
     val activeRequestCount = remember(requests) { requests.count { it.isActive } }
     val requestByMediaKey = remember(requests) {
         buildMap<String, MediaRequest> {
@@ -212,7 +226,8 @@ fun DiscoverPage(
     }
 
     Column(Modifier.fillMaxSize()) {
-        CaramelNavigation(chip, activeRequestCount, kind, onKind, onChip) {
+        CaramelNavigation(chip, activeRequestCount, filters.selection.active, { filters.open = true },
+            kind, onKind, onChip) {
             recentVersion++
             onRefresh()
         }
@@ -220,8 +235,11 @@ fun DiscoverPage(
         when (chip) {
             DiscoverChip.Search -> {
                 RequestSearchContent(
+                    filters = filters,
                     metadata = metadata,
                     session = session,
+                    genre = requestGenre,
+                    onGenre = onRequestGenre,
                     query = requestQuery,
                     onQuery = onRequestQuery,
                     kind = requestKind,
@@ -259,6 +277,8 @@ fun DiscoverPage(
 
             DiscoverChip.Requests -> {
                 RequestsListContent(
+                    titleFilters = filters,
+                    metadata = metadata,
                     session = session,
                     requests = requests,
                     filter = requestFilter,
@@ -282,7 +302,7 @@ fun DiscoverPage(
                 }
 
                 if (chip == DiscoverChip.Mixer) {
-                    MovieMixer(session, movieMix, mixQuery, { mixQuery = it }) {
+                    MovieMixer(filters, metadata, session, movieMix, mixQuery, { mixQuery = it }) {
                         mixQuery = ""
                         onMix(it)
                     }
@@ -296,8 +316,11 @@ fun DiscoverPage(
                     }
                 }
 
+                val visible = if (pickingMovie) emptyList() else filters.applyTo(entries) {
+                    metadata.cachedGenres(it) to (it.inLibrary || it.item != null || it.libraryId.isNotBlank())
+                }
                 when {
-                    chip == DiscoverChip.Mixer && mixQuery.isNotBlank() -> Unit
+                    pickingMovie -> Unit
                     chip == DiscoverChip.Mixer && movieMix.isEmpty() -> DiscoverNotice(
                         "What are you in the mood for?",
                         "Choose up to four movies. Suggestions shared by several picks come first.",
@@ -307,11 +330,13 @@ fun DiscoverPage(
                     }
                     error.isNotBlank() -> DiscoverNotice("Could not reach the service", error)
                     entries.isEmpty() -> DiscoverNotice(emptyTitle(chip, upcomingTab), emptyBody(chip, upcomingTab))
+                    visible.isEmpty() -> NoMatchingTitles()
                     else -> LazyColumn(
+                        state = key(chip, kind, upcomingTab, filters.selection) { rememberLazyListState() },
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        items(entries, key = { it.key }) { entry ->
+                        items(visible, key = { it.key }) { entry ->
                             val liveReq = requestByMediaKey[entry.mediaRequestKey]
                             val effectiveStatus = liveReq?.displayStage ?: entry.requestStatus
                             val effectiveProgress = liveReq?.progress ?: 0.0
@@ -450,31 +475,27 @@ private fun DiscoverRatings(session: Session, kind: String, id: Int, tmdb: Doubl
 
 @Composable
 private fun RecentBrowse(
-    session: Session,
-    titles: List<RequestSearchHit>,
-    kind: String,
+    visible: List<RequestSearchHit>,
+    selection: CaramelFilter,
     busy: Boolean,
     failed: Boolean,
     requests: Map<String, MediaRequest>,
-    onOpen: (RequestSearchHit) -> Unit,
+    card: @Composable (RequestSearchHit) -> Unit,
     onRequests: () -> Unit,
     onRefresh: () -> Unit,
     onForYou: () -> Unit,
 ) {
     val active = requests.values.filter { it.isActive }
     val focus = active.firstOrNull { it.isInFlight } ?: active.firstOrNull()
-    val groups = listOf("movie" to "Movies", "tv" to "TV shows")
-        .filter { kind == "all" || kind == it.first }
-        .map { (type, name) -> name to titles.filter { it.kind == type } }
-        .filter { it.second.isNotEmpty() }
     LazyColumn(
+        state = key(selection) { rememberLazyListState() },
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (focus != null) item {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(14.dp))
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                     .background(Surface2).clickable(onClick = onRequests).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -490,34 +511,17 @@ private fun RecentBrowse(
                 }
             }
         }
-        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = Accent) }
-        if (groups.isNotEmpty()) item {
-            Column(Modifier.padding(horizontal = 16.dp)) {
+        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent) }
+        if (visible.isNotEmpty()) item {
+            Column {
                 Text("Recently available", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = TextColor)
                 Text("Uploads from the last 7 days outside your library. Tap a poster for details.", color = Muted, fontSize = 13.sp)
             }
         }
-        items(groups, key = { it.first }) { (name, cards) ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(name, Modifier.padding(horizontal = 16.dp), color = TextColor, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(cards, key = { it.mediaKey }) { hit ->
-                        Column(Modifier.width(136.dp).clip(RoundedCornerShape(10.dp)).clickable { onOpen(hit) },
-                            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            PosterImage(session, hit.posterUrl, Modifier.fillMaxWidth(), rating = hit.rating)
-                            Text(hit.title, color = TextColor, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            val req = requests[hit.mediaKey]
-                            val status = req?.displayStage ?: hit.requestStatus
-                            if (status.isNotBlank()) RequestStatusBadge(status, req?.progress ?: 0.0)
-                            else if (hit.year > 0) Text(hit.year.toString(), color = Muted, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
-        if (failed || (!busy && groups.isEmpty())) item {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        items(visible, key = { it.mediaKey }) { hit -> card(hit) }
+        if (failed || (!busy && visible.isEmpty())) item {
+            if (!failed && selection.active) NoMatchingTitles()
+            else Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(if (failed) "Recent releases unavailable" else "Find your next watch", color = TextColor, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Text("Search by title above or explore your recommendations.", color = Muted, fontSize = 14.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -531,6 +535,9 @@ private fun RecentBrowse(
 
 @Composable
 private fun RequestSearchContent(
+    genre: String?,
+    onGenre: (String?) -> Unit,
+    filters: TitleFilters,
     metadata: CaramelMetadata,
     session: Session,
     query: String,
@@ -548,6 +555,24 @@ private fun RequestSearchContent(
     onForYou: () -> Unit,
     onOpenHit: (RequestSearchHit, Boolean) -> Unit,
 ) {
+    val api = remember(session) { Api(session) }
+    val context = LocalContext.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var names by remember(api) { mutableStateOf<Map<String, Map<Int, String>>?>(null) }
+    LaunchedEffect(api, recentVersion) {
+        names = api.searchGenres(context)
+    }
+    val choices = remember(names) { genreChoices(names.orEmpty()) }
+    val selected = choices.firstOrNull { it.name == genre }
+    val suggestions = choices.suggestions(query, kind)
+    fun chooseGenre(choice: GenreChoice) {
+        keyboard?.hide()
+        onGenre(choice.name)
+    }
+    fun edit(text: String) {
+        if (!genre.isNullOrEmpty()) onGenre("")
+        onQuery(text)
+    }
     var recent by remember(session) { mutableStateOf<List<RequestSearchHit>>(emptyList()) }
     var loadingRecent by remember { mutableStateOf(true) }
     var recentFailed by remember { mutableStateOf(false) }
@@ -555,7 +580,7 @@ private fun RequestSearchContent(
         loadingRecent = true
         recentFailed = false
         try {
-            recent = Api(session).recentTitles()
+            recent = api.recentTitles()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -564,54 +589,148 @@ private fun RequestSearchContent(
             loadingRecent = false
         }
     }
+    val card: @Composable (RequestSearchHit) -> Unit = { hit ->
+        val live = requestByMediaKey[hit.mediaKey]
+        RequestSearchRow(
+            metadata = metadata,
+            session = session,
+            hit = hit,
+            status = live?.displayStage ?: hit.requestStatus,
+            progress = live?.progress ?: 0.0,
+            submitting = hit.mediaKey in submittingKeys,
+            onRequest = { onOpenHit(hit, true) },
+            onOpen = { onOpenHit(hit, false) },
+        )
+    }
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                PopTextField(query, onQuery, "Search movies and TV shows", Modifier.weight(1f))
-                if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { onQuery("") }) {
+                PopTextField(query, ::edit, if (genre == null) "Search titles or genres" else "Search genres", Modifier.weight(1f))
+                if (query.isNotEmpty()) androidx.compose.material3.IconButton(onClick = { edit("") }) {
                     Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Muted)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DiscoverPill("All", kind == "all", small = true) { onKind("all") }
-                DiscoverPill("Movies", kind == "movie", small = true) { onKind("movie") }
-                DiscoverPill("TV Shows", kind == "tv", small = true) { onKind("tv") }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("all" to "All", "movie" to "Movies", "tv" to "TV shows").forEach { (value, label) ->
+                    if (selected == null || selected.supports(value)) {
+                        DiscoverPill(label, kind == value, small = true) { if (kind != value) onKind(value) }
+                    }
+                }
+                DiscoverPill("Genres", genre != null, small = true) {
+                    onGenre(if (genre == null) "" else null)
+                }
+            }
+            if (genre == null && query.isNotBlank() && suggestions.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(suggestions, key = { it.name }) { choice ->
+                        DiscoverPill("Genre · ${choice.name}", false) { chooseGenre(choice) }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(10.dp))
 
+        if (genre != null) {
+            when {
+                names == null -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
+                choices.isEmpty() -> DiscoverNotice("Genres unavailable", "Refresh Caramel to try again, or switch to title search.")
+                selected != null -> GenreResults(api, selected, kind, names.orEmpty(), recentVersion, filters, card)
+                else -> {
+                    filters.searchResults(emptyList())
+                    if (suggestions.isEmpty()) DiscoverNotice("No matching genres", "Try another name or change the format.")
+                    else Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).imePadding().padding(horizontal = 16.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            suggestions.forEach { choice ->
+                                DiscoverPill(choice.name, false) { chooseGenre(choice) }
+                            }
+                        }
+                    }
+                }
+            }
+            return@Column
+        }
+        val candidates = if (query.isBlank()) recent.filter { kind == "all" || kind == it.kind } else hits
+        val visible = filters.searchResults(candidates)
         when {
-            query.isBlank() -> RecentBrowse(session, recent, kind, loadingRecent, recentFailed, requestByMediaKey,
-                { onOpenHit(it, false) }, onRequests, onRefresh, onForYou)
+            query.isBlank() -> RecentBrowse(visible, filters.selection, loadingRecent, recentFailed, requestByMediaKey,
+                card, onRequests, onRefresh, onForYou)
             query.trim().length < 2 -> DiscoverNotice("Keep typing", "Enter at least two characters to search.")
             loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
             }
             error.isNotBlank() -> DiscoverNotice("Search failed", error)
             hits.isEmpty() -> DiscoverNotice("No matches for \"${query.trim()}\"", "Try another spelling or switch between Movies and TV Shows.")
+            visible.isEmpty() -> NoMatchingTitles()
             else -> LazyColumn(
+                state = key(filters.selection) { rememberLazyListState() },
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(hits, key = { "${it.kind}:${it.tmdbId}" }) { hit ->
-                    val liveReq = requestByMediaKey[hit.mediaKey]
-                    val status = liveReq?.displayStage ?: hit.requestStatus
-                    val progress = liveReq?.progress ?: 0.0
-                    val isBusy = submittingKeys.contains(hit.mediaKey)
-                    RequestSearchRow(
-                        metadata = metadata,
-                        session = session,
-                        hit = hit,
-                        status = status,
-                        progress = progress,
-                        submitting = isBusy,
-                        onRequest = { onOpenHit(hit, true) },
-                        onOpen = { onOpenHit(hit, false) },
-                    )
-                }
+                items(visible, key = { it.mediaKey }) { hit -> card(hit) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GenreResults(
+    api: Api,
+    genre: GenreChoice,
+    kind: String,
+    names: Map<String, Map<Int, String>>,
+    refresh: Int,
+    filters: TitleFilters,
+    card: @Composable (RequestSearchHit) -> Unit,
+) {
+    // Keep each format's pages when switching tabs. Only an explicit load or
+    // refresh fetches more results once the first page is available.
+    val pages = remember(api, genre, refresh) { androidx.compose.runtime.mutableStateMapOf<String, List<GenrePage>>() }
+    val formats = genre.ids.keys.filter { kind == "all" || kind == it }
+    var page by remember(genre, kind, refresh) { mutableStateOf(1) }
+    var attempt by remember(genre, kind) { mutableStateOf(0) }
+    var loading by remember(genre, kind) { mutableStateOf(true) }
+    var failed by remember(genre, kind) { mutableStateOf(false) }
+    LaunchedEffect(api, genre, kind, page, refresh, attempt) {
+        loading = true
+        failed = false
+        try {
+            for (format in formats) {
+                val loaded = pages[format].orEmpty()
+                if (loaded.size >= page || loaded.lastOrNull()?.hasMore == false) continue
+                pages[format] = loaded + api.genrePage(genre, format, loaded.size + 1, names[format].orEmpty())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        } finally {
+            loading = false
+        }
+    }
+    val rows = formats.map { format -> pages[format].orEmpty().flatMap { it.hits } }
+    val hits = (0 until (rows.maxOfOrNull { it.size } ?: 0)).flatMap { i -> rows.mapNotNull { it.getOrNull(i) } }
+        .distinctBy { it.mediaKey }
+    val visible = filters.searchResults(hits)
+    val nextPage = formats.mapNotNull { format ->
+        pages[format]?.takeIf { it.lastOrNull()?.hasMore == true }?.let { it.size + 1 }
+    }.minOrNull()
+    LazyColumn(
+        state = key(genre, kind, filters.selection) { rememberLazyListState() },
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(visible, key = { it.mediaKey }) { hit -> card(hit) }
+        if (visible.isEmpty() && !loading && !failed) item {
+            Text(if (hits.isEmpty()) "No titles found." else "No matches in the loaded titles.", color = Muted)
+        }
+        item {
+            when {
+                loading -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent)
+                failed -> DiscoverPill("Couldn’t load titles · Retry", false) { attempt++ }
+                nextPage != null -> DiscoverPill("Load more", true) { page = nextPage }
             }
         }
     }
@@ -657,7 +776,10 @@ private fun CaramelTitle(title: String, subtitle: String, facts: CaramelFacts, s
 @Composable
 private fun CaramelCard(
     session: Session, poster: String, title: String, subtitle: String, facts: CaramelFacts,
-    score: String, overview: String, onOpen: () -> Unit, reason: String = "",
+    score: String, overview: String, onOpen: (() -> Unit)? = null, reason: String = "",
+    openLabel: String = "Open details",
+    status: @Composable () -> Unit = {},
+    extra: @Composable () -> Unit = {},
     actions: @Composable () -> Unit,
 ) {
     Column(
@@ -665,18 +787,41 @@ private fun CaramelCard(
             .border(1.dp, Line.copy(alpha = .6f), RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Open details", onClick = onOpen),
+        val open = if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = openLabel, onClick = onOpen)
+        Row(Modifier.fillMaxWidth().then(open),
             horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             PosterImage(session, poster, Modifier.width(88.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                CaramelTitle(title, subtitle, facts, score)
+                CaramelTitle(title, subtitle, facts, score.ifBlank { facts.scoreLabel })
+                status()
                 if (reason.isNotBlank()) Text(reason, color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
             }
         }
+        extra()
         CaramelSynopsis(overview)
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) { actions() }
     }
+}
+
+@Composable
+private fun SearchHitCard(
+    metadata: CaramelMetadata,
+    session: Session,
+    hit: RequestSearchHit,
+    onOpen: () -> Unit,
+    openLabel: String = "Open details",
+    actions: @Composable () -> Unit,
+) {
+    val details = metadata.facts(hit.kind, hit.tmdbId)
+    val facts = if (details.genres.isBlank()) details.copy(genres = hit.genres) else details
+    val subtitle = listOfNotNull(
+        if (hit.kind == "tv") "TV" else "Movie",
+        (hit.year.takeIf { it > 0 } ?: facts.year).takeIf { it > 0 }?.toString(),
+    ).joinToString(" · ")
+    CaramelCard(session, hit.posterUrl, hit.title, subtitle, facts,
+        hit.rating.takeIf { it > 0 }?.let { "TMDb %.1f".format(it) }.orEmpty(),
+        facts.overview.ifBlank { hit.overview }, onOpen, openLabel = openLabel, actions = actions)
 }
 
 @Composable
@@ -690,14 +835,7 @@ private fun RequestSearchRow(
     onRequest: () -> Unit,
     onOpen: () -> Unit,
 ) {
-    val facts = metadata.facts(hit.kind, hit.tmdbId)
-    val subtitle = listOfNotNull(
-        if (hit.kind == "tv") "TV" else "Movie",
-        (hit.year.takeIf { it > 0 } ?: facts.year).takeIf { it > 0 }?.toString(),
-    ).joinToString(" · ")
-    CaramelCard(session, hit.posterUrl, hit.title, subtitle, facts,
-        hit.rating.takeIf { it > 0 }?.let { "TMDb %.1f".format(it) }.orEmpty(),
-        facts.overview.ifBlank { hit.overview }, onOpen) {
+    SearchHitCard(metadata, session, hit, onOpen) {
         if (hit.inLibrary) {
             val libLabel = if (hit.kind == "tv" && hit.librarySeasons.isNotEmpty()) {
                 "In Library (${formatSeasonsCompact(hit.librarySeasons)})"
@@ -738,8 +876,10 @@ internal fun RequestsListContent(
     onApprove: (MediaRequest) -> Unit,
     onDecline: (MediaRequest) -> Unit,
     moderation: Boolean = false,
+    titleFilters: TitleFilters? = null,
+    metadata: CaramelMetadata = remember(session) { CaramelMetadata(session) },
 ) {
-    val visible = remember(requests, filter, session.userId) {
+    val candidates = remember(requests, filter, session.userId) {
         when (filter) {
             "pending" -> requests.filter { it.status == "pending" }
             "active" -> requests.filter { it.isActive }
@@ -761,22 +901,28 @@ internal fun RequestsListContent(
             }
         }
 
+        val visible = titleFilters?.applyTo(candidates) {
+            metadata.cachedGenres(it.kind, it.tmdbId) to (it.status == "available")
+        } ?: candidates
         when {
             loading && requests.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
             }
             error.isNotBlank() -> DiscoverNotice("Could not load requests", error)
+            visible.isEmpty() && candidates.isNotEmpty() -> NoMatchingTitles()
             visible.isEmpty() && filter == "pending" -> DiscoverNotice("All caught up", "No requests are waiting for approval.")
             visible.isEmpty() -> DiscoverNotice(
                 if (filter == "active") "No active requests" else "No requests yet",
-                "Use the Request tab to search TMDb and request movies or TV shows.",
+                "Open Search to find movies and TV shows to request.",
             )
             else -> LazyColumn(
+                state = key(filter, titleFilters?.selection) { rememberLazyListState() },
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(visible, key = { it.id }) { req ->
                     RequestCard(
+                        metadata = metadata,
                         session = session,
                         req = req,
                         moderation = moderation,
@@ -792,6 +938,7 @@ internal fun RequestsListContent(
 
 @Composable
 private fun RequestCard(
+    metadata: CaramelMetadata,
     session: Session,
     req: MediaRequest,
     moderation: Boolean,
@@ -799,53 +946,25 @@ private fun RequestCard(
     onApprove: () -> Unit,
     onDecline: () -> Unit,
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Surface1.copy(alpha = .55f))
-            .border(1.dp, Line.copy(alpha = .45f), RoundedCornerShape(12.dp))
-            .padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(Modifier.width(70.dp)) {
-            PosterImage(session, req.posterUrl, Modifier.fillMaxWidth())
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    req.title,
-                    color = TextColor,
-                    fontSize = 15.sp,
-                    lineHeight = 19.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                )
-                RequestStatusBadge(req.displayStage, req.progress)
-            }
-
-            val metaParts = buildList {
-                add(if (req.kind == "tv") "TV" else "Movie")
-                if (req.year > 0) add(req.year.toString())
-                if (req.episode > 0 && req.seasons.size == 1) add(TvTarget(req.seasons.first(), req.episode).label)
-                else if (req.seasons.isNotEmpty()) add(formatSeasonsCompact(req.seasons))
-                if (req.username.isNotBlank() && session.isAdmin) add("by ${req.username}")
-            }
-            Text(metaParts.joinToString(" · "), color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-
+    val facts = metadata.facts(req.kind, req.tmdbId)
+    val subtitle = buildList {
+        add(if (req.kind == "tv") "TV" else "Movie")
+        (req.year.takeIf { it > 0 } ?: facts.year).takeIf { it > 0 }?.let { add(it.toString()) }
+        if (req.episode > 0 && req.seasons.size == 1) add(TvTarget(req.seasons.first(), req.episode).label)
+        else if (req.seasons.isNotEmpty()) add(formatSeasonsCompact(req.seasons))
+    }.joinToString(" · ")
+    CaramelCard(
+        session, req.posterUrl, req.title, subtitle, facts, score = "",
+        overview = facts.overview.ifBlank { req.overview },
+        reason = if (session.isAdmin && req.username.isNotBlank()) "Requested by ${req.username}" else "",
+        status = { RequestStatusBadge(req.displayStage, req.progress) },
+        extra = {
             if (req.statusMessage.isNotBlank()) {
                 Text(
                     req.statusMessage,
                     color = if (req.status == "failed") ErrorRed else TextColor.copy(alpha = .78f),
                     fontSize = 12.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 17.sp,
                 )
             }
 
@@ -874,31 +993,24 @@ private fun RequestCard(
             }
 
             if (req.note.isNotBlank()) {
-                Text("\"${req.note}\"", color = Muted, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("\"${req.note}\"", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
             }
-
-            if (moderation && session.isAdmin && req.kind == "tv" && req.tmdbId > 0) {
-                var expanded by remember(req.id) { mutableStateOf(false) }
-                if (expanded) PhoneMonitor(session, req.tmdbId, req.title)
-                else DiscoverAction("Monitoring", Icons.Default.Bookmark) { expanded = true }
-            }
-            val canModerate = session.isAdmin && req.status == "pending"
-            val canRemove = session.isAdmin || req.userId == session.userId
-            if (canModerate || canRemove) {
-                Spacer(Modifier.height(4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (canModerate) {
-                        DiscoverAction("Approve", Icons.Default.Check, primary = true, onClick = onApprove)
-                        DiscoverAction("Decline", Icons.Default.Close, onClick = onDecline)
-                    } else if (canRemove) {
-                        DiscoverAction(
-                            if (req.status == "available" || req.status == "failed" || req.status == "declined") "Remove" else "Cancel",
-                            Icons.Default.Close,
-                            onClick = onCancel,
-                        )
-                    }
-                }
-            }
+        },
+    ) {
+        if (moderation && session.isAdmin && req.kind == "tv" && req.tmdbId > 0) {
+            var expanded by remember(req.id) { mutableStateOf(false) }
+            if (expanded) PhoneMonitor(session, req.tmdbId, req.title)
+            else DiscoverAction("Monitoring", Icons.Default.Bookmark) { expanded = true }
+        }
+        if (session.isAdmin && req.status == "pending") {
+            DiscoverAction("Approve", Icons.Default.Check, primary = true, onClick = onApprove)
+            DiscoverAction("Decline", Icons.Default.Close, onClick = onDecline)
+        } else if (session.isAdmin || req.userId == session.userId) {
+            DiscoverAction(
+                if (req.status in setOf("available", "failed", "declined")) "Remove" else "Cancel",
+                Icons.Default.Close,
+                onClick = onCancel,
+            )
         }
     }
 }
@@ -1307,6 +1419,9 @@ private fun DiscoverAction(label: String, icon: ImageVector, primary: Boolean = 
 }
 
 @Composable
+private fun NoMatchingTitles() = DiscoverNotice("No matching titles", "Change or clear the filters to see more titles.")
+
+@Composable
 private fun DiscoverNotice(title: String, body: String) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 40.dp),
@@ -1414,6 +1529,8 @@ private fun airsIn(airedAt: String): String? {
 
 @Composable
 private fun MovieMixer(
+    filters: TitleFilters,
+    metadata: CaramelMetadata,
     session: Session,
     movies: List<RequestSearchHit>,
     query: String,
@@ -1452,25 +1569,27 @@ private fun MovieMixer(
                 Icon(Icons.Default.Close, "Clear search", tint = Muted)
             }
         }
+        val visible = if (term.isEmpty()) emptyList() else filters.searchResults(hits.orEmpty())
         when {
             term.isEmpty() -> Unit
             term.length < 2 -> Text("Type at least two characters", color = Muted)
             error.isNotBlank() -> Text(error, color = ErrorRed)
             hits == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
             hits.isNullOrEmpty() -> Text("No other matches", color = Muted)
-            else -> LazyColumn(Modifier.imePadding()) {
-                items(hits.orEmpty(), key = { it.tmdbId }) { movie ->
-                    Row(Modifier.fillMaxWidth().clickable {
+            visible.isEmpty() -> NoMatchingTitles()
+            else -> LazyColumn(
+                Modifier.imePadding(),
+                state = key(filters.selection) { rememberLazyListState() },
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 16.dp),
+            ) {
+                items(visible, key = { it.tmdbId }) { movie ->
+                    val add = {
                         keyboard?.hide()
                         change(movies + movie)
-                    }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        PosterImage(session, movie.posterUrl, Modifier.width(42.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(movie.title, color = TextColor, fontWeight = FontWeight.Bold)
-                            if (movie.year > 0) Text(movie.year.toString(), color = Muted)
-                        }
-                        Icon(Icons.Default.Add, "Add to mix", tint = Accent)
+                    }
+                    SearchHitCard(metadata, session, movie, add, openLabel = "Add to mix") {
+                        DiscoverAction("Add to mix", Icons.Default.Add, primary = true, onClick = add)
                     }
                 }
             }

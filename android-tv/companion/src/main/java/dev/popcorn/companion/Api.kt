@@ -93,6 +93,18 @@ object CompanionCache {
         }
     }
 
+    // A single TMDb dictionary covers every feed in this format and language.
+    fun genreNames(context: Context, session: Session, kind: String, language: String, fetch: () -> JSONArray): Map<Int, String> {
+        val file = cacheFile(context, session, "tmdb_genres_${kind}_$language")
+        val cached = runCatching { genreDictionary(JSONArray(file.readText())) }.getOrDefault(emptyMap())
+        if (cached.isNotEmpty()) return cached
+        val rows = runCatching { fetch() }.getOrNull() ?: return cached
+        val names = genreDictionary(rows)
+        if (names.isEmpty()) return cached
+        runCatching { file.writeText(rows.toString()) }
+        return names
+    }
+
     private fun cacheFile(context: Context, session: Session, key: String): File {
         val serverKey = session.server.fold(0) { acc, c -> acc * 31 + c.code }.toString()
         val dir = File(context.filesDir, "popcorn-companion-cache/$serverKey").apply { mkdirs() }
@@ -251,17 +263,44 @@ class Api(private val session: Session) {
         if (preferences?.optString("language") == "de-DE") "de-DE" else "en-US"
     }
 
+    private fun genreNames(context: Context, kind: String, language: String) =
+        CompanionCache.genreNames(context, session, kind, language) {
+            request("/caramel/api/v1/tmdb/genres/$kind?language=$language").getJSONArray("genres")
+        }
+
+    internal suspend fun searchGenres(context: Context): Map<String, Map<Int, String>> = withContext(Dispatchers.IO) {
+        val language = runCatching { catalogueLanguage }.getOrElse {
+            if (session.metadataLanguage.startsWith("de")) "de-DE" else "en-US"
+        }
+        listOf("movie", "tv").associateWith { genreNames(context, it, language) }
+    }
+
+    internal suspend fun genrePage(
+        genre: GenreChoice, format: String, page: Int, names: Map<Int, String>,
+    ): GenrePage = withContext(Dispatchers.IO) {
+        val id = genre.ids.getValue(format)
+        val response = request("/caramel/api/v1/tmdb/browse?kind=$format&list=popular&genre=$id&page=$page&language=$catalogueLanguage")
+        val rows = genreRows(response, format, names)
+        caramel.matchLibrary(rows, format == "tv")
+        GenrePage(parseRequestHits(JSONArray(rows)), page < response.optInt("total_pages").coerceAtMost(500))
+    }
+
     internal suspend fun caramelFacts(kind: String, id: Int): CaramelFacts = withContext(Dispatchers.IO) {
         require(kind in setOf("movie", "tv") && id in 1..999999999)
         parseCaramelFacts(request("/caramel/api/v1/tmdb/$kind/$id?language=$catalogueLanguage"))
     }
 
-    suspend fun caramelTitles(chip: DiscoverChip, kind: String, upcoming: String, refresh: Boolean, mix: List<Int>): TraktList = withContext(Dispatchers.IO) {
+    suspend fun caramelTitles(context: Context, chip: DiscoverChip, kind: String, upcoming: String, refresh: Boolean, mix: List<Int>): TraktList = withContext(Dispatchers.IO) {
         val o = if (chip == DiscoverChip.Upcoming) {
             val path = if (upcoming == "recs") "upcoming-recommendations?" else "upcoming?days=21&"
             request("/api/trakt/live/" + if (refresh) path + "refresh=1" else path.dropLast(1))
         } else JSONObject().put("entries", caramel.feed(requireNotNull(chip.shelf), chip != DiscoverChip.Mixer && kind == "shows", mix))
         val arr = o.optJSONArray("entries") ?: JSONArray()
+        val language = arr.optJSONObject(0)?.optString("genreLanguage")
+        val format = if (kind == "shows" && chip != DiscoverChip.Mixer) "tv" else "movie"
+        val names = if (language == "de-DE" || language == "en-US") {
+            genreNames(context, format, language)
+        } else emptyMap()
         val entries = (0 until arr.length()).map { index ->
             val row = arr.getJSONObject(index)
             TraktEntry(
@@ -280,7 +319,7 @@ class Api(private val session: Session) {
                 imdbRating = row.optDouble("imdbRating", 0.0),
                 rottenTomatoes = row.optInt("rottenTomatoes"),
                 runtime = row.optInt("runtime"),
-                genres = row.optString("genres"),
+                genres = row.optString("genres").ifBlank { feedGenres(row.optJSONArray("genre_ids"), names) },
                 listedAt = row.optString("listedAt"),
                 watchedAt = row.optString("watchedAt"),
                 airedAt = row.optString("airedAt"),
@@ -352,6 +391,7 @@ class Api(private val session: Session) {
                 libraryItemId = o.optLong("libraryItemId"),
                 librarySeasons = seasons,
                 requestStatus = o.optString("requestStatus"),
+                genres = o.optString("genres"),
                 requestId = o.optLong("requestId"),
             )
         }

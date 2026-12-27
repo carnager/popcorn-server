@@ -386,6 +386,9 @@ sealed interface Screen {
     // actor and related-title pages. Switching tabs drops that branch.
     data class Show(val show: ShowSummary, val returnTo: Screen) : Screen
     data class Detail(val item: PopItem, val returnTo: Screen) : Screen
+    class Filmography(val person: FilmPerson, val returnTo: Screen) : Screen {
+        internal val state = CreditSelection()
+    }
     data class Actor(val actor: dev.popcorn.tv.Actor, val returnTo: Screen) : Screen
     // token distinguishes two requests to play the same item. The player is
     // keyed on it, so a remote "play" for whatever is already on screen
